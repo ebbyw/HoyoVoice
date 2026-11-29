@@ -266,11 +266,14 @@ def test_decoupled_det_flat_rec_clean_and_light_panel():
         dark.save(p_dark)
         blocks = e.recognize(p_dark)
         assert len(blocks) == 1 and blocks[0]["text"] == "Hello world"
+        # text_det returns float32 ndarrays: every field must be plain JSON
+        import json
+        assert json.loads(json.dumps(blocks)) == blocks
         # det saw the flattened gray image (background lifted to HP_OFFSET=40)
         assert int(det_seen[0][0, 0, 0]) == ocrd_win.HP_OFFSET
         # rec saw the clean unflattened BGR crop (gold RGB 240,180,40 -> BGR 40,180,240)
         crop = rec_seen[0]
-        assert crop.ndim == 3 and crop.shape[2] == 3
+        assert crop.ndim == 3 and crop.shape[2] == 3 and crop.flags["C_CONTIGUOUS"]
         center_px = crop[crop.shape[0] // 2, crop.shape[1] // 2]
         assert int(center_px[2]) > 200 and int(center_px[0]) < 80
 
