@@ -531,8 +531,11 @@ class RapidEngine:
             cropped = img.crop(box) if box is not None else img
             g = cropped.convert("L")
             raw_gray = np.asarray(g)
-            # Only pay RGB conversion when decoupled rec will actually crop it
-            raw_bgr = (np.asarray(cropped.convert("RGB"))[..., ::-1]
+            # Only pay RGB conversion when decoupled rec will actually crop it;
+            # contiguous copy drops the negative stride from [..., ::-1] so
+            # OpenCV C++ bindings inside text_det/text_rec never choke on it.
+            raw_bgr = (np.ascontiguousarray(
+                           np.asarray(cropped.convert("RGB"))[..., ::-1])
                        if self._can_decouple() else None)
             flat = _flatten_gray(g)
         # the region's pixel origin, so boxes are built in FULL-frame
@@ -576,16 +579,20 @@ class RapidEngine:
                 self.empty_run = 0
         blocks = []
         for pts, text, score in result or []:
-            xs = [p[0] for p in pts]
-            ys = [p[1] for p in pts]
+            # float(): text_det() returns a float32 ndarray (unlike combined
+            # RapidOCR.__call__, which calls .tolist()), and numpy.float32
+            # fails json.dumps() with "Object of type float32 is not JSON
+            # serializable".
+            xs = [float(p[0]) for p in pts]
+            ys = [float(p[1]) for p in pts]
             x0, x1 = ox + min(xs), ox + max(xs)
             y0, y1 = oy + min(ys), oy + max(ys)   # pixel, top-left origin
             blocks.append({
-                "text": text,
+                "text": str(text),
                 "confidence": float(score),
-                "x": x0 / W, "w": (x1 - x0) / W,
-                "y": 1.0 - y1 / H,           # → bottom-left origin
-                "h": (y1 - y0) / H,
+                "x": float(x0 / W), "w": float((x1 - x0) / W),
+                "y": float(1.0 - y1 / H),    # → bottom-left origin
+                "h": float((y1 - y0) / H),
             })
         return blocks
 
