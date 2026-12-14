@@ -62,6 +62,10 @@ check("female", live.guess_gender("Ms Chen"), "undotted Ms")
 check("female", live.guess_gender("Young Lady"), "role noun Lady")
 check("male", live.guess_gender("Old Man"), "role noun Man")
 check("female", live.guess_gender("Fisherwoman"), "-woman compound")
+check("male", live.guess_gender("Fisherman Akira"),
+      "-man compound beats a name ending in -a")
+check("female", live.guess_gender("Shaman Ilena"),
+      "shaman is not a -man compound; the suffix rules")
 # a possessive modifies the head noun and never names the speaker
 check("female", live.guess_gender("Prince's Maid"),
       "the speaker is the Maid, not the Prince")
