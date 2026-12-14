@@ -6,7 +6,8 @@ heuristic and nothing else, so neither the roster's documented genders nor
 an NPC table ever got a vote — "-on" is not a feminine suffix, and Genshin's
 most common speaker read in a male voice until recast by hand. This file
 keeps the lookup order fixed: settings.genders, then the shipped NPC table,
-then — only for genuinely unknown names — the suffix guess.
+then a title or role word in the nameplate ("Aunt LePuy" was
+auto-cast am_liam), then — only for genuinely unknown names — the suffix guess.
 
     python tools/test_gender_guess.py
 """
@@ -44,6 +45,35 @@ live.VOICES["settings"]["genders"].pop("Venti")
 check("male", live.guess_gender("Enjou"), "NPC table: Enjou")
 check("female", live.guess_gender("Katheryne"),
       "Katheryne ends -yne, which the suffix list would call male")
+
+# --- an honorific or role word outranks the name-shape guess ----------------
+# The reported case: "Aunt LePuy" was auto-cast am_liam — no table knew
+# her, and "-y" is not on the feminine suffix list.
+check("female", live.guess_gender("Aunt LePuy"),
+      "Aunt is female; the suffix guess said male")
+check("female", live.guess_gender("AUNT LEPUY"), "case jitter keeps the cue")
+# the other direction: male titles on names with a 'feminine' ending
+check("male", live.guess_gender("Uncle Li"), "Uncle beats the -i suffix")
+check("male", live.guess_gender("Mr. Reca"), "Mr. (dotted) beats -a")
+check("male", live.guess_gender("Grandpa"), "Grandpa beats -a")
+check("female", live.guess_gender("Granny Ping"), "Granny beats the default")
+check("female", live.guess_gender("Ms Chen"), "undotted Ms")
+# role nouns on Genshin's generic nameplates; the head noun is last
+check("female", live.guess_gender("Young Lady"), "role noun Lady")
+check("male", live.guess_gender("Old Man"), "role noun Man")
+check("female", live.guess_gender("Fisherwoman"), "-woman compound")
+# a possessive modifies the head noun and never names the speaker
+check("female", live.guess_gender("Prince's Maid"),
+      "the speaker is the Maid, not the Prince")
+check("male", live.guess_gender("Lady’s Footman Ulrich"),
+      "curly possessive skipped; Footman is not a cue, so the suffix rules")
+# whole words only: "Sir" inside a name is not a title
+check("female", live.guess_gender("Sirena"), "no substring match on Sir")
+# a documented record still outranks the title
+live.VOICES["settings"]["genders"]["Brother Aldo"] = "female"
+check("female", live.guess_gender("Brother Aldo"),
+      "documented gender outranks the title cue")
+live.VOICES["settings"]["genders"].pop("Brother Aldo")
 
 # --- unknown names still get the name-shape guess ---------------------------
 check("female", live.guess_gender("Stella"), "unknown -a name guesses female")

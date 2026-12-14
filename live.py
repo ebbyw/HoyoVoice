@@ -2051,6 +2051,45 @@ def install_voice(speech, src, name=None, key=None, source=None):
     return voice_id, audio
 
 
+# Honorifics, kinship terms and role nouns that put a gender on a nameplate
+# no table lists: "Aunt LePuy" was auto-cast am_liam because "-y" isn't a
+# feminine suffix. Titles used for either gender are left out on purpose —
+# "Master", "Elder", "Captain", "Doctor" — as are "Young"/"Little"/"Old",
+# which only modify the noun after them.
+FEMALE_CUES = frozenset("""
+    lady madam madame maam miss mrs ms mistress dame aunt auntie aunty
+    granny grandma grandmother gran nana mother mom mum mama sister
+    daughter wife bride widow queen princess duchess empress countess
+    baroness matriarch maiden maid priestess nun girl lass lassie woman
+    women gal""".split())
+MALE_CUES = frozenset("""
+    sir lord mr mister uncle grandpa grandfather gramps father dad papa
+    brother son husband groom widower king prince duke emperor count baron
+    patriarch monk boy lad man men guy gentleman""".split())
+
+
+def title_gender(name):
+    """Gender from a title or role word in the nameplate, or None.
+
+    Whole words only, so "Sirena" isn't a "Sir". A possessive ("Prince's
+    Maid") describes someone else and is skipped. When cues disagree the
+    last one wins: English puts the title first and the head noun last, and
+    the head noun is who is speaking. Compounds ending "-woman" count as
+    female; "-man" compounds need no rule, since the suffix guess already
+    calls them male."""
+    g = None
+    for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", name):
+        w = w.lower()
+        if w.endswith(("'s", "’s")):
+            continue
+        w = w.replace("'", "").replace("’", "")
+        if w in FEMALE_CUES or w.endswith("woman"):
+            g = "female"
+        elif w in MALE_CUES:
+            g = "male"
+    return g
+
+
 def guess_gender(speaker):
     """Documented gender first; name shape only as a last resort.
 
@@ -2059,11 +2098,16 @@ def guess_gender(speaker):
     ships the named NPCs no roster lists. The suffix guess below stays for
     genuinely unknown speakers, but it must never outrank a documented
     entry: it read Paimon — "-on", so "male" — in a male voice for a whole
-    session before she was recast by hand."""
+    session before she was recast by hand. Between the two sits a title or
+    role word in the name (title_gender), which is evidence; the suffix
+    is a guess."""
     n = speaker.rstrip('"”').strip()
     table = {**NPC_GENDERS, **VOICES.get("settings", {}).get("genders", {})}
     g = {k.lower(): v for k, v in table.items()}.get(n.lower())
     if g in ("female", "male"):
+        return g
+    g = title_gender(n)
+    if g:
         return g
     fem = n.lower().endswith(("a", "ia", "ie", "elle", "ette", "ina",
                               "yn", "i"))
