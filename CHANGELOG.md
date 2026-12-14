@@ -9,6 +9,24 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Auto-casting reads a title or role word on the nameplate before guessing
+  from the name's ending.** "Aunt LePuy" was auto-cast `am_liam`: no table
+  lists her, and the last-resort guess calls anything not ending in a
+  feminine suffix male. "Uncle Li", "Grandpa" and "Mr. Reca" fail the
+  other way, since "-i" and "-a" read as female. A whole-word cue —
+  honorifics, kinship terms, and the role nouns on generic nameplates
+  ("Young Lady", "Old Man", "Fisherwoman") — now settles it, between the
+  documented tables, which still win, and the suffix guess. When cues
+  disagree the last word wins, because English puts the title first and
+  the head noun last; possessives are skipped ("Prince's Maid" is the
+  maid). Titles either gender holds (Master, Elder, Captain, Doctor) are
+  deliberately not cues. Checked against every speaker this Mac has met —
+  122 cast entries and 128 unknown-speaker log lines, 131 distinct names —
+  it fires on exactly one, Aunt LePuy, correctly; the coverage is thin
+  because few titled NPCs have come up yet, not because the rule misses
+  them. Existing `(auto)` rows keep their voice: recast Aunt LePuy by hand
+  if she is already in your cast.
+
 - **Recordings carry the game audio and HoyoVoice's reads as separate
   tracks.** A recording was one mixed track, which made it a poor witness
   for the one question it is most often asked — was this line voiced? —
