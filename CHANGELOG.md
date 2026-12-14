@@ -15,7 +15,8 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   feminine suffix male. "Uncle Li", "Grandpa" and "Mr. Reca" fail the
   other way, since "-i" and "-a" read as female. A whole-word cue —
   honorifics, kinship terms, and the role nouns on generic nameplates
-  ("Young Lady", "Old Man", "Fisherwoman") — now settles it, between the
+  ("Young Lady", "Old Man", "Fisherwoman", and "-man" compounds, so
+  "Fisherman Akira" isn't female for her "-a") — now settles it, between the
   documented tables, which still win, and the suffix guess. When cues
   disagree the last word wins, because English puts the title first and
   the head noun last; possessives are skipped ("Prince's Maid" is the

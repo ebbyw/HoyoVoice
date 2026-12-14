@@ -2066,6 +2066,8 @@ MALE_CUES = frozenset("""
     sir lord mr mister uncle grandpa grandfather gramps father dad papa
     brother son husband groom widower king prince duke emperor count baron
     patriarch monk boy lad man men guy gentleman""".split())
+# Words ending "-man" that are not a man: checked before the compound rule.
+NOT_MAN = frozenset("human shaman talisman roman german caiman".split())
 
 
 def title_gender(name):
@@ -2075,8 +2077,8 @@ def title_gender(name):
     Maid") describes someone else and is skipped. When cues disagree the
     last one wins: English puts the title first and the head noun last, and
     the head noun is who is speaking. Compounds ending "-woman" count as
-    female; "-man" compounds need no rule, since the suffix guess already
-    calls them male."""
+    female and "-man" as male ("Fisherman Akira" is not female for her
+    "-a"), except the words in NOT_MAN."""
     g = None
     for w in re.findall(r"[^\W\d_]+(?:['’][^\W\d_]+)*", name):
         w = w.lower()
@@ -2085,7 +2087,7 @@ def title_gender(name):
         w = w.replace("'", "").replace("’", "")
         if w in FEMALE_CUES or w.endswith("woman"):
             g = "female"
-        elif w in MALE_CUES:
+        elif w in MALE_CUES or (w.endswith("man") and w not in NOT_MAN):
             g = "male"
     return g
 
