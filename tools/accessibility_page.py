@@ -51,6 +51,10 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
     <p id="objectiveHelp">Read the tracked quest objective when it changes. Changes in distance alone stay silent.</p>
     <label><input type="checkbox" name="interaction_prompts" aria-describedby="interactionHelp">Read interaction prompts</label>
     <p id="interactionHelp">Read a visible interaction prompt once when it appears or changes.</p>
+    <label><input type="checkbox" name="highlighted_items" aria-describedby="itemHelp">Read highlighted items</label>
+    <p id="itemHelp">Say the selected item’s name on the Quest and Gadget inventory tabs.</p>
+    <label><input type="checkbox" name="item_descriptions" aria-describedby="descriptionHelp">Read item descriptions</label>
+    <p id="descriptionHelp">Read the inventory description when the selection settles. This works even with item names off.</p>
   </section>
   <section>
     <h2>Playback controls</h2>

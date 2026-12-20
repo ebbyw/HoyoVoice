@@ -11,6 +11,7 @@ class HudTests(unittest.TestCase):
         self.addCleanup(self.reader.worker.shutdown)
         self.reader.configure("genshin", lambda _: True)
         self.profile = Mock()
+        self.profile.inventory_detail.return_value = None
         self.render = Mock(return_value=[1])
 
     def frame(self, action="", goal=""):

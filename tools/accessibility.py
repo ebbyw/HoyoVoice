@@ -4,7 +4,7 @@ KEYS = (
     "enabled", "speaker_names", "longer_choices", "number_choices",
     "repeat", "stop", "shortcuts", "shortcut_pause", "shortcut_repeat",
     "shortcut_stop", "status", "read_screen", "shortcut_read_screen",
-    "tracked_objectives", "interaction_prompts",
+    "tracked_objectives", "interaction_prompts", "highlighted_items", "item_descriptions",
 )
 
 

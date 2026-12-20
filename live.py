@@ -42,7 +42,7 @@ from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
-from hud_reader import HudReader  # noqa: E402
+from hud_reader import DESCRIPTION, FEATURES, ITEM, HudReader  # noqa: E402
 from screen_reader import ScreenReader  # noqa: E402
 import accessibility  # noqa: E402
 import voicepack  # noqa: E402
@@ -3283,8 +3283,7 @@ def poll_frame(video, last_mtime, last_change, now, replay):
 
 
 def hud_enabled():
-    return game.profile.name == "genshin" and (
-        accessibility_on("tracked_objectives") or accessibility_on("interaction_prompts"))
+    return game.profile.name == "genshin" and any(accessibility_on(k) for k in FEATURES)
 
 
 def read_frame(ocr):
@@ -3590,10 +3589,12 @@ def main():
         if not hud_frame or not hud.cues or pending_choice or opts or read_active:
             return
         now = time.monotonic()
-        if (speech.playing or now - speech_busy_t < CHOICE_LEAD_IN
+        previous = speech.hud_cue
+        inventory = previous and previous[0] in (ITEM, DESCRIPTION)
+        if (speech.playing or (not inventory and now - speech_busy_t < CHOICE_LEAD_IN)
                 or is_voiced(now - CHOICE_VO_LOOKBACK)):
             return
-        result = hud.poll(speech.screen_audio)
+        result = hud.poll(speech.screen_audio, reader_chunks)
         if not result:
             return
         feature, key, text, audio = result
@@ -3606,8 +3607,9 @@ def main():
             speech.hud_cue = (feature, key)
             stats["spoken"] += 1
             yield_state["speaker"] = None
-            yield_state["event_id"] = add_event("HUD", "spoken", None, text, voice)
-        print(f"[HUD → {voice}] {text}", flush=True)
+            label = {ITEM: "item", DESCRIPTION: "item description"}.get(feature, "HUD")
+            yield_state["event_id"] = add_event(label, "spoken", None, text, voice)
+        print(f"[{label} → {voice}] {text}", flush=True)
 
     def check_late_yield():
         """Cut our own playback promptly if game VO starts while we speak.

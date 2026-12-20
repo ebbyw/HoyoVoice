@@ -115,7 +115,12 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
   name. Move away and back to hear it again. This works with the English
   controller layout when the Chat hint is visible and one or two prompts
   appear to the right of center. Larger stacks and brief prompts can be missed.
-  Neither Genshin setting controls the game or gives directions.
+- **Read highlighted items** announces the selected item’s name on Genshin’s
+  Quest and Gadget inventory tabs. Pause on an item for at least half a second.
+- **Read item descriptions** reads the visible description after the selection
+  settles, even if names are off. Moving to another item interrupts the old
+  reading. Both switches use the detail panel, so a grid without a clear
+  selection stays quiet. Use **Read screen** on other tabs.
 - **Read screen** adds a button at the top of the Accessibility page. Resume
   the reader and press it on a stationary screen. The narrator reads the
   visible English text once, including menu labels and potentially private
@@ -133,7 +138,7 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
   paused, ready or lost capture on either page. On the dashboard, press Tab
   to reach links that skip directly to capture devices or Test TTS.
 
-The two Genshin announcements wait for a gap in dialogue and game speech.
+The Genshin announcements wait for a gap in dialogue and game speech.
 They need two matching OCR reads. If a prompt vanishes while waiting, the
 reader drops it. If auto-detection hasn’t switched games yet, select **Genshin
 Impact** under **game**.
@@ -215,6 +220,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Three or more options | Logged as a menu and left silent by default. [Read longer choice lists](#optional-accessibility-controls) can speak recognized prompts. The reader can also reject a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
+| Genshin Quest and Gadget inventory | Optional [item names and descriptions](#optional-accessibility-controls) from the selected card. Both start off. |
 | Genshin field tutorials | The narrator reads the centered instructions below the illustration once while the Confirm prompt is visible. |
 | Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |

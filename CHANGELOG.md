@@ -9,6 +9,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Genshin inventory names and descriptions.** Two optional switches in
+  Accessibility let the narrator read the selected card on the Quest and
+  Gadget tabs. In the Quest recording, several items passed in a quarter
+  of a second. Waiting half a second for a name and longer for a description
+  let the replay announce five selections without reading the whole grid.
+  The article reader took over when a report opened, even though OCR could
+  still see the inventory behind it. Descriptions work with names off and
+  play in chunks so moving to another item can cut a long reading short.
+
 - **Genshin quest objectives and interaction prompts.** Two independent
   Accessibility switches let the narrator read the tracker and nearby
   actions or names. Both start off. The compact tracker changed from

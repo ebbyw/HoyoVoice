@@ -77,8 +77,11 @@ def test_hud_refresh():
         assert ocr.recognize.call_args.args[1] is None
         prefs["tracked_objectives"] = False
         assert not live.hud_enabled()
-        prefs["interaction_prompts"] = True
-        assert live.hud_enabled()
+        for key in ("interaction_prompts", "highlighted_items", "item_descriptions"):
+            prefs[key] = True
+            assert live.hud_enabled()
+            prefs[key] = False
+        prefs["item_descriptions"] = True
         live.game.set_setting("hsr")
         assert not live.hud_enabled()
 

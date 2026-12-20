@@ -24,7 +24,8 @@ class AccessibilityTests(unittest.TestCase):
 
     def test_master_preserves_independent_preferences_across_restart(self):
         for key in ("speaker_names", "longer_choices", "number_choices", "status",
-                    "tracked_objectives", "interaction_prompts"):
+                    "tracked_objectives", "interaction_prompts",
+                    "highlighted_items", "item_descriptions"):
             saved = validate(normalize({key: True}))
             loaded = normalize(json.loads(json.dumps(saved)))
             self.assertFalse(active(loaded, key))
@@ -34,9 +35,17 @@ class AccessibilityTests(unittest.TestCase):
     def test_screen_reading_does_not_enable_automatic_genshin_announcements(self):
         loaded = normalize({"enabled": True, "read_screen": True, "status": True})
         self.assertTrue(action_allowed(loaded, "read_screen"))
-        for key in ("tracked_objectives", "interaction_prompts"):
+        for key in ("tracked_objectives", "interaction_prompts",
+                    "highlighted_items", "item_descriptions"):
             self.assertFalse(loaded[key])
             self.assertFalse(action_allowed(dict(loaded, **{key: True}), key))
+
+    def test_existing_genshin_preferences_leave_inventory_off(self):
+        old = {"enabled": True, "interaction_prompts": True, "tracked_objectives": True}
+        loaded = normalize(old)
+        self.assertFalse(loaded["highlighted_items"])
+        self.assertFalse(loaded["item_descriptions"])
+        self.assertTrue(active(loaded, "interaction_prompts"))
 
     def test_upgrading_keeps_screen_reading_off(self):
         old = {"enabled": True, "shortcuts": True, "repeat": True}
