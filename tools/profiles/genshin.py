@@ -259,6 +259,124 @@ class Genshin(Profile):
             other = other or bool(self._HINT_WORD.match(text))
         return other
 
+    def inventory_detail(self, blocks):
+        """Selected item and visible description on the Quest or Gadget tab."""
+        # The grid itself mostly OCRs as quantities. Shots 387–388 put the
+        # detail card at x=.714–.717, title cy=.853 and type cy=.813.
+        # Require agreement with the active tab before trusting the title.
+        conf = self.confident(blocks)
+        tabs = [b["text"].strip().lower() for b in conf
+                if .08 <= b["x"] <= .12 and .91 <= b["y"] + b["h"] / 2 <= .95]
+        if len(tabs) != 1 or tabs[0] not in ("quest", "gadget"):
+            return None
+        if not any(.74 <= b["x"] <= .85 and .91 <= b["y"] + b["h"] / 2 <= .95
+                   and re.search(r"inventory\s*capacity", b["text"], re.I) for b in conf):
+            return None
+        # A readable article leaves the inventory legible behind it, but
+        # replaces Leave with Return and draws a new heading over the grid.
+        hints = [b["text"] for b in conf if in_region(b, self.HINT_STRIP)]
+        if (not any(self._is_hint(t, ("leave",)) for t in hints)
+                or any(self._is_hint(t, ("return",)) for t in hints)
+                or any(in_region(b, self.READABLE_TITLE) for b in conf)):
+            return None
+
+        card = [b for b in blocks if b["confidence"] >= self.READABLE_MIN_CONF
+                and .703 <= b["x"] and b["x"] + b["w"] <= .95]
+        # rec_20260809_080614 has an R3 glyph on the title row at x=.923.
+        names = [b for b in card if b["x"] < .91 and .835 <= b["y"] + b["h"] / 2 <= .875]
+        if (len(names) != 1 or names[0]["x"] > .73
+                or names[0]["confidence"] < self.MIN_CONF
+                or not self._WORD.search(names[0]["text"])):
+            return None
+        kinds = [b["text"].strip().lower() for b in card
+                 if b["x"] <= .73 and .795 <= b["y"] + b["h"] / 2 < .83]
+        # Re-reading shot 387 at thumbnail size joins the tail of the Q.
+        expected = ("quest item", "ouest item") if tabs[0] == "quest" else ("gadget",)
+        if len(kinds) != 1 or kinds[0] not in expected:
+            return None
+
+        # Stars sit at cy=.68. Descriptions start at .615, with a .023
+        # pitch and .044 paragraph gaps. The separate Gameplay Tutorial
+        # action shares the last body row's position on the Gadget tab.
+        lines = []
+        previous = .64
+        body = [b for b in card if .12 <= b["y"] + b["h"] / 2 <= .64]
+        for row in self._reading_rows(body):
+            cy = row[0]["y"] + row[0]["h"] / 2
+            if row[0]["x"] > .73 or previous - cy > .06:
+                break
+            line = " ".join(b["text"].strip() for b in row)
+            if line.lower() == "gameplay tutorial":
+                break
+            lines.append(line)
+            previous = cy
+        return names[0]["text"].lstrip("> ").strip(), " ".join(lines)
+
+    def interaction_prompt(self, blocks):
+        """Return nearby actions or names in screen order, without button icons."""
+        # Chat at bottom left separates the world HUD from similar lists on
+        # the map. Vision sometimes joins its controller glyph to the word.
+        if not any(b["x"] < .12 and b["y"] < .09
+                   and re.search(r"\bchat\b", b["text"], re.I) for b in blocks):
+            return ""
+
+        # rec_20260809_143259 starts with two NPCs at cy .525 and .471,
+        # then one at .499. Open and the key prompts in the Aug 12 shots
+        # center at .497-.499. The glyphs can pull x from .631 to .575.
+        rows = []
+        for b in blocks:
+            cy = b["y"] + b["h"] / 2
+            if not (.565 <= b["x"] <= .64 and .022 <= b["h"] <= .041):
+                continue
+            label = re.sub(r"^[^A-Za-z0-9]+", "", b["text"]).strip()
+            if b["x"] < .60:
+                label = re.sub(r"^[QFO0]\s+", "", label)
+            if not re.search(r"[A-Za-z]{2}", label):
+                continue
+            rows.append((cy, label))
+
+        # A single offset label can be a floating reward or nameplate.
+        # Require the pair when nothing sits on the center line.
+        single = [label for cy, label in rows if .489 <= cy <= .506]
+        if len(single) == 1:
+            return single[0]
+        upper = [label for cy, label in rows if .515 <= cy <= .535]
+        lower = [label for cy, label in rows if .461 <= cy <= .481]
+        if len(upper) == len(lower) == 1:
+            return upper[0] + ". " + lower[0]
+        return ""
+
+    def tracked_objective(self, blocks):
+        """Return the objective, preceded by a separate title line if expanded."""
+        # Shots 306, 413 and 431 show a large title and a navigation hint.
+        # The compact tracker puts the objective where the title was, with
+        # distance or area status below it (434–439). All rows start at
+        # x=.069–.073, first centers at y=.762–.767, row pitch .015–.030.
+        # On 480p replays the diamond joins the first row at x=.054.
+        # Require the footer too. Achievement names occupy this same band.
+        rows = sorted(((b["y"] + b["h"] / 2, b["text"].lstrip("•*→> ◆◇").strip())
+                       for b in self.confident(blocks)
+                       if .052 <= b["x"] <= .08 and b["x"] + b["w"] < .39
+                       and .65 <= b["y"] + b["h"] / 2 <= .78), reverse=True)
+        if not rows or rows[0][0] < .752:
+            return ""
+        lines = []
+        for i, (cy, text) in enumerate(rows):
+            if i and not .009 <= rows[i-1][0] - cy <= .038:
+                break
+            key = re.sub(r"\s+", "", text.lower())
+            if key.endswith("presstonavigate"):
+                if len(lines) >= 2:
+                    return lines[0] + "\n" + " ".join(lines[1:])
+                break
+            if key in {"questareareached", "locatedonanotherlevel"} or re.fullmatch(
+                    r"[↑↓↗↘▲▼•]?[0-9][0-9,.]*k?m", key):
+                return " ".join(lines)
+            if not re.search(r"[a-z]{2}", key):
+                break
+            lines.append(text)
+        return ""
+
     # --- Readable articles ---------------------------------------------
     # The reading panel ("Investigative Report: Bakunawa"): a gold title
     # centered under an ornate rule, prose in a fixed column below it, and

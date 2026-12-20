@@ -9,6 +9,42 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Genshin inventory names and descriptions.** Two optional switches in
+  Accessibility let the narrator read the selected card on the Quest and
+  Gadget tabs. In the Quest recording, several items passed in a quarter
+  of a second. Waiting half a second for a name and longer for a description
+  let the replay announce five selections without reading the whole grid.
+  The article reader took over when a report opened, even though OCR could
+  still see the inventory behind it. Descriptions work with names off and
+  play in chunks so moving to another item can cut a long reading short.
+
+- **Genshin quest objectives and interaction prompts.** Two independent
+  Accessibility switches let the narrator read the tracker and nearby
+  actions or names. Both start off. The compact tracker changed from
+  33 to 31 to 18 meters while the objective stayed the same, so distance
+  helps locate the tracker but never triggers speech. Replaying five
+  saved frames in sequence produced four distinct objectives. A separate
+  video replay announced a pair of NPCs, then the guild receptionist, and
+  left the voiced greeting to the game.
+
+- **Read screen on demand.** Enable the button in Accessibility and, if
+  useful, its Alt+Shift+D shortcut. Each request reads one full capture
+  frame, even when the dialogue region has stayed still. On two Genshin
+  inventory captures and a quest objective, Apple Vision and the narrator
+  produced readings of 57, 34 and 16 seconds. The first row plays while
+  the next group renders, and a new request replaces the remaining audio.
+  Repeat still recalls the last story line. The manual read adds no
+  screenshot or recognized text to the session log.
+
+- **Optional accessibility controls.** The dashboard links to a separate
+  page for speaker names, longer prompts, choice numbering, repeat and stop
+  controls, keyboard shortcuts and screen-reader status announcements.
+  All start off. In a Genshin replay, Katheryne’s guild menu stayed silent
+  by default. With longer lists and numbering enabled, the reader sent all
+  seven options to synthesis in order, including the top reward option.
+  Repeat keeps the full list because the dashboard log cuts off at 160
+  characters, partway through that prompt.
+
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.
   The monitoring-device recording had zero speech clips. Confirm also appears

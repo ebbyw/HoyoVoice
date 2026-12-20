@@ -97,6 +97,55 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 
 The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network. Everyone who can reach the dashboard can resume the reader, view the feed, download logs, recordings and shots, import voices and change settings. Keep it off the public internet.
 
+### Optional accessibility controls
+
+Open **Accessibility** beside Screenshot. Everything starts off. Check
+**Enable accessibility features**, choose the features you want and select
+**Save settings**. Turning the master switch off keeps your choices for later.
+**Reset accessibility settings** clears just these preferences.
+
+- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads,
+  include recognized prompts with three or more choices, or number choices
+  from top to bottom. A number tells you the order on screen. It cannot tell
+  you which option is highlighted or select it for you.
+- **Read tracked objectives** announces the active Genshin objective when it
+  changes, including the quest title if visible. Walking closer to the marker
+  won’t repeat the objective.
+- **Read interaction prompts** announces a visible Genshin action or NPC
+  name. Move away and back to hear it again. This works with the English
+  controller layout when the Chat hint is visible and one or two prompts
+  appear to the right of center. Larger stacks and brief prompts can be missed.
+- **Read highlighted items** announces the selected item’s name on Genshin’s
+  Quest and Gadget inventory tabs. Pause on an item for at least half a second.
+- **Read item descriptions** reads the visible description after the selection
+  settles, even if names are off. Moving to another item interrupts the old
+  reading. Both switches use the detail panel, so a grid without a clear
+  selection stays quiet. Use **Read screen** on other tabs.
+- **Read screen** adds a button at the top of the Accessibility page. Resume
+  the reader and press it on a stationary screen. The narrator reads the
+  visible English text once, including menu labels and potentially private
+  notifications. Press again for a fresh reading. OCR can miss words or mix
+  columns. Automatic dialogue reading waits until narration finishes, so
+  enable **Stop speaking** too if you want to interrupt a long page.
+- **Repeat last line** repeats the last story reading or choice list, even
+  if the log shortened it. A manual screen reading leaves that history
+  intact. **Stop speaking** cancels the current reading and queued speech.
+- **Keyboard shortcuts** work while the Accessibility page has focus. Enable
+  each binding separately, along with its playback button where applicable.
+  Use Alt+Shift+D to read the screen, Alt+Shift+P to pause or resume,
+  Alt+Shift+R to repeat and Alt+Shift+S to stop. On Mac, use Option for Alt.
+- **Announce reader status** lets a screen reader report changes such as
+  paused, ready or lost capture on either page. On the dashboard, press Tab
+  to reach links that skip directly to capture devices or Test TTS.
+
+The Genshin announcements wait for a gap in dialogue and game speech.
+They need two matching OCR reads. If a prompt vanishes while waiting, the
+reader drops it. If auto-detection hasn’t switched games yet, select **Genshin
+Impact** under **game**.
+
+Read screen does not save a screenshot or add the recognized text to the
+log. If you are recording, the video and narration still go into the recording.
+
 ## Adding your own voice actors
 
 In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
@@ -168,9 +217,10 @@ The catalog includes American and British English voices, plus voices from Spani
 |---|---|
 | Dialogue | The speaker's cast voice when the game leaves the line silent. |
 | Story choices with one or two options | The player's voice after the preceding line, when there is a gap in speech. Two options have a pause between them. The defaults are `Traveler` and `Trailblazer`. |
-| Three or more options | Logged as a menu and left silent. The reader can also reject a list without a speaker, such as map destinations. |
+| Three or more options | Logged as a menu and left silent by default. [Read longer choice lists](#optional-accessibility-controls) can speak recognized prompts. The reader can also reject a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
+| Genshin Quest and Gadget inventory | Optional [item names and descriptions](#optional-accessibility-controls) from the selected card. Both start off. |
 | Genshin field tutorials | The narrator reads the centered instructions below the illustration once while the Confirm prompt is visible. |
 | Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
@@ -179,7 +229,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Star Rail phone Messages and incoming popups | Messages as they arrive, including your reply once it appears as a sent bubble. Contact lists, delivery notices and unsent reply buttons stay quiet. A reward overlay lets queued messages finish. |
 | Star Rail Furbobocom | Clue Investigation threads, group-chat popups and results, narrator-read clue clippings, player choices and office dialogue with corner nameplates. Press Affairs and Furbo List cards stay quiet. |
 | Floating host bubbles | The character selected by `settings.overlay_speaker`. |
-| Ordinary menus, boards and HUD labels | Ignored. |
+| Ordinary menus, boards and HUD labels | Ignored by default. [Accessibility](#optional-accessibility-controls) offers on-demand reading and optional Genshin objectives and interaction prompts. |
 
 ## How it stays out of the way
 
