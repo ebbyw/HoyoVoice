@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+import accessibility
 from cast_list import Conflicts, export_cast, parse_request
 from profiles import PROFILES, profile_choices
 
@@ -120,6 +121,10 @@ VOICE_CATALOG = [
 
 STYLE = """
 body{font:14px -apple-system,sans-serif;background:#14151a;color:#e8e8ec;margin:0;padding:16px}
+:focus-visible{outline:3px solid #ffd479;outline-offset:2px}
+label.muted{color:#b5b8c4}
+.skip{position:absolute;left:-9999px}
+.skip:focus{left:12px;top:8px;background:#14151a;color:white;padding:12px;z-index:20}
 h1{font-size:18px;margin:0 0 12px}h2{font-size:14px;color:#9aa;margin:18px 0 6px}
 h1 a{color:#8ab4f8;font-size:13px;font-weight:normal;text-decoration:none;margin-left:8px}
 table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;text-align:left;border-bottom:1px solid #26272e;vertical-align:top}
@@ -152,13 +157,17 @@ a.btn:hover{border-color:#7ec97e}
 .shot:hover img{display:block}
 """
 
-PAGE = """<!doctype html><html><head><meta charset="utf-8">
+PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HoyoVoice</title><style>__STYLE__</style></head><body>
+<a class="skip" href="#vidDev">Skip to capture devices</a>
+<a class="skip" href="#sayText">Skip to Test TTS</a>
 <h1>HoyoVoice <span class="muted" style="font-size:12px;font-weight:normal">v__VERSION__</span>
 <button id="observeBtn" onclick="toggleObserve()">Pause</button>
 <button id="recordBtn" onclick="toggleRecord()">⏺ Record</button>
-<button onclick="post('/api/screenshot',{})" title="Save the current frame (full size, with its OCR blocks as .json) to the recordings folder">📷 Screenshot</button></h1>
+<button onclick="post('/api/screenshot',{})" title="Save the current frame (full size, with its OCR blocks as .json) to the recordings folder">📷 Screenshot</button>
+<a class="btn" href="/accessibility">Accessibility</a></h1>
+<div id="readerAnnouncement" aria-live="polite" aria-atomic="true" style="position:absolute;clip-path:inset(50%)"></div>
 
 <div class="cols">
   <div>
@@ -203,9 +212,9 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       <div id="castResult" class="muted" role="status"></div>
     </div>
     <div style="margin-top:8px">
-      <span class="muted">Test TTS</span>
+      <label class="muted" for="sayText">Test TTS</label>
       <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
-      <select id="sayVoice"></select>
+      <select id="sayVoice" aria-label="Test voice"></select>
       <button onclick="say()">Speak</button>
     </div>
     <div style="margin-top:8px">
@@ -214,17 +223,17 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
   </div>
   <div>
     <div style="margin-bottom:6px">
-      <span class="muted">video</span> <select id="vidDev"></select>
-      <span class="muted">audio</span> <select id="audDev"></select>
-      <span class="muted" title="Where HoyoVoice speaks. Leave on System default to follow Windows.">speaks to</span>
+      <label class="muted" for="vidDev">video</label> <select id="vidDev"></select>
+      <label class="muted" for="audDev">audio</label> <select id="audDev"></select>
+      <label class="muted" for="outDev" title="Where HoyoVoice speaks. Leave on System default to follow Windows.">speaks to</label>
       <select id="outDev"></select>
       <button onclick="applyDev()">Apply</button>
     </div>
     <div style="margin-bottom:6px">
-      <span class="muted">game</span> <select id="gameSel" onchange="setGame()"></select>
+      <label class="muted" for="gameSel">game</label> <select id="gameSel" onchange="setGame()"></select>
       <span class="muted" id="gameActive"></span>
     </div>
-    <a href="/live.jpg" target="_blank"><img id="preview" style="width:100%;border-radius:8px;border:1px solid #26272e"></a>
+    <a href="/live.jpg" target="_blank"><img id="preview" alt="Open live capture in a new tab" style="width:100%;border-radius:8px;border:1px solid #26272e"></a>
     <div id="previewOff" style="display:none;width:100%;aspect-ratio:16/9;border-radius:8px;border:1px solid #26272e;background:#0c0d10;color:#e0605e;align-items:center;justify-content:center;font-size:15px">reader paused · capture active</div>
     <div style="margin-top:6px"><span class="muted">recordings + screenshots save to</span>
       <input id="recDir" size="24" autocomplete="off"><button id="recSet" onclick="setRecDir()">Set</button></div>
@@ -407,9 +416,14 @@ async function tick(){
   try{
     const s=await (await fetch('/api/state')).json();
     observing=s.observing;
+    const announcement=document.getElementById('readerAnnouncement');
+    const statusText=s.accessibility?.enabled && s.accessibility.status?s.reader_status:'';
+    if(announcement.textContent!==statusText) announcement.textContent=statusText;
     document.getElementById('preview').style.display=observing?'':'none';
     document.getElementById('previewOff').style.display=observing?'none':'flex';
-    document.getElementById('observeBtn').textContent=observing?'Pause':'Resume';
+    const observeButton=document.getElementById('observeBtn');
+    const label=observing?'Pause':'Resume';
+    if(observeButton.textContent!==label) observeButton.textContent=label;
     const st=document.getElementById('status');
     st.textContent=(observing?'· live · ':'· PAUSED · ')+s.metrics.uptime;
     st.className=observing?'live':'paused';
@@ -768,6 +782,60 @@ def start_webui(shared, port=DASHBOARD_PORT):
         print(f"dashboard: served log.txt ({len(out)} lines)", flush=True)
         return resp
 
+    @app.get("/accessibility")
+    def accessibility_page():
+        from accessibility_page import PAGE as page
+        return page
+
+    def preferences():
+        return accessibility.normalize(shared["voices"].get("settings", {}).get("accessibility"))
+
+    def reader_status():
+        if not shared["observing"]["on"]:
+            return "Reader paused"
+        if not accessibility.active(preferences(), "status"):
+            return ""
+        # A long synthesis can hold the reader loop while capture stays healthy.
+        try:
+            age = time.time() - shared["frame"].stat().st_mtime
+        except (KeyError, OSError):
+            return "Waiting for capture"
+        return "Capture lost" if age > 10 else "Reader ready"
+
+    def reader_command(*args):
+        result = Future()
+        shared["commands"].put((*args, result))
+        try:
+            return jsonify(result.result(timeout=15))
+        except TimeoutError:
+            if result.cancel():
+                return jsonify(error="Reader busy. Command cancelled."), 503
+            return jsonify(error="Reader still busy. Check the current state."), 503
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except OSError:
+            return jsonify(error="Could not save preferences. Settings unchanged."), 500
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
+
+    @app.route("/api/accessibility", methods=["GET", "POST"])
+    def reader_preferences():
+        if request.method == "GET":
+            return jsonify(preferences())
+        try:
+            prefs = accessibility.validate(request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        return reader_command("accessibility", prefs)
+
+    @app.post("/api/accessibility/action")
+    def reader_action():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not accessibility.action_allowed(
+                preferences(), data.get("action"), data.get("shortcut", False)):
+            return jsonify(error="This control is disabled. Check your settings."), 403
+        return reader_command("reader_action", data["action"], data.get("shortcut", False))
+
     @app.get("/api/state")
     def state():
         return jsonify({
@@ -785,6 +853,8 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "voice_import": dict(shared["voice_import"]),
             "metrics": shared["metrics_fn"](),
             "observing": shared["observing"]["on"],
+            "accessibility": preferences(),
+            "reader_status": reader_status(),
             "recording": shared["recording"]["on"],
             "finalizing": shared["recording"].get("finalizing", False),
             "game": {

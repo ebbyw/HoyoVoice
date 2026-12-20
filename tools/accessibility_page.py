@@ -1,0 +1,179 @@
+"""Optional reader controls, kept separate from the main dashboard."""
+
+PAGE = """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accessibility · HoyoVoice</title>
+<style>
+:root{color-scheme:dark}
+body{margin:auto;max-width:42rem;padding:1rem;background:#14151a;color:#e8e8ec;font:1rem/1.5 system-ui,sans-serif}
+h1{font-size:1.6rem;margin:.5rem 0}h2{font-size:1.15rem;margin:0 0 .4rem}
+a{color:#9ec6ff}
+section{background:#1e2027;padding:1rem;border-radius:.7rem;margin:.8rem 0}
+label{display:block;padding:.4rem 0;font-weight:600;cursor:pointer}
+input{margin:0 .6rem 0 0;vertical-align:middle;width:1.2rem;height:1.2rem;accent-color:#9ec6ff}
+p{margin:.3rem 0;color:#c0c4d0}
+label+p{margin:0 0 .35rem 1.8rem;font-size:.95rem}
+button{font:inherit;background:#252833;color:inherit;border:1px solid #828799;
+  border-radius:.4rem;cursor:pointer;padding:.45rem .85rem;margin:.25rem .3rem .25rem 0}
+button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
+:focus-visible{outline:3px solid #ffd479;outline-offset:3px}
+#message{color:#9ae6af}#error{color:#ffaaa3}
+</style></head>
+<body><main>
+<a href="/">Back to dashboard</a>
+<h1>Accessibility</h1>
+<p id="loading" role="status">Loading preferences…</p>
+<p id="error" role="alert"></p>
+<div id="actions" hidden>
+  <button id="repeat" type="button">Repeat last line</button>
+  <button id="stop" type="button">Stop speaking</button>
+</div>
+<p id="reader" aria-live="polite" aria-atomic="true"></p>
+<form id="preferences" hidden autocomplete="off">
+  <label><input type="checkbox" name="enabled" aria-describedby="mode">Enable accessibility features</label>
+  <p id="mode"></p>
+  <section>
+    <h2>Dialogue</h2>
+    <label><input type="checkbox" name="speaker_names">Say speaker names</label>
+    <p>Say the name once before each dialogue line HoyoVoice reads.</p>
+    <label><input type="checkbox" name="longer_choices">Read longer choice lists</label>
+    <p>Include recognized dialogue prompts with three or more options.</p>
+    <label><input type="checkbox" name="number_choices">Number choices</label>
+    <p>Say the count and number each option from top to bottom. Numbers describe order only.</p>
+  </section>
+  <section>
+    <h2>Playback controls</h2>
+    <p>Show these buttons at the top of this page.</p>
+    <label><input type="checkbox" name="repeat">Repeat last line</label>
+    <p>Hear the last available story line or choice list again.</p>
+    <label><input type="checkbox" name="stop">Stop speaking</label>
+    <p>Cancel the current read. The next new line can still play.</p>
+  </section>
+  <section>
+    <h2>Keyboard shortcuts</h2>
+    <label><input type="checkbox" name="shortcuts">Enable keyboard shortcuts</label>
+    <p>Choose individual shortcuts below. They work only on this page. Repeat and Stop also require their playback buttons. On Mac use Option for Alt.</p>
+    <label><input type="checkbox" name="shortcut_pause">Alt + Shift + P — Pause or resume</label>
+    <label><input type="checkbox" name="shortcut_repeat">Alt + Shift + R — Repeat last line</label>
+    <label><input type="checkbox" name="shortcut_stop">Alt + Shift + S — Stop speaking</label>
+  </section>
+  <section>
+    <h2>Dashboard</h2>
+    <label><input type="checkbox" name="status">Announce reader status</label>
+    <p>Let your screen reader announce changes on this page and the dashboard.</p>
+  </section>
+  <button type="submit">Save settings</button>
+  <button type="button" id="reset">Reset accessibility settings</button>
+  <p id="pending"></p>
+</form>
+<p id="message" role="status"></p>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const form=byId('preferences');
+const boxes=Array.from(form.querySelectorAll('input'));
+const bindings={KeyP:'pause',KeyR:'repeat',KeyS:'stop'};
+let saved={}, dirty=false, saving=false, revision=0;
+
+function canUse(action){
+  return saved.enabled && (action==='pause'||saved[action]);
+}
+function shortcut(event){
+  const action=bindings[event.code];
+  if(!action || !saved['shortcut_'+action] || !canUse(action) ||
+      !event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey ||
+      event.defaultPrevented || event.repeat || event.isComposing ||
+      event.target.isContentEditable || event.target.matches('textarea,select,input:not([type=checkbox])')) return;
+  event.preventDefault();
+  run(action,true);
+}
+async function post(path,data){
+  const response=await fetch('/api/accessibility'+path,{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const result=await response.json();
+  if(!response.ok) throw Error(result.error||'Request failed.');
+  return result;
+}
+async function run(action,shortcut=false){
+  byId('error').textContent='';
+  try{await post('/action',{action,shortcut});}
+  catch(error){byId('error').textContent=error.message;}
+}
+for(const action of ['repeat','stop']) byId(action).onclick=()=>run(action);
+
+function describe(){
+  byId('mode').textContent=form.elements.enabled.checked
+    ? 'Choose the features to use, then save settings.'
+    : 'Features are inactive when disabled. Your selections are remembered.';
+  byId('pending').textContent=dirty?'Unsaved changes':'';
+}
+function apply(settings){
+  saved=settings;
+  if(!dirty){
+    for(const box of boxes) box.checked=saved[box.name];
+    describe();
+  }
+  for(const action of ['repeat','stop']) byId(action).hidden=!canUse(action);
+  byId('actions').hidden=!canUse('repeat')&&!canUse('stop');
+  if(saved.enabled && saved.shortcuts) document.addEventListener('keydown',shortcut);
+  else document.removeEventListener('keydown',shortcut);
+  if(!saved.enabled || !saved.status) byId('reader').textContent='';
+  if(form.hidden){
+    form.hidden=false;
+    byId('loading').hidden=true;
+    byId('message').textContent='';
+  }
+}
+form.onchange=()=>{
+  dirty=true;
+  byId('message').textContent='';
+  describe();
+};
+async function save(reset){
+  if(saving) return;
+  saving=true;
+  revision++;
+  for(const box of boxes) box.disabled=true;
+  byId('error').textContent='';
+  byId('message').textContent='Saving…';
+  const values=Object.fromEntries(boxes.map(box=>[box.name,!reset&&box.checked]));
+  try{
+    const result=await post('',values);
+    dirty=false;
+    apply(result);
+    byId('message').textContent=reset?'Accessibility settings reset.':'Settings saved.';
+  }catch(error){
+    byId('message').textContent='';
+    byId('error').textContent='Could not save settings. '+error.message;
+  }finally{
+    revision++;
+    for(const box of boxes) box.disabled=false;
+    saving=false;
+  }
+}
+form.onsubmit=event=>{event.preventDefault();save(false);};
+byId('reset').onclick=()=>save(true);
+
+async function refresh(){
+  const before=revision;
+  try{
+    const response=await fetch('/api/state',{cache:'no-store'});
+    if(!response.ok) throw Error();
+    const state=await response.json();
+    // A poll begun before the save must not restore a disabled shortcut.
+    if(before!==revision || saving) return;
+    apply(state.accessibility);
+    const status=saved.enabled && saved.status?state.reader_status:'';
+    if(byId('reader').textContent!==status) byId('reader').textContent=status;
+  }catch{
+    if(form.hidden) byId('loading').textContent='Waiting for HoyoVoice…';
+    else if(saved.enabled && saved.status && byId('reader').textContent!=='Disconnected')
+      byId('reader').textContent='Disconnected';
+  }finally{
+    setTimeout(refresh,1000);
+  }
+}
+refresh();
+</script></body></html>"""

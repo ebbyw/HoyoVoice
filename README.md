@@ -97,6 +97,29 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 
 The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network. Everyone who can reach the dashboard can resume the reader, view the feed, download logs, recordings and shots, import voices and change settings. Keep it off the public internet.
 
+### Optional accessibility controls
+
+Open **Accessibility** beside Screenshot. Everything starts off. Check
+**Enable accessibility features**, choose the features you want and select
+**Save settings**. Turning the master switch off keeps your choices for later.
+**Reset accessibility settings** clears just these preferences.
+
+- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads,
+  include recognized prompts with three or more choices, or number choices
+  from top to bottom. A number tells you the order on screen. It cannot tell
+  you which option is highlighted or select it for you.
+- **Playback controls** adds **Repeat last line** and **Stop speaking** to the
+  Accessibility page. Repeat uses the full last reading, even if the log
+  shortened it. Stop cancels the current reading and queued speech. The next
+  new line can still play.
+- **Keyboard shortcuts** work while the Accessibility page has focus. Enable
+  each binding separately. Use Alt+Shift+P to pause or resume, Alt+Shift+R to
+  repeat and Alt+Shift+S to stop speaking. On Mac, use Option for Alt. Repeat
+  and Stop also need their playback controls enabled.
+- **Announce reader status** lets a screen reader report changes such as
+  paused, ready or lost capture on either page. On the dashboard, press Tab
+  to reach links that skip directly to capture devices or Test TTS.
+
 ## Adding your own voice actors
 
 In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
@@ -168,7 +191,7 @@ The catalog includes American and British English voices, plus voices from Spani
 |---|---|
 | Dialogue | The speaker's cast voice when the game leaves the line silent. |
 | Story choices with one or two options | The player's voice after the preceding line, when there is a gap in speech. Two options have a pause between them. The defaults are `Traveler` and `Trailblazer`. |
-| Three or more options | Logged as a menu and left silent. The reader can also reject a list without a speaker, such as map destinations. |
+| Three or more options | Logged as a menu and left silent by default. [Read longer choice lists](#optional-accessibility-controls) can speak recognized prompts. The reader can also reject a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
 | Genshin field tutorials | The narrator reads the centered instructions below the illustration once while the Confirm prompt is visible. |

@@ -9,6 +9,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Optional accessibility controls.** The dashboard links to a separate
+  page for speaker names, longer prompts, choice numbering, repeat and stop
+  controls, keyboard shortcuts and screen-reader status announcements.
+  All start off. In a Genshin replay, Katheryne’s guild menu stayed silent
+  by default. With longer lists and numbering enabled, the reader sent all
+  seven options to synthesis in order, including the top reward option.
+  Repeat keeps the full list because the dashboard log cuts off at 160
+  characters, partway through that prompt.
+
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.
   The monitoring-device recording had zero speech clips. Confirm also appears

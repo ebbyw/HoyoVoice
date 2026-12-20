@@ -42,6 +42,7 @@ from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
+import accessibility  # noqa: E402
 import voicepack  # noqa: E402
 from cast_list import Conflicts, combine_cast  # noqa: E402
 import voice_design  # noqa: E402
@@ -664,7 +665,7 @@ def take_screenshot():
 
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
-              can_replay=False, shot=False, extend=False):
+              can_replay=False, shot=False, extend=False, synth_text=None):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -687,7 +688,7 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
             prev["text"] = text[:160]
             return prev["id"]
     event_seq["n"] += 1
-    said = tts_text(text)[:160]
+    said = tts_text(synth_text if synth_text is not None else text)[:160]
     events.append({
         "id": event_seq["n"], "t": datetime.now().strftime("%H:%M:%S"),
         # what the synthesizer was handed, when that isn't the line as
@@ -1785,6 +1786,41 @@ def same_line(a, b, cutoff=0.9):
     return sm.ratio() >= cutoff
 
 
+def dialogue_synthesis_text(speaker, text, extension=False):
+    if speaker and not extension and accessibility_on("speaker_names"):
+        return f"{speaker}. {text}"
+    return text
+
+
+def choice_synthesis_text(opts):
+    if not accessibility_on("number_choices"):
+        return " … ".join(opts)
+    count = "One choice." if len(opts) == 1 else f"{len(opts)} choices."
+    return count + " " + " … ".join(
+        f"Option {i}, {option}" for i, option in enumerate(opts, 1))
+
+
+def choice_features(opts):
+    if len(opts) > 2 and not accessibility_on("longer_choices"):
+        return ()
+    keys = ("longer_choices",) if len(opts) > 2 else ()
+    if accessibility_on("number_choices"):
+        keys += ("number_choices",)
+    return keys
+
+
+def remember_options(recent_lines, speaker, opts):
+    # Four slots normally hold the underlying line and up to two replies.
+    # A seven-option menu would evict both the line and the first replies.
+    # Grow for this prompt only, then return to normal on the next read.
+    size = max(DEDUP_WINDOW, len(opts) + 1)
+    if recent_lines.maxlen != size:
+        recent_lines = deque(recent_lines, maxlen=size)
+    for opt in opts:
+        remember_line(recent_lines, speaker, normalize_text(opt), stack=True)
+    return recent_lines
+
+
 # An option's tail has to be this many characters before it may stand in for
 # the whole option: "Yes." and "No." differ only in their first word, and
 # collapsing two short options onto each other would silently drop one.
@@ -2284,6 +2320,8 @@ class Speech:
         self.sia = SentimentIntensityAnalyzer()
         self.t_play = None
         self._qr = False
+        self._features = ()
+        self._prompt = None
         self._effects = {}                # sound file → decoded 24k mono
         self._synth_lock = threading.Lock()
         self._play_lock = threading.RLock()
@@ -2319,6 +2357,8 @@ class Speech:
     def stop(self):
         with self._lock("_play_lock", reentrant=True):
             interrupted = self.player.stop()
+            self._features = ()
+            self._prompt = None
             self._qr = False
             # if a recorded clip was cut short (yield/interrupt), trim it in the mix
             if interrupted and recording["on"] and recording["clips"]:
@@ -2326,6 +2366,26 @@ class Speech:
                 if last.get("end") is None:
                     last["end"] = time.monotonic() - recording["t0"]
             self.t_play = None
+
+    def stop_disabled_features(self):
+        with self._play_lock:
+            if any(not accessibility_on(key) for key in self._features):
+                self.stop()
+
+    def check_prompt(self, visible):
+        # Two misses, just like settling a new prompt. A single OCR miss
+        # should not cut a long menu in half. Manual repeats have no prompt.
+        with self._play_lock:
+            if self._prompt is None:
+                return
+            if not self.playing:
+                self._prompt = None
+            elif same_option(visible, self._prompt):
+                self._prompt_missed = False
+            elif self._prompt_missed:
+                self.stop()
+            else:
+                self._prompt_missed = True
 
     def effect(self, path):
         """A stage-direction sound, decoded once and resampled to the synth
@@ -2438,12 +2498,15 @@ class Speech:
         self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def play(self, audio, qr=False):
+    def play(self, audio, qr=False, *, features=(), prompt=None):
         if audio is None or not len(audio):
             return
         with self._lock("_play_lock", reentrant=True):
             self.stop()
             self._qr = qr
+            self._features = features
+            self._prompt = prompt
+            self._prompt_missed = False
             # trim Kokoro's silence padding: snappier starts, tight handoffs
             audio = self.trim(audio)
             self.sf.write(WAV, audio, 24000)
@@ -2883,11 +2946,89 @@ def save_spoken_cache(recent_lines):
         print(f"[cannot save recent lines: {exc}]", flush=True)
 
 
+def accessibility_on(key):
+    return accessibility.active(VOICES.get("settings", {}).get("accessibility"), key)
+
+
+# Log entries are clipped at 160 characters. A seven-option list needs the
+# complete text and its original boundaries, even after a test or a re-read.
+last_story = deque(maxlen=1)
+
+
+def remember_story(speaker, text, *, options=None, dialogue=False):
+    last_story.append((speaker, text, options, dialogue))
+
+
+def repeat_story(speech):
+    if not last_story:
+        raise RuntimeError("No story line to repeat yet.")
+    speaker, text, options, dialogue = last_story[-1]
+    features = ("repeat",)
+    if options:
+        if len(options) > 2 and not accessibility_on("longer_choices"):
+            raise RuntimeError("Reading longer choice lists is disabled.")
+        spoken = choice_synthesis_text(options)
+        features += choice_features(options)
+    elif dialogue:
+        spoken = dialogue_synthesis_text(speaker, text)
+        if spoken != text:
+            features += ("speaker_names",)
+    else:
+        spoken = text
+    voice, base = pick_voice(speaker)
+    audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
+    if audio is None or not len(audio):
+        raise RuntimeError("Could not repeat this line. Check the reader log.")
+    speech.play(audio, features=features)
+    add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken)
+
+
+def set_observing(speech, on):
+    observing["on"] = on
+    if not on:
+        speech.stop()
+    print(f"[observation {'resumed' if on else 'paused'}]", flush=True)
+
+
+def reader_command(speech, cmd):
+    if cmd[0] == "accessibility":
+        prefs = accessibility.validate(cmd[1])
+        settings = {**VOICES.get("settings", {}), "accessibility": prefs}
+        save_voices({**VOICES, "settings": settings})
+        VOICES["settings"] = settings
+        speech.stop_disabled_features()
+        return prefs
+    _, action, shortcut, _ = cmd
+    raw = VOICES.get("settings", {}).get("accessibility")
+    if not accessibility.action_allowed(raw, action, shortcut):
+        raise ValueError("This control is disabled. Check your settings.")
+    if action == "pause":
+        set_observing(speech, not observing["on"])
+    elif action == "stop":
+        speech.stop()
+    else:
+        repeat_story(speech)
+    return {"ok": True}
+
+
 def handle_commands(speech, recent_lines):
     """Dashboard actions: assign voice (+re-read), replay event, test speech."""
+    stopped = False
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] == "importcast":
+        if cmd[0] in ("accessibility", "reader_action"):
+            result = cmd[-1]
+            if not result.set_running_or_notify_cancel():
+                continue
+            try:
+                response = reader_command(speech, cmd)
+            except (ValueError, OSError, RuntimeError) as exc:
+                result.set_exception(exc)
+            else:
+                if cmd[0] == "reader_action" and cmd[1] == "stop":
+                    stopped = True
+                result.set_result(response)
+        elif cmd[0] == "importcast":
             _, incoming, mode, review, result = cmd
             if not result.set_running_or_notify_cancel():
                 continue
@@ -3074,6 +3215,7 @@ def handle_commands(speech, recent_lines):
             # ALREADY on screen is not re-read: `fired_key` still holds it,
             # so pressing Clear can't make the app start talking at you.
             events.clear()
+            last_story.clear()
             n = len(recent_lines)
             recent_lines.clear()
             save_spoken_cache(recent_lines)
@@ -3085,10 +3227,8 @@ def handle_commands(speech, recent_lines):
             save_voices()
             print(f"[game] {cmd[1]} (reading as {p.label})", flush=True)
         elif cmd[0] == "observe":
-            observing["on"] = cmd[1]
-            if not cmd[1]:
-                speech.stop()
-            print(f"[observation {'resumed' if cmd[1] else 'paused'}]", flush=True)
+            set_observing(speech, cmd[1])
+    return stopped
 
 
 def poll_frame(video, last_mtime, last_change, now, replay):
@@ -3247,6 +3387,7 @@ def main():
                         "uploads_dir": str(UPLOADS),
                         "unknown": unknown_speakers, "metrics_fn": metrics,
                         "commands": commands, "observing": observing,
+                        "frame": FRAME,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
                         "rec_dir": REC_DIR,
                         "log_path": str(STATE / "live.log"),
@@ -3362,6 +3503,7 @@ def main():
     choice_ignored_logged = None  # last prompt dropped for want of a speaker
     choice_prev = ""            # last frame's options (settle check)
     choice_logged = None        # last prompt handled — RAW words, not a norm
+    stopped_norm = None
     pending_choice = None       # lone option waiting for the line below it
     # long ago: an option held before we have ever spoken shouldn't wait
     speech_busy_t = time.monotonic() - 60.0
@@ -3470,7 +3612,12 @@ def main():
     try:
         while not replay or not backend.finished():
             time.sleep(0.03)
-            handle_commands(speech, recent_lines)
+            if handle_commands(speech, recent_lines):
+                stopped_norm = last_handled_norm
+                pending_choice = None
+                read_queue.clear()
+                read_gen += 1
+                read_active = read_next = read_synth = None
             if lexicon_stale["flag"]:
                 # casting changed: rewrite the lexicon and, where the OCR
                 # engine actually reads it (Apple Vision), restart the
@@ -3570,6 +3717,8 @@ def main():
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
             if not blocks:
+                if blocks is not None:
+                    speech.check_prompt("")
                 continue
 
             # which game's layout to read this frame with (sticky; only
@@ -3843,11 +3992,15 @@ def main():
                     spk, text = read_active["spk"], read_active["text"]
                     kind, voice = read_active["kind"], read_active["voice"]
                     last_handled_norm = normalize_text(text)  # suppress repeats
+                    remember_story(spk, text)
                     add_event(kind, "spoken", spk, text, voice, speed,
                               can_replay=True, shot=True)
                     print(f"[{kind}{' ' + spk if spk else ''} → {voice}] "
                           f"{text[:70]}", flush=True)
             if qr is not None or chat is not None:
+                speech.check_prompt("")
+                if pending_choice and pending_choice["features"]:
+                    pending_choice = None
                 continue
 
             state = screens.classify(blocks)
@@ -3868,7 +4021,7 @@ def main():
             # answer — both land as part of the scene (the two-option read
             # is a user preference, 2026-08-12; it was previously lone-only).
             # Three or more ARE a menu — reading those would narrate a UI —
-            # so they're logged and left unspoken.
+            # so they're logged and left unspoken unless explicitly enabled.
             #
             # Either way it takes the same read twice: the option list renders
             # all at once rather than typing, but OCR still jitters the first
@@ -3892,6 +4045,12 @@ def main():
                     add_event("choice prompt (ignored — no speaker)", "choice",
                               None, shown, shot=True)
             opts_raw = " ".join(opts)
+            speech.check_prompt(opts_raw)
+            if opts and choice_features(opts) and latest_ocr["text_blocks"]:
+                # Watch the bubbles too. Clicking through can remove them
+                # while the dialogue underneath stays pixel-identical.
+                latest_ocr["text_blocks"] = (list(latest_ocr["text_blocks"])
+                                             + screens.choice_blocks(blocks))
             opts_norm = normalize_text(opts_raw)
             settled = bool(opts_norm) and opts_norm == choice_prev
             # `choice_logged` keeps the WORDS of the prompt already handled,
@@ -3900,7 +4059,7 @@ def main():
             # prompt aloud).
             fresh = settled and not (choice_logged
                                      and same_option(opts_raw, choice_logged))
-            if fresh and len(opts) > 2:
+            if fresh and len(opts) > 2 and not accessibility_on("longer_choices"):
                 choice_logged = opts_raw
                 add_event("choice prompt (not read)", "choice", None,
                           " · ".join(opts), shot=True)
@@ -3926,9 +4085,20 @@ def main():
                 # game echoes whichever ONE the player picks as the next
                 # dialogue line, and the joined norm would never match it.
                 pending_choice = {"text": " … ".join(opts), "opts": opts,
+                                  "features": choice_features(opts),
                                   "seen": opts_raw, "armed": False,
                                   "line": normalize_text(state["dialogue"]),
                                   "t": time.monotonic()}
+            prompt_present = True
+            if pending_choice and pending_choice["features"]:
+                # Ordinary one/two-choice reads can trail the screen by
+                # design. Accessibility lists must still be on screen.
+                prompt_present = same_option(opts_raw, pending_choice["seen"])
+                if (any(not accessibility_on(k) for k in pending_choice["features"])
+                        or (not prompt_present and pending_choice.get("missed"))):
+                    pending_choice = None
+                else:
+                    pending_choice["missed"] = not prompt_present
             if pending_choice:
                 if not pending_choice["armed"]:
                     # The bubble floats above whatever the box below shows
@@ -3999,6 +4169,7 @@ def main():
                         choice_logged = pending_choice["text"]
                         pending_choice = None
             if (pending_choice and pending_choice["armed"]
+                    and prompt_present
                     and not speech.playing
                     and now - speech_busy_t >= CHOICE_LEAD_IN
                     and not is_voiced(time.monotonic() - CHOICE_VO_LOOKBACK)):
@@ -4016,11 +4187,14 @@ def main():
                 spk = normalize_speaker(
                     VOICES.get("settings", {}).get("choice_speaker")
                     or screens.PLAYER_NAME)
+                features = choice_features(snapped_opts)
+                prompt = pending_choice["seen"] if features else None
+                rendered = choice_synthesis_text(snapped_opts)
                 audio = None
                 if not skip_muted(spk, text):
                     voice, base_speed = pick_voice(spk)
                     audio, speed, _ = speech.try_synth(
-                        spk, text, voice, base_speed)
+                        spk, rendered, voice, base_speed)
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -4030,20 +4204,20 @@ def main():
                 # and a joined two-option norm matches neither. Stacked,
                 # not replacing: the dialogue line still on screen keeps
                 # its slot (see remember_line).
-                for opt in snapped_opts:
-                    remember_line(recent_lines, spk,
-                                  normalize_text(opt),
-                                  stack=True)
+                recent_lines = remember_options(recent_lines, spk, snapped_opts)
                 pending_choice = None
                 if audio is not None:
                     with speech._play_lock:
-                        speech.play(audio)  # not qr: a late VO should cut it
+                        speech.play(audio, features=features, prompt=prompt)
+                        remember_story(spk, text, options=snapped_opts)
                         stats["spoken"] += 1
                         yield_state["speaker"] = spk
                         yield_state["event_id"] = add_event(
                             "choice (read)", "spoken", spk, text, voice, speed,
-                            can_replay=True, shot=True)
+                            can_replay=True, shot=True, synth_text=rendered)
                     print(f"[choice → {voice}] {text[:70]}", flush=True)
+                    if rendered != text:
+                        print(f"  ↳ synth heard: {tts_text(rendered)}", flush=True)
             choice_prev = opts_norm
 
             loading = screens.classify_loading(blocks)
@@ -4332,9 +4506,17 @@ def main():
                         e["norm"] = new_norm
                         break
             else:
+                if recent_lines.maxlen != DEDUP_WINDOW:
+                    recent_lines = deque(maxlen=DEDUP_WINDOW)
                 remember_line(recent_lines, state["speaker"], new_norm)
             save_spoken_cache(recent_lines)
 
+            # A stopped sentence can still be typing. Advance its dedupe
+            # entry above, but keep the remainder silent until a new line.
+            if ext_base and ext_base == stopped_norm:
+                stopped_norm = new_norm
+                continue
+            stopped_norm = None
             if skip_muted(state["speaker"], state["dialogue"]):
                 continue
 
@@ -4348,7 +4530,12 @@ def main():
             # and the render can wait for the verdict (just here)
             soft = usually_voiced(state["speaker"])
 
-            def synth_into(spec=spec, text=speak_text, voice=voice,
+            dialogue = screen_kind in ("spoken", "comms")
+            rendered = dialogue_synthesis_text(
+                state["speaker"] if dialogue else None, speak_text, bool(ext_base))
+            features = ("speaker_names",) if rendered != speak_text else ()
+
+            def synth_into(spec=spec, text=rendered, voice=voice,
                            base_speed=base_speed):
                 # an exception here dies with the thread; without
                 # catching it, play() got None, said nothing, and the log
@@ -4447,7 +4634,16 @@ def main():
                 # let the prefix finish instead of cutting it off
                 wait_until = time.monotonic() + 15
                 while speech.playing and time.monotonic() < wait_until:
+                    if not commands.empty() and accessibility_on("enabled"):
+                        if handle_commands(speech, recent_lines):
+                            stopped_norm = new_norm
+                            pending_choice = None
+                            break
+                        if not observing["on"]:
+                            break
                     time.sleep(0.05)
+                if stopped_norm == new_norm or not observing["on"]:
+                    continue
             if not forced:
                 # a forced read says nothing about whether the game voiced
                 # the line, so it must not move the speaker's record
@@ -4481,7 +4677,8 @@ def main():
                       flush=True)
                 continue
             with speech._play_lock:
-                speech.play(spec["audio"])
+                speech.play(spec["audio"], features=features)
+                remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
                 speed = spec.get("speed")
                 stats["spoken"] += 1
                 last_handled_norm = new_norm
@@ -4489,11 +4686,11 @@ def main():
                 yield_state["speaker"] = state["speaker"]
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
-                    voice, speed, can_replay=True, shot=True)
+                    voice, speed, can_replay=True, shot=True, synth_text=rendered)
             gate_max = max((p for t, p in list(vad_history)
                             if t >= gate_since), default=-1.0)
             tag = "" if screen_kind == "spoken" else f"{screen_kind}: "
-            said = tts_text(speak_text)
+            said = tts_text(rendered)
             print(f"[{tag}{state['speaker'] or 'Narrator'} → {voice} ×{speed} "
                   f"{'always-read ' if forced else ''}"
                   f"gate={gate_max:.2f} mid+{mid_up:.1f} side+{side_up:.1f}] "
