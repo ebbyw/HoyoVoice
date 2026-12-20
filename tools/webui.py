@@ -25,7 +25,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 from cast_list import Conflicts, export_cast, parse_request
 from profiles import PROFILES, profile_choices
 
-VERSION = "0.13.0"  # x-release-please-version
+VERSION = "0.14.0"  # x-release-please-version
 
 
 @functools.lru_cache(maxsize=1)
