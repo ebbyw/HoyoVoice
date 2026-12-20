@@ -34,9 +34,11 @@ def main():
 
         url = "/api/accessibility"
 
-        def save(prefs):
+        def save(prefs, baseline=None):
+            if baseline is None:
+                baseline = client.get(url).get_json()
             with patch.object(live.commands, "put", dispatch):
-                return client.post(url, json=prefs)
+                return client.post(url, json=dict(values=prefs, baseline=baseline))
 
         def action(name, shortcut=False):
             with patch.object(live.commands, "put", dispatch):
@@ -86,6 +88,8 @@ def main():
         assert speech.try_synth.call_args.args[1] == "Mira. A full sentence."
         assert save(dict(full, enabled=False)).status_code == 200
         assert action("stop").status_code == 403
+        assert save(dict(full, status=False), baseline=full).status_code == 409
+        assert not client.get(url).get_json()["enabled"]
         stale = Future()
         dispatch(("reader_action", "repeat", False, stale))
         assert isinstance(stale.exception(), ValueError)

@@ -3011,6 +3011,11 @@ def set_observing(speech, on):
 def reader_command(speech, cmd):
     if cmd[0] == "accessibility":
         prefs = accessibility.validate(cmd[1])
+        # Compare inside the queue. Another tab may have disabled a feature
+        # after this form was edited, even while the POST waited for OCR.
+        current = accessibility.normalize(VOICES.get("settings", {}).get("accessibility"))
+        if current != cmd[2]:
+            raise RuntimeError("Settings changed in another tab. Reload before saving.")
         settings = {**VOICES.get("settings", {}), "accessibility": prefs}
         save_voices({**VOICES, "settings": settings})
         VOICES["settings"] = settings
@@ -3537,6 +3542,25 @@ def main():
     choice_ignored_logged = None  # last prompt dropped for want of a speaker
     choice_prev = ""            # last frame's options (settle check)
     choice_logged = None        # last prompt handled — RAW words, not a norm
+    choice_misses = 0
+    choice_accessible = False
+
+    def watch_prompt(visible):
+        nonlocal choice_misses, choice_logged, choice_prev, pending_choice, choice_accessible
+        if not full_read and not visible:
+            return
+        speech.check_prompt(visible)
+        if visible:
+            choice_misses = 0
+        elif choice_accessible:
+            # The player can open the same menu twice. Only independent,
+            # full reads confirm an exit, never a cached miss or a crop.
+            choice_misses += 1
+            if choice_misses >= 2:
+                choice_logged = pending_choice = None
+                choice_prev = ""
+                choice_accessible = False
+
     stopped_norm = None
     pending_choice = None       # lone option waiting for the line below it
     # long ago: an option held before we have ever spoken shouldn't wait
@@ -3586,7 +3610,7 @@ def main():
                 speech.stop()
 
     def announce_hud():
-        if not hud_frame or not hud.cues or pending_choice or opts or read_active:
+        if not full_read or not hud.cues or pending_choice or opts or read_active:
             return
         now = time.monotonic()
         previous = speech.hud_cue
@@ -3797,13 +3821,13 @@ def main():
                 continue
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
-            hud_frame = fresh_read and latest_ocr.get("full", True)
+            full_read = fresh_read and latest_ocr.get("full", True)
             if not blocks:
-                if blocks == [] and hud_frame and hud.cues:
+                if blocks == [] and full_read and hud.cues:
                     hud.observe(game.profile, [])
                     check_hud_playback()
                 if blocks is not None:
-                    speech.check_prompt("")
+                    watch_prompt("")
                 continue
 
             # which game's layout to read this frame with (sticky; only
@@ -3811,7 +3835,7 @@ def main():
             screens = game.observe(blocks)
             if hud.cues or hud_enabled():
                 hud.configure(screens.name, accessibility_on)
-                if hud_frame:
+                if full_read:
                     hud.observe(screens, blocks)
                 check_hud_playback()
 
@@ -4090,7 +4114,7 @@ def main():
                     print(f"[{kind}{' ' + spk if spk else ''} → {voice}] "
                           f"{text[:70]}", flush=True)
             if qr is not None or chat is not None:
-                speech.check_prompt("")
+                watch_prompt("")
                 if pending_choice and pending_choice["features"]:
                     pending_choice = None
                 continue
@@ -4139,7 +4163,7 @@ def main():
                     add_event("choice prompt (ignored — no speaker)", "choice",
                               None, shown, shot=True)
             opts_raw = " ".join(opts)
-            speech.check_prompt(opts_raw)
+            watch_prompt(opts_raw)
             if opts and choice_features(opts) and latest_ocr["text_blocks"]:
                 # Watch the bubbles too. Clicking through can remove them
                 # while the dialogue underneath stays pixel-identical.
@@ -4153,6 +4177,8 @@ def main():
             # prompt aloud).
             fresh = settled and not (choice_logged
                                      and same_option(opts_raw, choice_logged))
+            if fresh:
+                choice_accessible = bool(choice_features(opts))
             if fresh and len(opts) > 2 and not accessibility_on("longer_choices"):
                 choice_logged = opts_raw
                 add_event("choice prompt (not read)", "choice", None,
@@ -4189,9 +4215,9 @@ def main():
                 # design. Accessibility lists must still be on screen.
                 prompt_present = same_option(opts_raw, pending_choice["seen"])
                 if (any(not accessibility_on(k) for k in pending_choice["features"])
-                        or (not prompt_present and pending_choice.get("missed"))):
+                        or (full_read and not prompt_present and pending_choice.get("missed"))):
                     pending_choice = None
-                else:
+                elif full_read or prompt_present:
                     pending_choice["missed"] = not prompt_present
             if pending_choice:
                 if not pending_choice["armed"]:

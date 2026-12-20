@@ -92,6 +92,21 @@ class InventoryPlayback(unittest.TestCase):
         self.assertIsNone(self.reader.pending)
         self.assertFalse(self.reader.remaining)
 
+    def test_title_jitter_keeps_the_next_chunk(self):
+        self.enable(DESCRIPTION)
+        for t in (0, 1):
+            self.frame(t, "Lens", "First.|Second.")
+        self.poll()
+        self.assertEqual(self.finish()[2], "First.")
+        self.frame(2, "Lcns", "First.|Second.")
+        self.assertFalse(self.reader.invalidated(DESCRIPTION, "lens"))
+        self.assertIsNone(self.poll())
+        self.frame(3, "Lens", "First.|Second.")
+        self.assertEqual(self.finish()[2], "Second.")
+        self.frame(4, "Book", "New.")
+        self.frame(5, "Book", "New.")
+        self.assertTrue(self.reader.invalidated(DESCRIPTION, "lens"))
+
     def test_incomplete_or_changing_description(self):
         self.enable(DESCRIPTION)
         for t, text in enumerate(("", "", "Short", "Complete", "Complete")):

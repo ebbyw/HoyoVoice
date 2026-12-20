@@ -57,8 +57,15 @@ class ScreenReader:
     def request(self, speech):
         self.cancel(speech, "Checking screen.")
         self.requested = True
+        self.previous_play = speech.t_play
 
     def advance(self, speech, ocr, frame):
+        # An audition can take the player before the first chunk finishes.
+        # Speech already playing when the user requested a read is older.
+        if (speech.playing and not speech.screen_playing
+                and (self.started or speech.t_play != self.previous_play)):
+            self.cancel(speech)
+            return
         if self.requested:
             self.requested = False
             try:
@@ -77,9 +84,6 @@ class ScreenReader:
             # Leave a turn for a stop or replacement queued during OCR.
             return
 
-        if self.started and speech.playing and not speech.screen_playing:
-            self.cancel(speech)  # an audition or other manual playback took over
-            return
         if self.job is None and self.queue:
             self.job = self.worker.submit(speech.screen_audio, self.queue.popleft())
         if self.job is not None and self.job.done() and not speech.screen_playing:

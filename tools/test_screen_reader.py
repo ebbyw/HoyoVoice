@@ -14,6 +14,7 @@ def boxes(*lines):
 
 
 class Player:
+    t_play = None
     playing = screen_playing = False
 
     def __init__(self):
@@ -73,6 +74,18 @@ class ScreenTest(unittest.TestCase):
         self.tick()
         self.assertFalse(self.reader.active)
         self.assertEqual(self.player.clips[-1], "Map.")
+
+    def test_newer_audition_wins_before_first_chunk(self):
+        self.request("Waiting")
+        self.player.playing = True
+        self.player.t_play = 5.
+        self.tick()
+        self.assertFalse(self.reader.active)
+        self.assertTrue(self.player.playing)
+        self.assertFalse(self.player.clips)
+        self.request("Intentional replacement")
+        self.render()
+        self.assertEqual(self.player.clips, ["Intentional replacement."])
 
     def test_replace_during_synthesis(self):
         started, release = threading.Event(), threading.Event()

@@ -26,7 +26,11 @@ def test_muted_reads():
         ticks = itertools.count(1)
         frame = SimpleNamespace(parent=state, stat=lambda: SimpleNamespace(
             st_mtime=next(ticks)))
-        frames = [SHOT_2] * 5 + [CUTSCENE] * 5
+        config["settings"]["accessibility"] = {"enabled": True, "number_choices": True}
+        # One OCR miss must not repeat the prompt. Two full misses release
+        # the same choice when the player returns to it.
+        frames = ([SHOT_2] * 5 + [CUTSCENE] * 5 + [[], []] + [CUTSCENE] * 3
+                  + [[], []] + [CUTSCENE] * 3)
         with patch.multiple(live, STATE=state, VOICES=config, FRAME=frame,
                             WAV=state / "tts_out" / "live.wav", events=[],
                             SPOKEN_CACHE=state / "recent.json", backend=Mock(),
@@ -35,7 +39,8 @@ def test_muted_reads():
                             CHOICE_EMPTY_GRACE=0, CHOICE_LEAD_IN=0,
                             save_shot=Mock(return_value=False),
                             Speech=Mock(return_value=speech),
-                            read_frame=Mock(side_effect=[(x, True, None) for x in frames])), \
+                            read_frame=Mock(side_effect=[(x, i != 11, None)
+                                                       for i, x in enumerate(frames)])), \
                 patch("signal.signal"):
             assert live.pick_voice("The Herta") == ("af_nova", 1.1)
             assert live.pick_voice("The Harbor Office") == ("bm_george", 1.0)
@@ -45,7 +50,7 @@ def test_muted_reads():
             except StopIteration:  # exhausted the fixed frame sequence
                 pass
             muted = [e["speaker"] for e in live.events if e["action"] == "muted char"]
-            assert muted == config["always_voiced"], muted
+            assert muted == config["always_voiced"] + ["Trailblazer"], muted
             speech.try_synth.assert_not_called()
             speech.play.assert_not_called()
             assert (state / "captures" / "custom_words.txt").is_file()

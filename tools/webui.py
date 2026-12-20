@@ -823,10 +823,14 @@ def start_webui(shared, port=DASHBOARD_PORT):
         if request.method == "GET":
             return jsonify(preferences())
         try:
-            prefs = accessibility.validate(request.get_json(silent=True))
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                raise ValueError("Invalid accessibility settings.")
+            prefs = accessibility.validate(data.get("values"))
+            baseline = accessibility.validate(data.get("baseline"))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
-        return reader_command("accessibility", prefs)
+        return reader_command("accessibility", prefs, baseline)
 
     @app.post("/api/accessibility/action")
     def reader_action():

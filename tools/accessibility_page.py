@@ -92,7 +92,7 @@ const form=byId('preferences');
 const boxes=Array.from(form.querySelectorAll('input'));
 const buttons=['read_screen','repeat','stop'];
 const bindings={KeyD:'read_screen',KeyP:'pause',KeyR:'repeat',KeyS:'stop'};
-let saved={}, dirty=false, saving=false, revision=0;
+let saved={}, baseline={}, dirty=false, saving=false, revision=0;
 
 function canUse(action){
   return saved.enabled && (action==='pause'||saved[action]);
@@ -133,6 +133,7 @@ function describe(){
 function apply(settings){
   saved=settings;
   if(!dirty){
+    baseline=settings;
     for(const box of boxes) box.checked=saved[box.name];
     describe();
   }
@@ -162,7 +163,7 @@ async function save(reset){
   byId('message').textContent='Saving…';
   const values=Object.fromEntries(boxes.map(box=>[box.name,!reset&&box.checked]));
   try{
-    const result=await post('',values);
+    const result=await post('',{values,baseline});
     dirty=false;
     apply(result);
     byId('message').textContent=reset?'Accessibility settings reset.':'Settings saved.';

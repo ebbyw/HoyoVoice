@@ -55,6 +55,16 @@ class HudTests(unittest.TestCase):
         self.frame("Open")
         self.assertEqual(self.spoken()[2], "Interaction. Open")
 
+    def test_return_after_replacement_before_it_speaks(self):
+        self.frame("Open")
+        self.frame("Open")
+        self.assertEqual(self.spoken()[2], "Interaction. Open")
+        self.frame("Inspect")
+        self.frame("Inspect")
+        self.frame("Open")
+        self.frame("Open")
+        self.assertEqual(self.spoken()[2], "Interaction. Open")
+
     def test_stale_result_and_stop(self):
         self.frame("Talk")
         self.frame("Talk")

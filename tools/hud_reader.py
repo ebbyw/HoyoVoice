@@ -10,6 +10,10 @@ DESCRIPTION = "item_descriptions"
 FEATURES = (ITEM, DESCRIPTION, PROMPT, OBJECTIVE)
 
 
+def identity(text):
+    return "".join(c for c in text.rsplit("\n", 1)[-1].lower() if c.isalnum())
+
+
 class Cue:
     def __init__(self):
         self.text = self.key = self.announced = ""
@@ -18,7 +22,7 @@ class Cue:
     def observe(self, text, prompt):
         # An expanded tracker collapses to its last line. Distance and
         # navigation hints have already been removed by the game profile.
-        key = "".join(c for c in text.rsplit("\n", 1)[-1].lower() if c.isalnum())
+        key = identity(text)
         if not key:
             self.hits = 0
             self.misses += 1
@@ -35,6 +39,8 @@ class Cue:
             self.text = text
         self.key = key
         self.hits += 1
+        if prompt and self.hits >= 2 and key != self.announced:
+            self.announced = ""
 
     @property
     def ready(self):
@@ -47,10 +53,19 @@ class ItemCue(Cue):
         self.description = description
         self.since = 0
         self.matches = 0
+        self.departures = 0
 
     def selection(self, name, body):
         # Key both readings on the name. Adjacent reports can have identical
         # descriptions, and a dropped row must not restart a long reading.
+        # Treat one misread title like one missing card. A second different
+        # read confirms we left the item, even during a fast scroll.
+        if self.announced and identity(name) != self.announced:
+            self.departures += 1
+            if self.departures >= 2:
+                self.announced = ""
+        else:
+            self.departures = 0
         previous = self.text
         self.observe(name, True)
         if not self.hits:
@@ -116,11 +131,13 @@ class HudReader:
             # After the first chunk, the same item remains announced while
             # its continuation is queued. Before that, recheck the body too.
             continuing = feature == DESCRIPTION and cue.announced == key
-            if cue.key != key or not (continuing or cue.ready):
+            if not continuing and (cue.key != key or not cue.ready):
                 self.cancel()
 
     def invalidated(self, feature, key):
         cue = self.cues.get(feature)
+        if feature in (ITEM, DESCRIPTION):
+            return not cue or cue.announced != key
         return not cue or (cue.key != key and (feature != OBJECTIVE or bool(cue.key)))
 
     def poll(self, render, split=None):
@@ -131,8 +148,8 @@ class HudReader:
             if not cue:
                 continue
             continuing = (feature == DESCRIPTION and self.pending
-                          and self.pending[0] == feature and cue.announced == cue.key)
-            if continuing and (not cue.hits or not cue.text):
+                          and self.pending[0] == feature and cue.announced == self.pending[1])
+            if continuing and (cue.key != cue.announced or not cue.hits or not cue.text):
                 return
             if not continuing and not cue.ready:
                 continue
