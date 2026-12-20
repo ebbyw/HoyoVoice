@@ -1,6 +1,7 @@
 {
   "characters": {},
   "always_voiced": [],
+  "always_read": [],
   "settings": {
     "game": "auto",
     "recordings_dir": "~/Videos",

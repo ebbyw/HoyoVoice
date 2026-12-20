@@ -151,13 +151,13 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
   <div>
     <div id="status" class="muted" style="font-size:16px;margin-bottom:10px"></div>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
-    <h2>Casting <span class="muted">(muted = never speak for this character)</span></h2>
+    <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
     <div style="margin-bottom:6px">
       <input id="castSearch" placeholder="search cast… (fuzzy: 'zhl' finds Zhongli)" size="28" autocomplete="off" oninput="filterCast()">
       <span id="castCount" class="muted"></span>
     </div>
     <div class="castwrap">
-    <table id="casting"><thead><tr><th>character</th><th>voice</th><th>muted</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="casting"><thead><tr><th>character</th><th>voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
     </div>
     <div style="margin-top:8px">
       <span class="muted">Add cast</span>
@@ -271,8 +271,16 @@ document.addEventListener('change',e=>{
     post('/api/assign',{character:decodeURIComponent(t.dataset.ch),voice:t.value});
   if(t.dataset.role==='default'&&t.value)
     post('/api/default',{slot:t.dataset.slot,voice:t.value});
-  if(t.dataset.role==='mute')
-    post('/api/mute',{character:decodeURIComponent(t.dataset.ch),muted:t.checked});
+  if(t.dataset.role==='mute'||t.dataset.role==='always'){
+    // the two are opposites: ticking one clears the other in the row now,
+    // since the focused checkbox holds off the re-render (live.py clears
+    // it in voices.json too)
+    const other=t.dataset.role==='mute'?'always':'mute';
+    const sib=t.closest('tr').querySelector('[data-role="'+other+'"]');
+    if(t.checked&&sib) sib.checked=false;
+    post('/api/'+t.dataset.role,{character:decodeURIComponent(t.dataset.ch),
+      [t.dataset.role==='mute'?'muted':'on']:t.checked});
+  }
 });
 document.addEventListener('click',e=>{
   if(e.target.dataset.role==='del'){
@@ -319,10 +327,12 @@ async function tick(){
       return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
     const opts=v=>s.voices.map(x=>'<option value="'+x+'"'+(x===v?' selected':'')+'>'+vname(x)+'</option>').join('');
     const row=(ch,voice,assigned,auto)=>{
-      const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch);
+      const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
+        always=s.always_read.includes(ch);
       return '<tr data-ch="'+enc+'"><td>'+esc(ch)+(assigned?(auto?' <span class="muted">(auto)</span>':''):' <span class="muted">(unassigned)</span>')+'</td>'+
         '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
+        '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
     // the default slots, pinned above the cast: who speaks when no
     // character owns the line (narrator), and the seeds auto-casting
@@ -333,8 +343,8 @@ async function tick(){
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
       '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
-      '<td></td><td></td></tr>';
-    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.defaults]);
+      '<td></td><td></td><td></td></tr>';
+    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults]);
     if(castFp!==lastCastFp&&!interacting('casting')){
       lastCastFp=castFp;
       let rows='';
@@ -342,7 +352,7 @@ async function tick(){
         if(s.defaults&&s.defaults[slot]) rows+=defRow(slot,s.defaults[slot]);
       for(const [ch,c] of Object.entries(s.characters)) rows+=row(ch,c.voice,true,c.auto);
       for(const ch of s.unknown) if(!(ch in s.characters)) rows+=row(ch,'',false,false);
-      for(const ch of s.always_voiced)
+      for(const ch of new Set([...s.always_voiced,...s.always_read]))
         if(!(ch in s.characters)&&!s.unknown.includes(ch)) rows+=row(ch,'',false,false);
       document.querySelector('#casting tbody').innerHTML=rows;
       filterCast();   // rebuild wipes row visibility — re-apply the search
@@ -616,6 +626,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             events = list(shared["events"])
             characters = dict(shared["voices"]["characters"])
             always = list(shared["voices"].get("always_voiced", []))
+            always_read = list(shared["voices"].get("always_read", []))
             unknown = sorted(set(shared["unknown"]))
             m = shared["metrics_fn"]()
             out += [
@@ -639,6 +650,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             for ch, c in characters.items():
                 out.append(f"  {ch:28s} {c.get('voice',''):12s}"
                            f"{'  [muted]' if ch in always else ''}"
+                           f"{'  [always read]' if ch in always_read else ''}"
                            f"{'  (auto)' if c.get('auto') else ''}")
             unassigned = [u for u in unknown if u not in characters]
             if unassigned:
@@ -713,6 +725,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "characters": shared["voices"]["characters"],
             "defaults": shared["voices"].get("defaults", {}),
             "always_voiced": shared["voices"].get("always_voiced", []),
+            "always_read": shared["voices"].get("always_read", []),
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),
@@ -881,6 +894,13 @@ def start_webui(shared, port=DASHBOARD_PORT):
         d = request.get_json()
         if d.get("character"):
             shared["commands"].put(("mute", d["character"], bool(d.get("muted"))))
+        return jsonify(ok=True)
+
+    @app.post("/api/always")
+    def always():
+        d = request.get_json()
+        if d.get("character"):
+            shared["commands"].put(("always", d["character"], bool(d.get("on"))))
         return jsonify(ok=True)
 
     @app.post("/api/delete")
