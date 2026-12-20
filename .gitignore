@@ -4,6 +4,15 @@
 # one is exactly what `git add -A` sweeps into a commit.
 voices.json
 voices.json.bak*
+.voices.json.tmp
+hoyovoice-cast*.json
+
+# A local text index includes the source text and the player's nickname.
+# Keep custom-named inputs outside the checkout too.
+TextMap*.json
+TextMap*.txt
+*.hvcache
+*.hvcache.*.tmp
 
 # voice packs added from the dashboard (someone else's model weights)
 voices_custom/
@@ -22,6 +31,11 @@ __pycache__/
 captures/
 tts_out/
 recordings/
+rec_????????_??????*.mkv
+rec_????????_??????*.mp4
+rec_????????_??????*.parts.txt
+shot_????????_??????*.jpg
+shot_????????_??????*.json
 *.log
 unknown_speakers.log
 nohup.out
@@ -29,6 +43,7 @@ nohup.out
 # built by setup.sh
 tools/ocrd
 tools/silero_vad.onnx
+tools/silero_vad.onnx.part.*
 
 # downloaded by setup.ps1 (Kokoro ONNX model + voices)
 models/
@@ -44,7 +59,9 @@ archive/
 # capture, and `anchors.py extract` output here stays local too
 tools/profiles/anchors/*/*.png
 
-# Claude Code worktrees and local session state
+# Local worktrees and session state
+.Codex/worktrees/
+.codex/worktrees/
 .claude/worktrees/
 .claude/settings.local.json
 

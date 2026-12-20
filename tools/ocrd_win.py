@@ -754,6 +754,7 @@ def _engine_note():
 def make_engine():
     want = os.environ.get("HOYOVOICE_OCR_ENGINE", "auto").lower()
     errors = []
+    slow_rapid = None
     if want in ("auto", "rapid"):
         try:
             eng = RapidEngine()
@@ -771,6 +772,7 @@ def make_engine():
                   "accuracy install DirectML: "
                   ".venv\\Scripts\\pip install onnxruntime-directml",
                   file=sys.stderr, flush=True)
+            slow_rapid = eng
             errors.append(f"rapid: {ms}ms/frame > {AUTO_MAX_MS}ms")
         except Exception as e:
             errors.append(f"rapid: {e}")
@@ -782,6 +784,10 @@ def make_engine():
         return eng
     except Exception as e:
         errors.append(f"windows: {e}")
+        if slow_rapid is not None:
+            print(f"[ocrd_win] Windows OCR unavailable ({e}). Keeping RapidOCR.",
+                  file=sys.stderr, flush=True)
+            return slow_rapid
         raise RuntimeError("no OCR engine available — " + "; ".join(errors))
 
 
@@ -802,7 +808,7 @@ def main():
         except Exception as e:
             print(f"[ocrd_win] {e}", file=sys.stderr, flush=True)
             try:
-                out([])
+                out(None)  # the engine failed to read this frame
             except BrokenPipeError:
                 return
 

@@ -5,7 +5,7 @@ prompt sits on screen for as long as the player takes to click it — so the
 same static option comes back differently on almost every pass. The
 MANGLING patterns below are the real ones — shots 795-804 of the
 2026-08-12 15:48 session, one option read ten ways over 40 seconds — with
-invented option text under them; no game text ships in this repo.
+invented option text under them.
 Whole-string similarity puts several of those pairs under same_line's 0.9
 cutoff, which made the prompt look new and had it spoken again.
 

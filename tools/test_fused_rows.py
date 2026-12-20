@@ -8,7 +8,7 @@ the dedupe window and was spoken about forty times in two minutes
 box positions and heights measured off the clean and fused reads of one
 frame, plus the cases that must NOT be dropped (a big centered world
 hint, the tallest genuinely-single row in the corpus) — but the prose
-riding on it is invented; no game text ships in this repo. The detector
+riding on it is invented. The detector
 keys on height, not words.
 
 Run directly or under pytest:

@@ -17,7 +17,7 @@ import live                                    # noqa: E402
 
 # Invented prose in the shape of an in-game book page: a "Title: Part"
 # heading the panel welds a period onto, then long sentences with one
-# short one between them. No game text ships in this repo.
+# short one between them.
 PAGE = ("Notes from the Salt Terrace: Prologue. "
         "When the harbor bell is silent and the ledgers are shut, we "
         "shall find that the potters of the terrace kept their craft alive. "

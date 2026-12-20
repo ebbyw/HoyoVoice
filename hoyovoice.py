@@ -50,25 +50,48 @@ def pid_alive(pid):
     would otherwise make `stop` kill that program — on Windows with /T,
     its whole process tree.
     """
-    if pid is None:
+    if pid is None or not 0 < pid <= 0x7fffffff:
         return False
-    if WIN:
-        out = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
-            capture_output=True, text=True).stdout
-        if str(pid) not in out:
-            return False
-        return "python" in out.split(",")[0].strip('" ').lower()
+    script = str(ROOT / "live.py")
     try:
-        os.kill(pid, 0)
-    except (ProcessLookupError, PermissionError, OSError):
+        if WIN:
+            # tasklist only tells us "python.exe". The venv launcher and
+            # script together identify the process started by this checkout.
+            query = ("$ErrorActionPreference = 'Stop'; "
+                     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+                     "$p = Get-CimInstance Win32_Process "
+                     f"-Filter 'ProcessId = {pid}'; "
+                     "if ($p) { $p.Name; $p.CommandLine }")
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", query],
+                capture_output=True, encoding="utf-8-sig", timeout=10, check=True)
+            lines = result.stdout.splitlines()
+            if not lines:
+                return False
+            if lines[0].lower() != "python.exe":
+                return False
+            if len(lines) < 2:
+                raise SystemExit("Cannot verify the Python command. Left the process alone.")
+            expected = subprocess.list2cmdline([str(VENV_PY), script])
+            return lines[1].strip().casefold() == expected.casefold()
+
+        if os.getpgid(pid) != pid:    # start() creates a new session
+            return False
+        result = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)],
+                                capture_output=True, text=True, timeout=5)
+        if result.returncode == 1 and not result.stdout.strip():
+            return False
+        result.check_returncode()
+        cmd = result.stdout.strip()
+        suffix = " " + script
+        return (cmd.endswith(suffix) and
+                re.fullmatch(r"python(?:[0-9.]+)?",
+                             Path(cmd.removesuffix(suffix)).name, re.I) is not None)
+    except ProcessLookupError:
         return False
-    try:                       # confirm it's our live.py, not a recycled PID
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)],
-                             capture_output=True, text=True).stdout
-        return str(ROOT / "live.py") in cmd
-    except OSError:
-        return True            # ps unavailable: assume the pidfile is honest
+    except (OSError, subprocess.SubprocessError, UnicodeError) as exc:
+        raise SystemExit(f"Cannot verify HoyoVoice PID {pid}. Left the process alone. "
+                         "Check the running command before retrying.") from exc
 
 
 def port_busy(port=DASHBOARD_PORT):
@@ -85,10 +108,9 @@ def start():
         print("already running")
         return
     if port_busy():
-        print(f"dashboard port {DASHBOARD_PORT} is in use — an orphaned "
-              "instance is still running.\nWindows: taskkill /F /IM "
-              "ffmpeg.exe & check Task Manager for python.exe\n"
-              "macOS: ./hoyovoice.sh stop")
+        print(f"Dashboard port {DASHBOARD_PORT} is in use. Check which "
+              "application owns the port. Stop HoyoVoice from the checkout "
+              "that started it.")
         sys.exit(1)
     if not VENV_PY.exists():
         print(f"venv python not found: {VENV_PY}\n"
@@ -120,8 +142,10 @@ def stop():
         return
     if WIN:
         # /T kills the whole tree (live.py + ffmpeg + ocrd_win)
-        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
-                       capture_output=True)
+        result = subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                capture_output=True)
+        if result.returncode and pid_alive(pid):
+            raise SystemExit("Failed to stop HoyoVoice. Kept the PID file.")
     else:
         try:                     # graceful first: live.py's finally cleans up
             os.killpg(pid, signal.SIGTERM)
@@ -137,8 +161,11 @@ def stop():
             except (ProcessLookupError, PermissionError):
                 pass
     time.sleep(0.5)
-    PIDFILE.unlink(missing_ok=True)
-    print("failed to stop" if pid_alive(pid) else "stopped")
+    if pid_alive(pid):
+        raise SystemExit("Failed to stop HoyoVoice. Kept the PID file.")
+    if read_pid() == pid:
+        PIDFILE.unlink(missing_ok=True)
+    print("stopped")
 
 
 def status():

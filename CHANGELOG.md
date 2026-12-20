@@ -16,6 +16,97 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   dialogue rows and stays centered. Replay queued one reading in nine seconds,
   and RapidOCR returned the same complete passage on all nine sampled frames.
 
+### Changed
+
+- **Safer public examples and reports.** The cutscene test uses an
+  invented choice at the measured coordinates. A new check catches
+  player IDs in test files even when OCR drops the UID label.
+  The ignore rules now cover cast exports, interrupted settings writes
+  and text indexes, which contain both source text and the chosen name.
+  The reporting guide asks for a redacted excerpt first.
+
+### Fixed
+
+- **Keep reading if the OCR worker stops answering.** A frame sweep
+  stalled after 17 images for over 90 seconds. The live reader now
+  replaces an unresponsive worker and checks for new frames before
+  restarting a healthy capture card. The sweep stops with an error and
+  resumes from good frames on the next run. A run with OCR unavailable
+  marked all 160 failed reads complete. The two 80-frame samples
+  now compare cleanly across both game profiles.
+
+- **Keep voices through a settings restore.** Importing the same name
+  after restoring an older cast overwrote a voice that was still on disk.
+  Each import now reserves an unused name. Removing a voice saves the
+  updated cast first. A simulated full disk left the original voice
+  playable, and removing one of two entries kept their shared file.
+
+- **Long voice names round-trip through recipes.** A 48-character name
+  gained a three-character prefix on export, so saving the imported
+  recipe failed its own name limit. The editor now removes that extra
+  prefix when needed and keeps copy and remix names within the limit.
+
+- **Safer setup and restart.** A model file left halfway through a
+  download used to pass the next setup just by existing. Both installers
+  check the digest again and replace the file only after verification.
+  Windows setup checks required package installs, verifies the runtime
+  after a reinstall and keeps working RapidOCR if native OCR is missing.
+  Stop now checks which checkout owns the process. An old PID pointing
+  at a different Python job no longer qualifies.
+
+- **Check imported data before using it.** Voice imports now validate a
+  tensor’s shape and storage bounds before copying samples, and extract
+  only the selected member of a multi-voice NumPy file. A padded voice
+  and all 53 catalog voices passed the new checks. The local text index
+  now uses JSON records and rebuilds older caches on first use. The
+  pronunciation checker accepts the single-path setting too.
+- **Close the replay reader on exit.** One 40-second capture finished
+  processing but the driver timed out with the OCR worker still present.
+  Replay now leaves the main loop through its normal cleanup. Both
+  240-frame checks then completed and released the reader.
+
+- **Recover on the next frame after an OCR failure.** A changed picture
+  could acquire the previous line’s text for 12 more frames. The reader
+  now discards the failed comparison. Cropped and skipped frames also
+  share one limit. A static test with both enabled now forces a full
+  read on frames 13, 26 and 39. The two limits used to compound to 169.
+- **Honor the cast in chats and choices.** Muting a character used to
+  silence their dialogue while their messages and choice prompts still
+  played. The reader now checks both queues, including text synthesized
+  ahead. A manually cast name such as The Herta also beats the rule
+  that sends organization labels to the narrator.
+- **Keep replay state private.** A copied cast could carry over the real
+  recordings folder and dashboard network settings. Replay keeps both
+  local, writes its OCR vocabulary into its own folder and streams game
+  audio 50 ms at a time. Failed replays now return an error and clear
+  temporary frames unless you selected `--keep`.
+
+- **Keep the whole recording through Stop.** Two two-second segments in
+  a folder with an apostrophe produced two seconds of video and four of
+  audio. An empty audio slice also appeared to save successfully. Both
+  paths used to delete the originals. The join now uses filenames relative
+  to its list. A failed take keeps its raw parts and separate work folder.
+  On the same test the video, mix, game and speech all ended at four
+  seconds, including a read that crossed Stop.
+- **Long takes and paused sessions.** A 186-clip test exceeded the
+  Windows command-line limit. Speech now mixes in batches, with the same
+  timing and gain. A 55-clip comparison checked the decoded speech on
+  both sides of a batch boundary. The audio stream also rotates during
+  Pause, once no recording or finishing take needs it.
+
+- **Keep personal files out of the dashboard.** The recordings folder
+  often contains other videos. The index and download route now agree
+  on the screenshot and take names they accept. Both leave out symbolic
+  links and open recording segments. Folder changes require a local
+  browser. Pause also closes the direct preview while capture continues.
+- **Changing headphones leaves the capture card alone.** If the card was
+  missing, the device picker showed the first camera or microphone in
+  its place. It now retains missing choices and sends only the changes.
+
+## [0.14.0] - 2026-12-19
+
+### Added
+
 - **Design and audition voices before changing the cast.** In one local
   cast, 122 characters shared 34 voices while ten installed voices sat
   unused. The studio brings those voices into the same mixer as the
@@ -243,41 +334,6 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   popup, the clipping and the office scenes in cast voices where the
   previous build read the office scenes as the narrator and nothing
   else.
-
-- **Genshin's character-trial guide is read aloud.** The paged panel a
-  trial opens with — a looping clip on the left, a title ("Character
-  Summary", "Elemental Skill: I") over a prose column on the right, a
-  `1/5` pager and a Close button under it — was silent: it has no
-  nameplate, no story chrome and no hint in the hint strip, so nothing
-  claimed it. It is now read by the narrator through the same
-  incremental reader the articles use, title first, one page at a time
-  as you page through. Calibrated off rec_20260925_122558 (all five
-  pages, 107 frames): the chrome that identifies it is the pager and
-  the Close button *together* — Close alone is an ordinary popup, a
-  lone `N/M` a stack count — and the text is the rows starting on the
-  column's measured left edge (x 0.523–0.527), which leaves out the
-  frame caught mid page-turn, where every row slides in from further
-  right and reads as fragments ("her Elemen IS").
-
-  Two things had to change outside the profile for the pages to come
-  out whole. The reader deduped against every row read since the panel
-  opened, and a guide repeats itself from page to page: `same_line`
-  scores "Elemental Skill: I." and "…II." 0.97 alike, so each later
-  page's title was dropped as a repeat. Profiles can now name the page
-  on screen (`reader_page()`, the pager for this panel), and the reader
-  dedupes within a page — screens that aren't paged are all one page,
-  exactly as before. And the skill's icon, drawn mid-sentence ("uses her
-  Elemental Skill [icon], she…"), came back from Vision as `®` on 14 of
-  the 20 frames showing it; misaki reads that as "registered", so `®`
-  and `©` join the decorative glyphs OCR repair strips.
-
-  The long page draws its last row half under a fade at the foot of the
-  text — box height 0.016 against 0.021–0.028 for whole rows, read as
-  "characters in the nartv." — so a row reaching into the fade is held
-  back until a scroll brings it up whole, the way an article row under
-  its rule is. The recording never scrolls, so that row went unread in
-  the replay; the top edge of the viewport is set from the ornate rule's
-  position (cy 0.628, pixel scan), not from a measured scroll.
 
 ### Changed
 
@@ -546,6 +602,48 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   untagged raw frames, which the same encoder accepts (verified with raw
   uyvy422 input through the exact capture flags). `tools/sweep_frames.py`
   extracts the same way and got the same fix.
+
+## [0.13.0] - 2026-10-06
+
+### Added
+
+- **Genshin's character-trial guide is read aloud.** The paged panel a
+  trial opens with — a looping clip on the left, a title ("Character
+  Summary", "Elemental Skill: I") over a prose column on the right, a
+  `1/5` pager and a Close button under it — was silent: it has no
+  nameplate, no story chrome and no hint in the hint strip, so nothing
+  claimed it. It is now read by the narrator through the same
+  incremental reader the articles use, title first, one page at a time
+  as you page through. Calibrated off rec_20260925_122558 (all five
+  pages, 107 frames): the chrome that identifies it is the pager and
+  the Close button *together* — Close alone is an ordinary popup, a
+  lone `N/M` a stack count — and the text is the rows starting on the
+  column's measured left edge (x 0.523–0.527), which leaves out the
+  frame caught mid page-turn, where every row slides in from further
+  right and reads as fragments ("her Elemen IS").
+
+  Two things had to change outside the profile for the pages to come
+  out whole. The reader deduped against every row read since the panel
+  opened, and a guide repeats itself from page to page: `same_line`
+  scores "Elemental Skill: I." and "…II." 0.97 alike, so each later
+  page's title was dropped as a repeat. Profiles can now name the page
+  on screen (`reader_page()`, the pager for this panel), and the reader
+  dedupes within a page — screens that aren't paged are all one page,
+  exactly as before. And the skill's icon, drawn mid-sentence ("uses her
+  Elemental Skill [icon], she…"), came back from Vision as `®` on 14 of
+  the 20 frames showing it; misaki reads that as "registered", so `®`
+  and `©` join the decorative glyphs OCR repair strips.
+
+  The long page draws its last row half under a fade at the foot of the
+  text — box height 0.016 against 0.021–0.028 for whole rows, read as
+  "characters in the nartv." — so a row reaching into the fade is held
+  back until a scroll brings it up whole, the way an article row under
+  its rule is. The recording never scrolls, so that row went unread in
+  the replay; the top edge of the viewport is set from the ornate rule's
+  position (cy 0.628, pixel scan), not from a measured scroll.
+
+### Fixed
+
 - **`pronounce_names.py --write` no longer dies on Windows reading the
   config it is about to update.** Python opens a text file in the
   locale's encoding — UTF-8 on macOS, cp1252 on the Windows box — and
@@ -945,7 +1043,7 @@ python tools/pronounce_names.py --write
 
   The plate turned out to be necessary but not sufficient. A cutscene
   hands the player a lone option with no dialogue box on screen at all,
-  and so nothing to plate: "I will not back down." (2026-08-30 12:23,
+  and so nothing to plate. The choice (2026-08-30 12:23,
   Windows — shot #155, bubble at x=0.710) was refused along with the
   menus and read as nothing. What the two cases disagree on is the
   story chrome: a genuine prompt sits under the "✕ Continue" hint

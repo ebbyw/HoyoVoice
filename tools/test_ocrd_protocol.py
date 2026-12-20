@@ -14,9 +14,11 @@ measured by hand (tools/ocrd.swift). Run directly or under pytest:
     python tools/test_ocrd_protocol.py
 """
 import io
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -210,6 +212,44 @@ def test_probe_regions_tells_new_daemon_from_old(capsys=None):
     assert probe_regions(old) is False and old.regions is False
     dead = D(); dead.proc = _FakeProc("")           # no answer: ask again later
     assert probe_regions(dead) is False and dead.regions is None
+    for reply in ("5", '[{"protocol":"old"}]'):
+        d = D()
+        d.proc = _FakeProc(reply)
+        assert probe_regions(d) is False
+
+
+def test_unresponsive_worker():
+    from hv_platform import base, darwin, win32
+
+    for backend in (darwin, win32):
+        worker = backend.OcrDaemon.__new__(backend.OcrDaemon)
+        with subprocess.Popen(
+                [sys.executable, "-c", "import time;time.sleep(5)"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as child:
+            worker.proc = child
+            with patch.object(worker, "_spawn") as spawn, \
+                    patch.object(base, "OCR_START_SECONDS", 0.1):
+                assert worker.recognize("lost.jpg") is None
+                assert child.poll() not in (0, None)
+                spawn.assert_called_once()
+        worker.proc = _FakeProc("[]\nnull\n")
+        assert worker.recognize("read.jpg") == []
+        assert worker.recognize("torn.jpg") is None
+        worker.proc = _FakeProc("partial")
+        with patch.object(worker, "kill"), patch.object(worker, "_spawn") as spawn:
+            assert worker.recognize("bad.jpg") is None
+            spawn.assert_called_once()
+
+
+def test_windows_engine_error_is_a_lost_frame():
+    error = Mock()
+    error.recognize.side_effect = RuntimeError("test frame unavailable")
+    with patch.object(ocrd_win, "make_engine", return_value=error), \
+            patch.object(ocrd_win, "_engine_note", return_value=""), \
+            patch.object(sys, "stdin", io.StringIO("frame.jpg\n")), \
+            patch.object(ocrd_win, "out") as send:
+        ocrd_win.main()
+        send.assert_called_once_with(None)
 
 
 def test_flatten_crops_before_blur():
@@ -317,6 +357,15 @@ def test_crop_for_rec_stretches_low_contrast_only():
     lo[8:22, 20:80] = 250
     c_lo = ocrd_win._crop_for_rec(lo, pts, np)
     assert int(c_lo.min()) == 0 and int(c_lo.max()) == 255
+
+
+def test_slow_rapid_is_better_than_no_engine():
+    rapid = Mock(mode="cpu")
+    with patch.dict(ocrd_win.os.environ, HOYOVOICE_OCR_ENGINE="auto"), \
+            patch.object(ocrd_win, "RapidEngine", return_value=rapid), \
+            patch.object(ocrd_win, "_benchmark", return_value=ocrd_win.AUTO_MAX_MS + 1), \
+            patch.object(ocrd_win, "WindowsEngine", side_effect=ImportError("no winsdk")):
+        assert ocrd_win.make_engine() is rapid
 
 
 if __name__ == "__main__":

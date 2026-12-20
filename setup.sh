@@ -41,13 +41,17 @@ echo "== downloading Silero VAD model"
 # replaced file on a mutable URL would run whatever it was replaced with.
 SILERO_URL=https://github.com/snakers4/silero-vad/raw/bfdc0193023f121ea5b3cc7b176dbed570a68a59/src/silero_vad/data/silero_vad.onnx
 SILERO_SHA256=1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3
-if [ ! -f tools/silero_vad.onnx ]; then
-  curl -sL -o tools/silero_vad.onnx "$SILERO_URL"
-  if ! echo "$SILERO_SHA256  tools/silero_vad.onnx" | shasum -a 256 -c --status; then
-    rm -f tools/silero_vad.onnx
+model=tools/silero_vad.onnx
+if [ ! -f "$model" ] || ! echo "$SILERO_SHA256  $model" | shasum -a 256 -c --status; then
+  part=$(mktemp "$model.part.XXXXXX")
+  trap 'rm -f -- "$part"' EXIT
+  curl -fsSL -o "$part" "$SILERO_URL"
+  if ! echo "$SILERO_SHA256  $part" | shasum -a 256 -c --status; then
     echo "ERROR: silero_vad.onnx checksum mismatch — download corrupted or file changed upstream" >&2
     exit 1
   fi
+  mv -f -- "$part" "$model"
+  trap - EXIT
 fi
 
 mkdir -p captures tts_out

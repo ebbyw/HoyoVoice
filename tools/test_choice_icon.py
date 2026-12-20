@@ -6,7 +6,7 @@ Vision returns it either as its own box (whose row sorts between the two
 rows of the option) or fused into the row it lands on. Both put a
 registered sign inside a sentence (shot #211 as its own box; 108 shots on
 2026-08-12 fused into the row). The geometry below is those two frames';
-the prose is invented — no game text ships in this repo.
+the prose is invented.
 
 Run directly or under pytest:
 

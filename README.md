@@ -22,7 +22,7 @@ These changes are on `main`. See the [full comparison](https://github.com/ebbyw/
 
 - **Game feed** — a device running either game with English text, a USB HDMI capture card that supplies video and stereo audio, and headphones or speakers. On PS5, disable HDCP under **Settings → System → HDMI** for capture. A Genki ShadowCast 3 was used for development.
 - **Mac** — Apple Silicon, macOS 14 or later recommended, Homebrew, Xcode Command Line Tools (`xcode-select --install`) and Python 3.13 (`brew install python@3.13`).
-- **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
+- **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. It checks downloaded models again on reruns and repairs incomplete files. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
 - **Both** — Git, internet access for installation and model downloads, and about 2 GB free for the environment and models. Allow extra space for recordings.
 
 ## Quick start
@@ -85,7 +85,7 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 
 ![Paused dashboard with a sample cast, recording controls, the link to the voice studio and a log of spoken and skipped lines](docs/dashboard.png)
 
-*Example session with fictional speakers and lines. The preview goes blank on Pause.*
+*Example session with fictional speakers and lines. Pause stops reading and hides the preview. The capture devices and any recording keep running. Stop HoyoVoice to turn capture off.*
 
 | To… | Use… |
 |---|---|
@@ -95,15 +95,15 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 | Understand performance | **ocr saved** counts skipped OCR calls, **roi crops** counts regional reads, **snapped** counts text matches and **synth saved** counts voice renders avoided on voiced lines. [Metric details](docs/README.md#reading-the-dashboard) |
 | Keep evidence | Use **Screenshot** for one screen, **Record** for timing, or **Download log** for the decisions and environment. [Debugging a session](#debugging-a-session) |
 
-The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network where everyone who can reach it may view the feed, download recordings and change the cast.
+The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network. Everyone who can reach the dashboard can resume the reader, view the feed, download logs, recordings and shots, import voices and change settings. Keep it off the public internet.
 
 ## Adding your own voice actors
 
 In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
 
 - **(auto)** marks a voice chosen for a new speaker. The reader checks known names first, then titles and roles such as *Aunt*, *Mr.*, *Old Man* or *Fisherman*, then the name ending. *Fisherman Akira* now gets the role cue before the final *a*. *Captain* alone gives no cue.
-- **muted** keeps HoyoVoice quiet for a character whose game voice it keeps talking over. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
-- **narrator**, **female** and **male** are pinned defaults. The narrator handles text with no speaker. The other two seed automatic casting. Changing a seed plays a test line. Existing characters keep their assignments.
+- **muted** silences automatic dialogue, chat and choice readings for that character. Manual auditions and replays still work. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
+- **narrator**, **female** and **male** are pinned defaults. The narrator handles text with no speaker. Auto-casting treats the other two as already in use while there are unused voices to choose from. Changing either plays a test line. Existing characters keep their assignments.
 
 ## Designing and auditioning voices
 
@@ -152,9 +152,9 @@ Devices, pronunciations, recording paths and auto-casting pool preferences stay 
 
 The **Add voice file** form in **Library** accepts Kokoro-82M packs in `.pt`, `.pth`, `.safetensors`, `.npy`, `.npz` and `.bin`. The designer works with synthetic voices and cannot clone a speaker from a recording.
 
-1. Pick a file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
+1. Use only a file you trust and have permission to use. Pick the file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
 2. Click **Add & verify**. HoyoVoice checks the voice data, synthesizes a test line and checks for audible output. A successful import plays the line on the HoyoVoice computer. A failed verification rolls back the install.
-3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
+3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. A matching name gets a numeric suffix even if you restored an older cast that omits the file. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
 
 The catalog includes American and British English voices, plus voices from Spanish, French, Hindi, Italian, Japanese, Portuguese and Mandarin. All use English pronunciation rules. Audition a few lines for clarity before assigning a role. The catalog omits `af_nicole` because it fails in the packaged model.
 
@@ -222,10 +222,10 @@ See [all shipped defaults](voices.example.json) and the [settings reference](doc
 
 ## Recording and screenshots
 
-Choose the folder under the preview and click **Set**. It defaults to `~/Videos`. The dashboard lists recent screenshots and recordings together.
+On the HoyoVoice computer, choose a dedicated folder under the preview and click **Set**. The starter configuration uses `~/Videos`. The dashboard lists and serves files matching HoyoVoice’s screenshot and recording names. Keep other media in a different folder.
 
 - **Screenshot** copies the current full-size frame to `shot_<time>.jpg`. If OCR data is available, a matching `.json` file in the folder holds the active game and latest text blocks. Use this pair for a missed panel or a misread name.
-- **Record** starts a video. Click **Stop recording** and wait for the finished MP4 before quitting. HoyoVoice keeps the raw MKV until the final file is assembled. Use video for repeats, interruptions and missed voiceover.
+- **Record** starts a video. Click **Stop recording** and wait for **Finishing recording…** to clear before quitting or starting another take. On failure, keep all raw MKV segments and the matching folder under `captures/rec_clips/` for recovery. The session log gives both locations. Use video for repeats, interruptions and missed voiceover.
 
 When HoyoVoice speaks, the MP4 has three synchronized audio tracks. Choose one in a player such as VLC.
 
@@ -261,7 +261,7 @@ Replay runs in real time and waits another 12 seconds for the last lines to fini
 
 Replay selects `game` when available and reports which track it used. On older, mixed-only recordings, the original HoyoVoice reads can sound like game speech to the detector.
 
-**Before sharing a report**, check logs and captures for private details such as paths, player names, chats and account IDs. Include the relevant time and what you expected to hear.
+**Issues are public.** Start with the build, timestamp, expected behavior and a short redacted log excerpt. Check paths, device names, cast names, private chats and player IDs in both the image and its OCR file. Crop or replace identifying details before posting. Share only material you have permission to share. Keep raw recordings, casts, text indexes and voice files private.
 
 ## Troubleshooting
 
@@ -282,11 +282,11 @@ Replay selects `game` when available and reports which track it used. On older, 
 
 ## Contributing / releases
 
-Reports are most useful with a [log and a matching capture](#debugging-a-session). For code changes, run the [hardware-free tests](docs/README.md#testing-a-change) and record the behavior and evidence under **Unreleased** in the [changelog](CHANGELOG.md). See the [pre-merge checklist](plans/PRE-MERGE.md) and [release process](plans/RELEASING.md).
+Follow the [redaction guide](#debugging-a-session) before attaching evidence to an issue. For code changes, run the [hardware-free tests](docs/README.md#testing-a-change) and record the behavior and evidence under **Unreleased** in the [changelog](CHANGELOG.md). See the [pre-merge checklist](plans/PRE-MERGE.md) and [release process](plans/RELEASING.md).
 
 ## Disclaimer
 
-HoyoVoice is a fan-made accessibility tool, unaffiliated with and unendorsed by HoYoverse/miHoYo. It observes an HDMI feed and plays audio on your computer. No game content ships in this repository. The voices are synthetic and are not intended to imitate the games' official voice actors.
+HoyoVoice is a fan-made accessibility tool, unaffiliated with and unendorsed by HoYoverse/miHoYo. It observes an HDMI feed and plays audio on your computer. The current source tree includes character names, interface labels and short examples for recognition and testing. It contains no game recordings, voice packs or bundled dialogue database. The voices are synthetic and are not intended to imitate the games' official voice actors.
 
 Imported packs stay on your machine in the Git-ignored `voices_custom/` directory. This project neither ships nor endorses them. Check that you have permission to use any voice you import.
 

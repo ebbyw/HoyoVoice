@@ -2,8 +2,8 @@
 version 4.x — off rec_20261110_213011 (2026-11-10 21:30, Windows box).
 Every frame here is that recording OCR'd by the Vision daemon; the
 geometry, confidences, names and UI chrome are verbatim, the game's
-prose is replaced word-for-word by placeholder words of the same length
-so the fixtures carry no game text, and the player's UID is zeroed.
+prose is replaced word-for-word by placeholder words of the same length.
+The player's UID is zeroed.
 
 Before this the hub had no screen of its own. In seven minutes of the
 Clue Investigation thread the session log shows every bubble "skipped

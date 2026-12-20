@@ -2,11 +2,9 @@
 
 The corruption SHAPES below are real — the weld, the wrong first letter,
 the dropped full stop and the two-row fusion are exactly what Vision
-returned on the 2026-08-12 sessions — but the prose is invented; no game
-text ships in this repo. The failure that matters is not a missed repair —
-the read is still spoken, exactly as it is today — but a WRONG one, which
-would put a sentence in a character's mouth that was never written. Every
-case here is aimed at that.
+returned on the 2026-08-12 sessions. The prose is invented. A missed
+repair still lets the game line be spoken. A wrong match would put a
+different sentence in the character's mouth. These cases guard against it.
 
 Run directly or under pytest:
 
@@ -238,14 +236,23 @@ def main():
         tm1 = TextMap.load(mp, nickname="Ebby")
         cp = TextMap._cache_path(mp)
         assert cp.exists(), "load() should write the index cache"
-        tm2 = TextMap.load(mp, nickname="Ebby")
+        # A cache hit must skip the expensive build. Equal output alone
+        # cannot tell a working cache from a silent rebuild every launch.
+        from unittest.mock import patch
+        with patch.object(TextMap, "__init__", side_effect=AssertionError("rebuilt")):
+            tm2 = TextMap.load(mp, nickname="Ebby")
+        assert tm2.entries == tm1.entries and tm2.buckets == tm1.buckets
         assert tm2 is not None and len(tm2) == len(tm1)
         assert tm2.snap("Hello, Ebby my dear frien!") == "Hello, Ebby my dear friend!"
         # nickname change invalidates the cache
         tm3 = TextMap.load(mp, nickname="Lumine")
         assert tm3.snap("Hello, Lumine my dear frien!") == "Hello, Lumine my dear friend!"
         # corrupt cache file recovers cleanly
-        cp.write_bytes(b"not a pickle")
+        index = cp.read_bytes()
+        for damaged in (index[:-1], index + b"extra", b"invalid index"):
+            cp.write_bytes(damaged)
+            assert TextMap._load_cache(cp, TextMap._cache_meta(
+                mp.stat(), {"nickname": "Lumine"})) is None
         tm4 = TextMap.load(mp, nickname="Lumine")
         assert tm4 is not None and len(tm4) == len(tm3)
     print("ok    index cache round-trips, invalidates on change, and survives corruption")

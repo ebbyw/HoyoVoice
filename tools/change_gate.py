@@ -146,17 +146,18 @@ class ChangeGate:
         allowance = max(MOVED_FLOOR, min(MOVED_CAP, self.frac * n))
         return "same" if moved <= allowance else "differs"
 
-    def unchanged(self, path, blocks):
+    def unchanged(self, path, blocks, *, force=False):
         """True only when the text under every block matches the last frame.
 
         `blocks` are the previous read's OCR blocks (normalized coords,
         bottom-left origin, the daemon convention). Always feeds its own
         baseline forward, so the comparison is strictly frame-to-frame.
+        A due full-frame refresh also needs a new baseline and gray image.
         """
         self.last_gray = None
         if not (self.enabled and blocks):
             return False
-        forced = self.run >= MAX_SKIP_RUN
+        forced = force or self.run >= MAX_SKIP_RUN
         if forced:
             # deferred long enough — look at the screen for real, but decode
             # and keep the baseline current so (1) match_anchors still reuses

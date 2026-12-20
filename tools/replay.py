@@ -8,7 +8,7 @@ Extracts frames (at the live SAMPLE_FPS) and the audio bed, then runs
 live.py with the replay backend: real OCR daemon, real classification,
 stabilization, dedupe, VAD gate and yield — only capture, TTS synthesis,
 and playback are simulated. Output is live.py's normal log, plus a
-DECISIONS summary parsed from the state dir afterwards.
+voiced-history summary parsed from the state dir afterwards.
 
 State is hermetic: a throwaway state dir (casting seeded from
 voices.example.json, or --voices for a copy of a real one) so replays
@@ -25,8 +25,6 @@ as if it were game audio; replay says which bed it used.
 import argparse
 import json
 import os
-import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -48,7 +46,8 @@ def game_track(recording):
     out = subprocess.run(
         ["ffprobe", "-v", "error", "-select_streams", "a",
          "-show_entries", "stream_tags=handler_name", "-of", "json",
-         str(recording)], capture_output=True, text=True).stdout
+         str(recording)], capture_output=True,
+        encoding="utf-8", errors="replace").stdout
     try:
         streams = json.loads(out)["streams"]
     except (ValueError, KeyError):
@@ -74,23 +73,32 @@ def main():
     ap.add_argument("--synth-ms", type=int, default=900)
     args = ap.parse_args()
 
-    work = Path(tempfile.mkdtemp(prefix="hv_replay_"))
+    if args.keep:
+        work = Path(tempfile.mkdtemp(prefix="hv_replay_"))
+        print(f"[replay] state kept at {work}", flush=True)
+        replay(args, work)
+    else:
+        with tempfile.TemporaryDirectory(prefix="hv_replay_") as work:
+            replay(args, Path(work))
+
+
+def replay(args, work):
     state = work / "state"
     frames = work / "frames"
     frames.mkdir(parents=True)
     (state / "captures").mkdir(parents=True)
 
-    if args.voices:
-        shutil.copy(args.voices, state / "voices.json")
+    # Seed the cast, but never expose a replay to the configured LAN or
+    # let the dashboard browse the real recordings directory.
+    src = Path(args.voices).expanduser() if args.voices else ROOT / "voices.example.json"
+    cfg = json.loads(src.read_text(encoding="utf-8"))
+    settings = cfg.setdefault("settings", {})
+    for key in ("dashboard_bind", "recordings_dir"):
+        settings.pop(key, None)
     if args.game:
-        # live.py seeds voices.json from the example on first run, but the
-        # game has to be set BEFORE it starts — write the file here instead
-        src = Path(args.voices) if args.voices else ROOT / "voices.example.json"
-        cfg = json.loads(src.read_text(encoding="utf-8"))
-        cfg.setdefault("settings", {})["game"] = args.game
-        (state / "voices.json").write_text(
-            json.dumps(cfg, indent=2, ensure_ascii=False),
-            encoding="utf-8")
+        settings["game"] = args.game
+    (state / "voices.json").write_text(
+        json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
 
     cut = ["-ss", str(args.start)]
     if args.duration:
@@ -117,6 +125,8 @@ def main():
                     "-f", "s16le", str(work / "audio.pcm"), "-y"],
                    check=True)
     n = len(list(frames.glob("*.jpg")))
+    if not n:
+        raise SystemExit("No frames in the requested interval")
     print(f"[replay] {n} frames ({n / SAMPLE_FPS:.0f}s) — replaying in real "
           "time", flush=True)
 
@@ -130,25 +140,31 @@ def main():
         HOYOVOICE_PORT="18470",
         PYTHONUNBUFFERED="1",
     )
-    proc = subprocess.Popen([sys.executable, str(ROOT / "live.py")],
-                            env=env, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True)
-    try:
-        for line in proc.stdout:
-            print("  |", line, end="", flush=True)
-    except KeyboardInterrupt:
-        proc.send_signal(signal.SIGTERM)
-    proc.wait()
+    with subprocess.Popen([sys.executable, str(ROOT / "live.py")],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          encoding="utf-8", errors="replace") as proc:
+        try:
+            for line in proc.stdout:
+                print("  |", line, end="", flush=True)
+        finally:
+            if proc.poll() is None:
+                try:
+                    proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+        if proc.returncode:
+            raise SystemExit(proc.returncode)
 
     cache = state / "captures" / "spoken_cache.json"
     if cache.exists():
         obj = json.loads(cache.read_text(encoding="utf-8"))
         print("\n[replay] voiced history:",
               json.dumps(obj.get("voiced_history", {})), flush=True)
-    if args.keep:
-        print(f"[replay] state kept at {work}")
-    else:
-        shutil.rmtree(work, ignore_errors=True)
 
 
 if __name__ == "__main__":

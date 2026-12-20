@@ -54,8 +54,8 @@ def make_shared(log_path):
     for i in range(200):
         events.append({"t": "12:23:23", "speaker": "Lighthouse", "id": i,
                        "action": "spoken", "voice": "am_liam", "cls": "spoken",
-                       "text": "I will not back down.", "shot": True,
-                       "spoken": "I will not back down."})
+                       "text": "I can see the ferry.", "shot": True,
+                       "spoken": "I can see the ferry."})
     return {
         "events": events,
         # a big cast on purpose: the loop that walks it has to be long

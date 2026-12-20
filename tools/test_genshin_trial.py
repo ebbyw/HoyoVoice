@@ -6,7 +6,7 @@ it. Every number is measured off rec_20260925_122558 at 1080p: title left
 edge x=0.5245 cy=0.653, body rows sharing a left edge at x=0.525 from
 cy=0.597 down at a pitch of ~0.028, pager cx=0.499 cy=0.285, Close cx=0.501
 cy=0.211, UID bottom-right. The geometry is the measurement; the prose is
-invented — no game text ships in this repo.
+invented.
 
 Guarded: reading the guide at all (nothing did before); reading a row the
 panel draws in half under its bottom fade (Vision turns it into

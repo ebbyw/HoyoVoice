@@ -8,13 +8,30 @@ grants any right to them. Their names are used here nominatively, only to
 describe what this software interoperates with.
 
 HoyoVoice is a fan-made accessibility tool. It is not affiliated with,
-endorsed by, or sponsored by HoYoverse or miHoYo. It ships no game assets,
-game text, or datamined data, and does not modify the games, inject input,
-or read game files or memory — it observes an HDMI capture feed and plays
-locally synthesized audio.
+endorsed by, or sponsored by HoYoverse or miHoYo. It observes an HDMI
+capture feed and plays locally synthesized audio. It does not modify the
+games, inject input or access a game process or its installation.
 
-Character-name rosters used for pronunciation auditing are fetched at
-runtime from community projects (gi.yatta.moe; Mar-7th/StarRailRes,
-AGPL-3.0) and are not vendored here. Synthetic voices are produced by
-Kokoro-82M (hexgrad/Kokoro-82M) and are not intended to imitate the games'
-official voice actors.
+The current source tree uses names, interface labels and short examples
+to recognize screens, check pronunciations and document behavior. It
+contains no game recordings, voice packs or dialogue database. The
+optional text matcher uses a local file supplied by the user. Use only
+material you have permission to use. Keep recordings, text and caches
+private.
+
+The pronunciation tool can fetch community rosters from gi.yatta.moe
+and Mar-7th/StarRailRes. The latter project lists AGPL-3.0. The raw
+roster files are not distributed here. Use --offline to skip these requests.
+
+HoyoVoice uses Kokoro-82M through the Apple Silicon and Windows
+distributions listed below. Its synthetic voices are not intended to
+imitate the games' official voice actors. Third-party software, models
+and imported voices have their own terms. The MIT license on HoyoVoice
+does not grant rights to those materials.
+
+Model sources used by setup or at launch
+  https://huggingface.co/hexgrad/Kokoro-82M
+  https://huggingface.co/prince-canuma/Kokoro-82M
+  https://github.com/thewh1teagle/kokoro-onnx
+  https://github.com/snakers4/silero-vad
+  https://huggingface.co/monkt/paddleocr-onnx

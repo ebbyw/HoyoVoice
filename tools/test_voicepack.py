@@ -98,6 +98,18 @@ def main():
     if got.shape != SHAPE or not np.allclose(got, arr):
         bad += _fail("read .pt", f"got {got.shape}, values differ")
 
+    # A valid strided view with a one-element offset and row padding
+    # must agree with an ordinary array and take its own copy.
+    padded = np.pad(arr, ((0, 0), (0, 0), (1, 2)))
+    got = voicepack._tensor_view(padded.tobytes(), "<f4", 1, SHAPE,
+                                 tuple(s // 4 for s in padded.strides))
+    if not np.array_equal(got, arr) or not got.flags.owndata:
+        bad += _fail("strided voice", "padding read as samples")
+    bad += check("short storage", lambda: voicepack._tensor_view(
+        b"", "<f4", 0, SHAPE, (256, 256, 1)), want_error="available storage")
+    bad += check("missing stride", lambda: voicepack._tensor_view(
+        b"", "<f4", 0, SHAPE, (256, 1)), want_error="layout")
+
     st = tmp / "af_test.safetensors"
     voicepack.write_safetensors(st, arr, {"source": "af_test.pt"})
     if not np.allclose(voicepack.normalize(voicepack.read(st)), arr):
@@ -122,6 +134,11 @@ def main():
         bad += _fail("pack with a key", "returned the wrong voice")
     bad += check("pack with a bad key", lambda: voicepack.read(pack, "nope"),
                  want_error="no voice named")
+
+    multi = tmp / "selected.npz"
+    np.savez_compressed(multi, chosen=np.asfortranarray(arr), other=np.arange(10))
+    if not np.array_equal(voicepack.read(multi, "chosen"), arr):
+        bad += _fail("compressed column-major voice", "values differ")
 
     # --- files that parse but are not voices ---
     wrong = tmp / "wrong.npy"
@@ -257,6 +274,22 @@ def main():
         "<Q", path.read_bytes()[:8])[0]])
     if meta.get("__metadata__", {}).get("source") != "af_test.pt":
         bad += _fail("install", "lost the source filename")
+
+    # This voice was saved after the last settings backup. Its file is
+    # still there, even though its id no longer appears in 'taken'.
+    original = path.read_bytes()
+    new_id, _ = voicepack.install(pt, dest, taken=("af_test",), source="new")
+    if new_id != "af_test3" or path.read_bytes() != original:
+        bad += _fail("install", "overwrote a voice missing from the cast")
+    from unittest.mock import patch
+    with patch.object(Path, "replace", side_effect=OSError("disk full")):
+        try:
+            voicepack.install(pt, dest, name="new")
+            bad += _fail("install", "accepted a failed write")
+        except OSError:
+            pass
+    if list(dest.glob("*.part")) or (dest / "cu_new.safetensors").exists():
+        bad += _fail("install", "left part of a failed install behind")
 
     # a blend installs through the same path, carrying its recipe as the
     # source instead of the meaningless temp filename

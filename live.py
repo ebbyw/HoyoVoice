@@ -36,7 +36,7 @@ STATE = Path(os.environ.get("HOYOVOICE_STATE_DIR", str(ROOT)))
 sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
-from change_gate import ChangeGate  # noqa: E402
+from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
@@ -56,7 +56,6 @@ FRAME = STATE / "captures" / "live_frame.jpg"
 # AVFoundation input drops ~12% of samples.
 AUDIO_PCM = STATE / "captures" / "game_audio_48k.pcm"
 AUDIO_BYTES_PER_SEC = 48000 * 2 * 2   # 48k, stereo, s16
-GAME_SLICE = STATE / "captures" / "game_slice.pcm"
 SHOTS = STATE / "captures" / "shots"
 SHOTS_KEEP = 300
 WAV = STATE / "tts_out" / "live.wav"
@@ -448,7 +447,7 @@ event_seq = {"n": 0}
 # a new one (see respawn_capture) — each stamped with the wall-clock offset
 # it started at, which is what lets the mux measure the gaps between them.
 recording = {"on": False, "t0": None, "clips": [], "raw": None,
-             "parts": []}
+             "parts": [], "finalizing": False}
 record_request = {"want": None}
 device_request = {"want": None}
 # set by casting edits (assign/delete): the OCR lexicon file is stale.
@@ -487,10 +486,10 @@ stats = {"spoken": 0, "skipped_voiced": 0, "yielded": 0, "always_voiced": 0,
 anchor_packs = {}
 anchor_state = {"enabled": True, "roi": True, "matched": (),
                 "crop_run": 0, "crops": 0}
-# Consecutive cropped reads before one full-frame read re-arms the set
-# (~2s at 6fps) — the same medicine, and the same number, as the change
-# gate's MAX_SKIP_RUN, and for the same reason.
-ANCHOR_MAX_CROP_RUN = 12
+# Count every frame without a full read. Counting only fresh crops
+# multiplied the two limits and could leave text outside the region
+# invisible for 169 frames at 6 fps.
+ANCHOR_MAX_CROP_RUN = MAX_SKIP_RUN
 # Raw reads kept for the best-variant vote (~10s at 6fps): a line left on
 # screen keeps appending after it fires, and the vote only wants the line
 # as currently drawn. One constant, two construction sites.
@@ -710,10 +709,10 @@ def metrics():
     ocr = stats["ocr_ms"]
     mins = max(up / 60, 1e-6)
     now = time.monotonic()
-    recent = [p for t, p in vad_history if t >= now - 3.0]
+    recent = [p for t, p in list(vad_history) if t >= now - 3.0]
     # signal level (mid-channel dB) separates "no speech" from true
     # silence: ~-60dB = digital silence (wrong input?), higher = audio
-    recent_db = [m for t, m, s in energy_history if t >= now - 3.0]
+    recent_db = [m for t, m, s in list(energy_history) if t >= now - 3.0]
     lvl = f" {max(recent_db):.0f}dB" if recent_db else ""
     lag = f" LAG {vad_lag['s']:.1f}s" if vad_lag["s"] > 0.5 else ""
     return {
@@ -960,6 +959,15 @@ def speculate_synth(speaker):
     unvoiced line is the common case and the synth would have to happen
     anyway."""
     return not usually_voiced(speaker)
+
+
+def skip_muted(speaker, text):
+    """Apply the cast setting to automatic reads. Auditions stay manual."""
+    if not speaker or speaker not in VOICES.get("always_voiced", []):
+        return False
+    stats["always_voiced"] += 1
+    add_event("muted char", "always", speaker, text, shot=True)
+    return True
 
 
 def always_read(speaker):
@@ -1670,9 +1678,12 @@ def center_burst(t_line):
     windows sitting ENERGY_MID_BURST over baseline — overlapping windows,
     so a transient's tail inflates the count by up to ~0.13s, which the
     threshold accounts for."""
-    base_m = [m for t, m, s in energy_history if t_line - 9 <= t < t_line - 1.5]
-    base_s = [s for t, m, s in energy_history if t_line - 9 <= t < t_line - 1.5]
-    cur = [(m, s) for t, m, s in energy_history if t >= t_line - 1.2]
+    # The audio thread appends while we decide. All three windows must
+    # see one snapshot, and a deque iterator cannot survive an append.
+    history = list(energy_history)
+    base_m = [m for t, m, s in history if t_line - 9 <= t < t_line - 1.5]
+    base_s = [s for t, m, s in history if t_line - 9 <= t < t_line - 1.5]
+    cur = [(m, s) for t, m, s in history if t >= t_line - 1.2]
     if len(base_m) < 30 or len(cur) < 8:
         return 0.0, 0.0, 0.0
     base_m.sort()
@@ -1992,7 +2003,7 @@ def auto_cast(speaker, gender):
 SMOKE_LINE = "Voice check, one two three."
 
 
-def release_voice(voice_id):
+def release_voice(voice_id, cast):
     """Undo every reference to a voice that no longer exists.
 
     A dangling id is not a cosmetic problem: the character cast to it goes
@@ -2000,15 +2011,51 @@ def release_voice(voice_id):
     every unnamed speaker or every narration line with it. Characters go
     back to the auto-caster (which claims a packaged voice on their next
     line); defaults are put back to a packaged voice outright."""
-    for char, c in list(VOICES["characters"].items()):
+    for char, c in list(cast["characters"].items()):
         if c.get("voice") == voice_id:
-            VOICES["characters"].pop(char)
+            cast["characters"].pop(char)
     fallback = {"female": VOICE_POOLS["female"][0],
                 "male": VOICE_POOLS["male"][0], "narrator": "bm_george"}
-    for slot, voice in VOICES.get("defaults", {}).items():
+    for slot, voice in cast.get("defaults", {}).items():
         if voice == voice_id:
-            VOICES["defaults"][slot] = fallback.get(slot,
-                                                    VOICE_POOLS["female"][0])
+            cast["defaults"][slot] = fallback.get(slot, VOICE_POOLS["female"][0])
+
+
+def remove_voice(speech, voice_id):
+    packs = VOICES.get("custom_voices", {})
+    if voice_id not in packs:
+        return
+    cast = {k: dict(VOICES.get(k, {}))
+            for k in ("characters", "defaults", "custom_voices")}
+    pack = cast["custom_voices"].pop(voice_id)
+    release_voice(voice_id, cast)
+    try:
+        save_voices({**VOICES, **cast})
+    except OSError as exc:
+        voice_import.update(state="error", voice=None,
+                            msg=f"could not remove {voice_id}: {exc}")
+        return
+    VOICES.update(cast)
+    lexicon_stale["flag"] = True
+    with speech._lock("_synth_lock"):
+        speech.tts.forget_voice(voice_id)
+    msg = f"removed {voice_id}"
+    # A hand-edited config can refer to the original download, or to a
+    # pack shared with another voice. Only remove our own installed copy.
+    dest = CUSTOM_VOICES / f"{voice_id}.safetensors"
+    try:
+        shared = any((STATE / p["file"]).resolve() == dest.resolve()
+                     for p in cast["custom_voices"].values())
+        if (dest.parent == CUSTOM_VOICES and STATE / pack["file"] == dest
+                and CUSTOM_VOICES.resolve() == STATE.resolve() / "voices_custom"
+                and not dest.is_symlink() and not shared):
+            dest.unlink(missing_ok=True)
+        else:
+            msg += " (kept shared or external file)"
+    except OSError as exc:
+        msg += f" (file cleanup failed: {exc})"
+    print(f"[voice] {msg}", flush=True)
+    voice_import.update(state="ok", voice=None, msg=msg)
 
 
 def register_custom_voices(speech):
@@ -2035,7 +2082,7 @@ def register_custom_voices(speech):
             print(f"[voice] {voice_id} ← {path.name}", flush=True)
         except Exception as exc:
             packs.pop(voice_id)
-            release_voice(voice_id)
+            release_voice(voice_id, VOICES)
             dropped = True
             print(f"[voice] dropped {voice_id}: {exc}", flush=True)
     if dropped:
@@ -2200,13 +2247,16 @@ def pick_voice(speaker):
     # organization/location "speaker" ("The Xianzhou Alliance") → narrator.
     # Sentence fragments (misparsed screens) also go to narrator and are
     # never registered as characters.
-    if (not speaker or speaker.lower() == "narrator"
-            or speaker.startswith("The ")
-            or len(speaker) > 30 or len(speaker.split()) > 4):
+    if not speaker or speaker.lower() == "narrator":
         return VOICES["defaults"]["narrator"], 1.0
     c = VOICES["characters"].get(speaker)
     if c:
         return c["voice"], c.get("speed", 1.0)
+    # "The Herta" is a real nameplate. A cast assignment beats the
+    # organization and sentence heuristics just as it beats junk_speaker.
+    if (speaker.startswith("The ") or len(speaker) > 30
+            or len(speaker.split()) > 4):
+        return VOICES["defaults"]["narrator"], 1.0
     # OCR garbage in the speaker slot (`iii`, `Lv. 90`, `???`) must not
     # earn a permanent casting row and a pooled voice — but the LINE is
     # still spoken, as the narrator. Checked only after the cast lookup,
@@ -2400,9 +2450,8 @@ class Speech:
             self.player.play(WAV, audio, 24000)
             self.t_play = time.monotonic()
             if recording["on"]:
-                CLIPS.mkdir(parents=True, exist_ok=True)
                 offset = self.t_play - recording["t0"]
-                clip = CLIPS / f"{len(recording['clips']):04d}.wav"
+                clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
                 import shutil
                 shutil.copy(WAV, clip)
                 recording["clips"].append(
@@ -2446,7 +2495,7 @@ def probe_duration(path):
     return None
 
 
-def measure_gaps(parts, s0):
+def measure_gaps(parts, s0, durations=None):
     """Where the capture was down, measured rather than assumed.
 
     Each part records the wall-clock offset it STARTED at. How much video
@@ -2457,8 +2506,8 @@ def measure_gaps(parts, s0):
     of everything after it). The gap before part i is therefore the wall
     time between the end of part i-1's video and the start of part i."""
     gaps, prev_end = [], None
-    for p in parts:
-        dur = probe_duration(p["file"])
+    for i, p in enumerate(parts):
+        dur = durations[i] if durations is not None else probe_duration(p["file"])
         if prev_end is not None:
             g = max(0.0, p["t"] - prev_end)
             if g > 0.05:
@@ -2490,32 +2539,44 @@ def audio_keep_ranges(s0, s1, gaps):
     return keep
 
 
-def concat_parts(parts):
-    """One video file out of the recording's segments, or None.
+def new_take(folder, stamp):
+    """Reserve separate work files for each take, including failed ones."""
+    folder.mkdir(parents=True, exist_ok=True)
+    CLIPS.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        stem = f"rec_{stamp}" + (f"_{n}" if n > 1 else "")
+        if not (any(folder.glob(f"{stem}*.mp4")) or
+                any(folder.glob(f"{stem}_raw*.mkv"))):
+            break
+        n += 1
+    scratch = Path(tempfile.mkdtemp(dir=CLIPS, prefix=stem + "-"))
+    return folder / f"{stem}_raw.mkv", scratch
 
-    Segments come from separate ffmpeg runs with identical encoder
-    settings, so they stream-copy together; if that ever fails, the caller
-    keeps the longest single part rather than losing the take."""
-    parts = [p for p in parts if Path(p).exists() and Path(p).stat().st_size]
-    if not parts:
-        return None
-    if len(parts) == 1:
-        return Path(parts[0])
-    listing = Path(parts[0]).with_suffix(".parts.txt")
-    listing.write_text("".join(
-        f"file '{Path(p).as_posix()}'\n" for p in parts), encoding="utf-8")
-    joined = Path(str(parts[0]).replace("_raw", "_joined"))
-    ok = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat",
-         "-safe", "0", "-i", str(listing), "-c", "copy", "-y", str(joined)],
-        capture_output=True).returncode == 0
-    listing.unlink(missing_ok=True)
-    if ok:
-        return joined
-    joined.unlink(missing_ok=True)
-    print(f"[recording] concat of {len(parts)} segments FAILED — keeping the "
-          f"longest one", flush=True)
-    return Path(max(parts, key=lambda p: Path(p).stat().st_size))
+
+def concat_parts(parts):
+    """The complete video, or an error. Never substitute a single segment."""
+    paths = [Path(p) for p in parts]
+    if not paths or any(not p.stat().st_size for p in paths):
+        raise OSError("empty or missing video segment")
+    if len(paths) == 1:
+        return paths[0]
+    first = paths[0]
+    listing = first.with_suffix(".parts.txt")
+    joined = first.with_suffix(".joined.mkv")
+    # ffmpeg resolves these generated leaf names against the list's folder.
+    # A quote in the user's home or video path must not break its syntax.
+    with listing.open("x", encoding="utf-8") as fh:
+        for path in paths:
+            fh.write(f"file '{path.name}'\n")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror",
+             "-f", "concat", "-i", str(listing), "-c", "copy", "-n", str(joined)],
+            capture_output=True, check=True)
+    finally:
+        listing.unlink(missing_ok=True)
+    return joined
 
 
 # Audio tracks of a saved recording, in order. The mix is first and the
@@ -2528,6 +2589,58 @@ def concat_parts(parts):
 RECORDING_TRACKS = ("mix", "game", "tts")
 
 
+def clip_mix(cmd, clips, first, base_ms=0):
+    """Return the speech filter graph and append its inputs to cmd."""
+    filters, labels = [], []
+    for i, c in enumerate(clips, first):
+        cmd += ["-i", c["file"]]
+        if "mixed_ms" in c:
+            ms, prep = c["mixed_ms"], ""
+        else:
+            ms = int(c["start"] * 1000)
+            trim = (f"atrim=0:{max(c['end'] - c['start'], 0.05):.3f},"
+                    if c.get("end") is not None else "")
+            prep = (f"{trim}aresample=48000,aformat=channel_layouts=stereo,"
+                    "volume=2.5,alimiter=limit=0.95,")  # Kokoro is quiet
+        ms -= base_ms
+        filters.append(f"[{i}:a]{prep}adelay={ms}|{ms}[a{i}]")
+        labels.append(f"[a{i}]")
+    filters.append("".join(labels) + f"amix=inputs={len(clips)}:normalize=0")
+    return ";".join(filters)
+
+
+def batch_clips(clips, work):
+    """Bound both open inputs and the Windows command line.
+
+    186 ordinary clip paths already filled CreateProcess's 32,767 chars.
+    A 48-input batch leaves room for 260-character paths and the graph.
+    Each temporary mix starts at its first clip, so later batches need
+    no hours of leading silence. Preserve float precision and apply the
+    voice gain and limiter only once, before combining the batches.
+    """
+    level = 0
+    while len(clips) > 48:
+        mixed = []
+        for i in range(0, len(clips), 48):
+            group = clips[i:i + 48]
+            start = min(c["mixed_ms"] if "mixed_ms" in c
+                        else int(c["start"] * 1000) for c in group)
+            path = Path(work) / f"mix-{level}-{i}.wav"
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror"]
+            graph = clip_mix(cmd, group, 0, start)
+            subprocess.run(cmd + ["-filter_complex", graph + "[batch]",
+                                  "-map", "[batch]", "-c:a", "pcm_f32le",
+                                  "-rf64", "auto", str(path)],
+                           check=True, capture_output=True)
+            mixed.append({"file": str(path), "mixed_ms": start})
+            for c in group:
+                if "mixed_ms" in c:
+                    Path(c["file"]).unlink()
+        clips = mixed
+        level += 1
+    return clips
+
+
 def mux_command(raw, game_slice, clips, out, game_s):
     """The ffmpeg call that writes a recording: video, then mix / game / tts.
 
@@ -2537,33 +2650,19 @@ def mux_command(raw, game_slice, clips, out, game_s):
     tools/test_recording_tracks.py can pin the layout.
     """
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-           "-i", str(raw),
+           "-xerror", "-abort_on", "empty_output_stream", "-i", str(raw),
            "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", str(game_slice)]
     if not clips:
         return cmd + ["-map", "0:v", "-map", "1:a",
                       "-metadata:s:a:0", "title=game",
                       "-metadata:s:a:0", "handler_name=game",
                       "-c:v", "copy", "-c:a", "aac", "-y", str(out)]
-    for c in clips:
-        cmd += ["-i", c["file"]]
-    filters, labels = [], []
-    for i, c in enumerate(clips, 2):        # clip inputs start at index 2
-        trim = (f"atrim=0:{max(c['end'] - c['start'], 0.05):.3f},"
-                if c.get("end") is not None else "")
-        ms = int(c["start"] * 1000)
-        filters.append(f"[{i}:a]{trim}aresample=48000,"
-                       f"aformat=channel_layouts=stereo,"
-                       f"volume=2.5,alimiter=limit=0.95,"  # Kokoro is quiet
-                       f"adelay={ms}|{ms}[a{i}]")
-        labels.append(f"[a{i}]")
-    # the tts track runs the length of the game audio, so the three tracks
-    # line up end to end instead of the last one stopping at the final clip
-    filters.append("".join(labels)
-                   + f"amix=inputs={len(clips)}:normalize=0,"
-                   + f"apad=whole_dur={game_s:.3f},asplit[tts_mix][tts]")
-    filters.append("[1:a][tts_mix]amix=inputs=2:normalize=0:duration=first"
-                   "[mix]")
-    cmd += ["-filter_complex", ";".join(filters),
+    graph = clip_mix(cmd, clips, 2)
+    # Pad silence after the last read, but also trim speech crossing Stop.
+    graph += (f",apad=whole_dur={game_s:.6f},atrim=end={game_s:.6f},"
+              "asplit[tts_mix][tts];"
+              "[1:a][tts_mix]amix=inputs=2:normalize=0:duration=first[mix]")
+    cmd += ["-filter_complex", graph,
             "-map", "0:v", "-map", "[mix]", "-map", "1:a", "-map", "[tts]"]
     for k, title in enumerate(RECORDING_TRACKS):
         cmd += [f"-metadata:s:a:{k}", f"title={title}",
@@ -2572,51 +2671,122 @@ def mux_command(raw, game_slice, clips, out, game_s):
     return cmd + ["-c:v", "copy", "-c:a", "aac", "-y", str(out)]
 
 
-def mux_recording(parts, clips, out, s0, s1):
-    """Combine: video (ffmpeg mkv segments) + game audio (byte-slices of the
-    PCM stream between recording start/stop, minus any capture gaps) + TTS
-    clips at their offsets on that same timeline."""
-    gaps = measure_gaps(parts, s0)
-    raw = concat_parts([p["file"] for p in parts])
-    if raw is None:
-        add_event("recording FAILED (no video)", "yield", None, Path(out).name)
-        print(f"[recording] no usable video segment for {out}", flush=True)
-        return
-    keep = audio_keep_ranges(s0, s1, gaps)
+def copy_game_audio(dst_path, keep):
+    """A partial read can still produce a playable MP4 with a missing track."""
     n = 0
-    with open(AUDIO_PCM, "rb") as src, open(GAME_SLICE, "wb") as dst:
+    with open(AUDIO_PCM, "rb") as src, open(dst_path, "xb") as dst:
         for a0, a1 in keep:
             src.seek(a0)
-            remaining = max(a1 - a0, 0)
+            remaining = a1 - a0
             while remaining > 0:
                 b = src.read(min(1 << 20, remaining))
                 if not b:
-                    break
+                    raise OSError("incomplete game audio")
                 dst.write(b)
                 n += len(b)
                 remaining -= len(b)
-    clips = [dict(c, start=shift_offset(c["start"], gaps),
-                  end=(None if c.get("end") is None
-                       else shift_offset(c["start"], gaps)
-                       + max(c["end"] - c["start"], 0.05)))
-             for c in clips]
-    dropped = (s1 - s0 - n) / AUDIO_BYTES_PER_SEC
-    print(f"[recording] game audio slice: {n / AUDIO_BYTES_PER_SEC:.1f}s"
-          + (f" ({dropped:.1f}s cut across {len(gaps)} capture gap(s))"
-             if gaps else "")
-          + f"; muxing {len(clips)} TTS clips into {out}", flush=True)
-    cmd = mux_command(raw, GAME_SLICE, clips, out, n / AUDIO_BYTES_PER_SEC)
-    ok = subprocess.run(cmd, capture_output=True).returncode == 0
-    if ok:
-        for p in {str(raw), *(p["file"] for p in parts)}:
-            Path(p).unlink(missing_ok=True)
-        GAME_SLICE.unlink(missing_ok=True)
+    if not n or n % 4:
+        raise OSError("empty or incomplete game audio")
+    return n
+
+
+def mux_recording(parts, clips, out, s0, s1, scratch=None):
+    """Publish only a finished take. Keep the sources on every failure."""
+    out = Path(out)
+    staged = out.with_suffix(".partial.mp4")
+    try:
+        if scratch is None:
+            CLIPS.mkdir(parents=True, exist_ok=True)
+            scratch = Path(tempfile.mkdtemp(dir=CLIPS, prefix=out.stem + "-"))
+        game_slice = scratch / "game.pcm"
+        durations = [probe_duration(p["file"]) for p in parts]
+        gaps = measure_gaps(parts, s0, durations)
+        n = copy_game_audio(game_slice, audio_keep_ranges(s0, s1, gaps))
+        raw = concat_parts([p["file"] for p in parts])
+        shifted = [dict(c, start=shift_offset(c["start"], gaps),
+                        end=(None if c.get("end") is None
+                             else shift_offset(c["start"], gaps)
+                             + max(c["end"] - c["start"], 0.05)))
+                   for c in clips]
+        game_s = n / AUDIO_BYTES_PER_SEC
+        dropped = (s1 - s0 - n) / AUDIO_BYTES_PER_SEC
+        print(f"[recording] game audio slice: {game_s:.1f}s"
+              + (f" ({dropped:.1f}s cut across {len(gaps)} capture gap(s))"
+                 if gaps else "")
+              + f"; muxing {len(clips)} TTS clips into {out}", flush=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as work:
+            mixed = batch_clips(shifted, work)
+            cmd = mux_command(raw, game_slice, mixed, staged, game_s)
+            subprocess.run(cmd, capture_output=True, check=True)
+        if len(parts) > 1 and all(durations):
+            video_s = probe_duration(staged)
+            # Allow several frames of container time-base rounding.
+            if video_s is None or video_s + 0.1 < sum(durations):
+                raise OSError("joined video is missing footage")
+        if out.exists() or not staged.stat().st_size:
+            raise OSError("output exists or mux produced an empty file")
+        staged.rename(out)
+    except (OSError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            exc = (exc.stderr or b"").decode("utf-8", errors="replace").strip()[-500:]
+        add_event("recording FAILED (raw kept)", "yield", None, out.name)
+        print(f"[recording] FAILED: {exc}. Kept sources in {out.parent} "
+              f"and {scratch}", flush=True)
+        return False
+    add_event("recording saved", "spoken", None, out.name)
+    print(f"[recording] mux ok: {out}", flush=True)
+    try:
+        for path in {raw, *(Path(p["file"]) for p in parts)}:
+            path.unlink(missing_ok=True)
         for c in clips:
             Path(c["file"]).unlink(missing_ok=True)
-        add_event("recording saved", "spoken", None, Path(out).name)
-    else:
-        add_event("recording mux FAILED (raw kept)", "yield", None, Path(raw).name)
-    print(f"[recording] mux {'ok' if ok else 'FAILED'}: {out}", flush=True)
+        game_slice.unlink(missing_ok=True)
+        scratch.rmdir()
+    except OSError as exc:
+        print(f"[recording] saved, but cleanup failed: {exc}", flush=True)
+    return True
+
+
+def finish_recording(video):
+    # The device picker and the size watchdog both restart audio capture
+    # by truncating its file. Reserve it BEFORE the video worker starts.
+    recording.update(finalizing=True, on=False)
+    raw = Path(recording["raw"])
+    out = raw.with_name(raw.name.removesuffix("_raw.mkv") + ".mp4")
+    parts = list(recording["parts"])
+    clips = [dict(c) for c in recording["clips"]]
+    s0 = recording["s0"]
+    scratch = recording["scratch"]
+
+    def finish():
+        try:
+            mux_recording(parts, clips, out, s0, s1, scratch)
+        finally:
+            recording["finalizing"] = False
+
+    try:
+        s1 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
+        # The handoff only starts the worker once the encoder releases the
+        # last segment. Neither closing the MKV nor muxing blocks the reader.
+        worker = threading.Thread(target=finish, daemon=True)
+        swap_video_async(video, finalize_first=True, on_finalized=worker.start)
+    except OSError as exc:
+        recording["finalizing"] = False
+        add_event("recording FAILED (raw kept)", "yield", None, str(exc))
+        swap_video_async(video, finalize_first=True)
+
+
+def maintain_audio(audio_cap):
+    if recording["on"] or recording["finalizing"]:
+        return
+    if not audio_cap.alive:
+        if observing["on"]:
+            print("[audio capture died — respawning]", flush=True)
+            audio_cap.restart()
+    elif AUDIO_PCM.exists() and AUDIO_PCM.stat().st_size > 1_500_000_000:
+        # Audio capture continues during Pause, growing by ~690 MB/hour.
+        print("[truncating audio stream]", flush=True)
+        audio_cap.restart()
 
 
 # One owner of the capture process at a time. A single ffmpeg holds BOTH the
@@ -2649,8 +2819,8 @@ def respawn_capture(video):
     if not recording["on"]:
         video.restart()
         return
-    part = Path(recording["raw"].replace(
-        "_raw.mkv", f"_raw.p{len(recording['parts']) + 1}.mkv"))
+    part = Path(recording["raw"]).with_suffix(
+        f".p{len(recording['parts']) + 1}.mkv")
     video.restart(record_path=part)
     recording["parts"].append(
         {"file": str(part), "t": time.monotonic() - recording["t0"]})
@@ -2677,10 +2847,15 @@ def swap_video_async(video, finalize_first=False, on_finalized=None):
     """
     def run():
         with video_lock:
-            if finalize_first:
-                video.finalize(timeout=8)
-            if on_finalized is not None:
-                on_finalized()
+            try:
+                if finalize_first:
+                    video.finalize(timeout=8)
+                if on_finalized is not None:
+                    on_finalized()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                recording["finalizing"] = False
+                add_event("recording FAILED (raw kept)", "yield", None, str(exc))
+                print(f"[recording] failed to close take: {exc}", flush=True)
             # normally the recording is already off here (this IS the stop
             # path); respawn_capture keeps one alive if it isn't
             respawn_capture(video)
@@ -2692,6 +2867,20 @@ def swap_video_async(video, finalize_first=False, on_finalized=None):
 def video_swapping():
     t = video_swap["thread"]
     return t is not None and t.is_alive()
+
+
+def save_spoken_cache(recent_lines):
+    """Keep crash recovery and the latest speaker verdict in the same file."""
+    tmp = SPOKEN_CACHE.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(
+            {"window": [[e["speaker"], e["norm"]] for e in recent_lines],
+             "saved_at": time.time(), "voiced_history": voiced_history,
+             "voiced_recent": {k: "".join(w) for k, w in voiced_recent.items()}}),
+            encoding="utf-8")
+        tmp.replace(SPOKEN_CACHE)
+    except OSError as exc:
+        print(f"[cannot save recent lines: {exc}]", flush=True)
 
 
 def handle_commands(speech, recent_lines):
@@ -2742,7 +2931,7 @@ def handle_commands(speech, recent_lines):
                 print(f"[cast] default {slot} → {voice}", flush=True)
                 # audition like a re-cast character: the narrator re-reads
                 # its last line so the voice is heard in context; the
-                # female/male seeds have no lines of their own, so they
+                # other defaults have no lines of their own, so they
                 # speak the smoke line
                 last = next((e for e in reversed(events)
                              if not e["speaker"] and e["can_replay"]),
@@ -2794,7 +2983,11 @@ def handle_commands(speech, recent_lines):
         elif cmd[0] == "screenshot":
             take_screenshot()
         elif cmd[0] == "setdevice":
-            device_request["want"] = cmd[1]   # {"video": …, "audio": …}
+            # An output-only change can arrive while a capture change
+            # is queued behind a recording. Preserve the other fields.
+            pending = device_request["want"] or {}
+            pending.update({k: v for k, v in cmd[1].items() if v is not None})
+            device_request["want"] = pending
         elif cmd[0] == "recdir":
             try:
                 p = Path(cmd[1]).expanduser()
@@ -2803,7 +2996,7 @@ def handle_commands(speech, recent_lines):
                 VOICES.setdefault("settings", {})["recordings_dir"] = cmd[1]
                 save_voices()
                 print(f"[recordings dir] {p}", flush=True)
-            except OSError as e:
+            except (OSError, ValueError, RuntimeError) as e:
                 add_event(f"bad recordings dir: {e}", "yield", None, cmd[1])
         elif cmd[0] == "delete":
             char = cmd[1]
@@ -2871,17 +3064,7 @@ def handle_commands(speech, recent_lines):
                                     msg=f"{type(exc).__name__}: {exc}")
                 print(f"[voice] blend failed: {exc}", flush=True)
         elif cmd[0] == "delvoice":
-            voice_id = cmd[1]
-            pack = VOICES.get("custom_voices", {}).pop(voice_id, None)
-            if pack:
-                with speech._lock("_synth_lock"):
-                    speech.tts.forget_voice(voice_id)
-                    (STATE / pack["file"]).unlink(missing_ok=True)
-                release_voice(voice_id)
-                save_voices()
-                print(f"[voice] removed {voice_id}", flush=True)
-                voice_import.update(state="ok", voice=None,
-                                    msg=f"removed {voice_id}")
+            remove_voice(speech, cmd[1])
         elif cmd[0] == "clearlog":
             # The dedupe window goes with it. It outlives a restart on
             # purpose, so a crash mid-scene doesn't re-read the line still on
@@ -2893,12 +3076,7 @@ def handle_commands(speech, recent_lines):
             events.clear()
             n = len(recent_lines)
             recent_lines.clear()
-            SPOKEN_CACHE.write_text(json.dumps(
-                {"window": [], "saved_at": time.time(),
-                 "voiced_history": voiced_history,
-                 "voiced_recent": {k: "".join(w)
-                                   for k, w in voiced_recent.items()}}),
-                encoding="utf-8")
+            save_spoken_cache(recent_lines)
             print(f"[log cleared — dedupe window of {n} cleared too]",
                   flush=True)
         elif cmd[0] == "game":
@@ -2911,6 +3089,110 @@ def handle_commands(speech, recent_lines):
             if not cmd[1]:
                 speech.stop()
             print(f"[observation {'resumed' if cmd[1] else 'paused'}]", flush=True)
+
+
+def poll_frame(video, last_mtime, last_change, now, replay):
+    """Return a fresh mtime or None, and the updated stall timer."""
+    # A slow OCR request can hold the loop past the watchdog deadline
+    # while capture continues. Check the file before restarting a healthy
+    # device and splitting a recording in two.
+    try:
+        mtime = FRAME.stat().st_mtime
+    except FileNotFoundError:
+        mtime = None
+    if mtime is not None and mtime != last_mtime:
+        return mtime, now
+    if video_swapping() or replay:
+        # A device handover and the tail of a replay both stop writing
+        # frames on purpose. Neither needs another capture process.
+        return None, now
+    if now - last_change > 10:
+        print(f"[capture stalled {now - last_change:.0f}s — respawning]",
+              flush=True)
+        with video_lock:
+            respawn_capture(video)
+        gate.reset()
+        return None, time.monotonic()
+    return None, last_change
+
+
+def read_frame(ocr):
+    """Return blocks, whether OCR ran, and any gray image for calibration."""
+    # cheap pixel gate first: while the text region is identical to
+    # the previous frame, REPLAY the previous blocks through the
+    # normal path instead of paying for OCR. Replaying (not
+    # skipping) keeps stabilization counting, chat settle checks
+    # and panel-close detection ticking exactly as before.
+    # Gate ONLY while a line is on screen, watching that line's own
+    # blocks. Falling back to every block when there was no line
+    # looked like the safe direction — more boxes, more ways to
+    # notice a change — but the gate can only see where text ALREADY
+    # was, so a line appearing on a screen that had none lands
+    # outside every box it is watching and reads as unchanged.
+    # Measured over 1650 frames of a Genshin conversation: that
+    # fallback accounted for 10 of the 17 stale verdicts, and
+    # dropping it costs 11% of the skips to remove 76% of them.
+    due = anchor_state["crop_run"] >= ANCHOR_MAX_CROP_RUN
+    if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due):
+        anchor_state["crop_run"] += 1
+        return latest_ocr["blocks"], False, None
+
+    # Anchors are matched BEFORE OCR so a match can pay for its
+    # cost: with settings.anchor_roi on, matched chrome implies
+    # a screen kind and OCR reads only that kind's ROI. The
+    # pack is the STICKY game's — pre-OCR there is no fresh
+    # classify — which is right: during a game switch the old
+    # game's chrome stops matching, so the frames the switch
+    # decision needs are read whole.
+    # One decode, shared by the gate, the anchors and the
+    # bootstrap: when the gate decoded, its gray is used; when
+    # it didn't (disabled, skip-run break), the file is decoded
+    # ONCE here so they still judge the same frame. The daemon
+    # reads the file itself for the OCR, a few ms later; with
+    # ffmpeg's atomic rename that is a whole frame, at worst
+    # the next one, never a torn one.
+    frame_gray = gate.last_gray
+    if frame_gray is None and anchor_state["enabled"]:
+        try:
+            frame_gray = decode_half(FRAME)
+        except Exception:
+            frame_gray = None
+    roi = (match_anchors(game.profile.name, frame_gray)
+           if anchor_state["enabled"] else None)
+    # The region rides on the request line and the daemon
+    # reads only that part of the frame, remapping its boxes
+    # to the whole frame before answering — so nothing
+    # downstream ever sees region-relative coordinates, and
+    # the frame is decoded once, in one process. This used to
+    # be a full decode + grayscale PNG write here (~10ms and
+    # 1.3MB of disk per fresh frame at 1080p) and a PNG
+    # decode in the daemon, for the same Vision/RapidOCR
+    # call on the same pixels.
+    if due or not (roi is not None and anchor_state["roi"]
+                   and ocr.supports_regions()):
+        roi = None
+    t0 = time.monotonic()
+    blocks = ocr.recognize(FRAME, roi)
+    latest_ocr.update(blocks=blocks, text_blocks=None)  # classify sets the boxes
+    if blocks is None:
+        # The gate just stored the NEW pixels. Pairing them with the
+        # previous read after a lost frame would replay the wrong line.
+        gate.reset()
+        lost_frames["n"] += 1
+    else:
+        stats["ocr_ms"].append(int((time.monotonic() - t0) * 1000))
+        if roi is not None:
+            anchor_state["crops"] += 1
+        elif not blocks:
+            # An empty crop is a valid observation. A blank full read
+            # can be a torn frame and must not close a reader panel.
+            lost_frames["n"] += 1
+    if blocks and roi is None:
+        anchor_state["crop_run"] = 0
+    else:
+        anchor_state["crop_run"] = min(anchor_state["crop_run"] + 1,
+                                       ANCHOR_MAX_CROP_RUN)
+    return blocks, True, frame_gray
 
 
 def main():
@@ -2967,8 +3249,7 @@ def main():
                         "commands": commands, "observing": observing,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
                         "rec_dir": REC_DIR,
-                        # written by the launcher (repo root), not STATE
-                        "log_path": str(ROOT / "live.log"),
+                        "log_path": str(STATE / "live.log"),
                         "recording": recording, "game": game,
                         "devices": DEVICES, "list_devices_fn": list_devices})
     print(f"dashboard: http://127.0.0.1:{port}", flush=True)
@@ -2985,7 +3266,7 @@ def main():
             words.update(name.strip('"“”').split())
         words.update(VOICES.get("settings", {}).get("text_fixes", {}).values())
         words.update(VOICES.get("settings", {}).get("custom_words", []))
-        cw = ROOT / "captures" / "custom_words.txt"
+        cw = STATE / "captures" / "custom_words.txt"
         cw.parent.mkdir(exist_ok=True)
         cw.write_text("\n".join(sorted(w for w in words if w)),
                       encoding="utf-8")
@@ -3017,9 +3298,8 @@ def main():
     global LATE_YIELD
     LATE_YIELD = bool(VOICES.get("settings", {}).get("late_yield", True))
 
-    # The game's own dialogue strings, if the player extracted them. Off
-    # unless settings.textmap names a readable file — nothing here ships
-    # HoYoverse's text. See tools/textmap.py for what a match has to clear.
+    # Optional local text supplied with permission. No source database
+    # ships with the application. See tools/textmap.py for match rules.
     #
     # Per game, and built on a BACKGROUND thread on first use of that game.
     # Not at startup, because the auto-detect profile means the other game's
@@ -3037,7 +3317,8 @@ def main():
     nickname = VOICES.get("settings", {}).get("player_name", "")
 
     def load_textmap(name, path):
-        tm = TextMap.load(path, nickname=nickname)
+        tm = TextMap.load(path, nickname=nickname,
+                          cache=os.environ.get("HOYOVOICE_BACKEND") != "replay")
         print(f"textmap[{name}]: {len(tm)} lines from {path}" if tm
               else f"textmap[{name}]: {path} unreadable — snapping off "
                    f"for {name}", flush=True)
@@ -3185,8 +3466,9 @@ def main():
           f"{game.profile.label}", flush=True)
     print("live — watching feed + listening for VO", flush=True)
 
+    replay = os.environ.get("HOYOVOICE_BACKEND") == "replay"
     try:
-        while True:
+        while not replay or not backend.finished():
             time.sleep(0.03)
             handle_commands(speech, recent_lines)
             if lexicon_stale["flag"]:
@@ -3219,10 +3501,10 @@ def main():
                     save_voices()
                     print(f"[devices] output={out or 'system default'}",
                           flush=True)
-                capture = {k: v for k, v in want.items() if v}
+                capture = {k: v for k, v in want.items() if v and v != DEVICES[k]}
                 if not capture:
                     device_request["want"] = None
-                elif not recording["on"]:
+                elif not recording["on"] and not recording["finalizing"]:
                     device_request["want"] = None
                     DEVICES.update(capture)
                     VOICES.setdefault("settings", {}).update(
@@ -3238,11 +3520,15 @@ def main():
 
             if record_request["want"] is not None:
                 want, record_request["want"] = record_request["want"], None
-                if want and not recording["on"]:
-                    REC_DIR["path"].mkdir(parents=True, exist_ok=True)
-                    CLIPS.mkdir(parents=True, exist_ok=True)
+                if want and recording["finalizing"]:
+                    add_event("wait for recording to finish", "yield")
+                elif want and not recording["on"]:
                     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    raw = REC_DIR["path"] / f"rec_{ts}_raw.mkv"  # mkv: crash-safe
+                    try:
+                        raw, scratch = new_take(REC_DIR["path"], ts)
+                    except OSError as exc:
+                        add_event("cannot start recording", "yield", None, str(exc))
+                        continue
                     # stays INLINE: t0/s0 must be sampled at the moment the
                     # video starts, or every TTS clip is muxed at the wrong
                     # offset. The lock waits out a swap from a just-stopped
@@ -3255,34 +3541,19 @@ def main():
                             time.sleep(0.1)
                     s0 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
                     recording.update(on=True, t0=time.monotonic(), clips=[],
-                                     raw=str(raw), s0=s0,
+                                     raw=str(raw), s0=s0, scratch=scratch,
                                      parts=[{"file": str(raw), "t": 0.0}])
                     last_frame_change = time.monotonic()
                     print("[recording started]", flush=True)
                 elif not want and recording["on"]:
-                    recording["on"] = False
-                    s1 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
-                    raw, clips = recording["raw"], recording["clips"]
-                    parts = (list(recording["parts"])
-                             or [{"file": raw, "t": 0.0}])
-                    s0 = recording.get("s0", 0)
-                    out = raw.replace("_raw.mkv", ".mp4")
-                    # clean mkv close, then mux, then respawn — all off the
-                    # loop, so reading keeps running through it. The mux is
-                    # handed to the swap worker so it starts only once the
-                    # MKV is actually closed (see swap_video_async).
-                    swap_video_async(
-                        video, finalize_first=True,
-                        on_finalized=lambda: threading.Thread(
-                            target=mux_recording,
-                            args=(parts, clips, out, s0, s1),
-                            daemon=True).start())
+                    finish_recording(video)
                     last_frame_change = time.monotonic()
                     print("[recording stopped — finalizing]", flush=True)
 
             # Mid-play yield (also polled every 50ms by yield_watcher so slow
             # Windows OCR calls cannot delay cutting over late game VO).
             check_late_yield()
+            maintain_audio(audio_cap)
 
             if not observing["on"]:
                 candidate, candidate_count = None, 0
@@ -3291,140 +3562,14 @@ def main():
                 last_frame_change = now
                 continue
 
-            # Watchdog: capture keeps writing frames even on static screens,
-            # so a stalled frame file means capture broke (e.g. the device
-            # changed resolution mid-stream). Respawn to re-negotiate.
-            # audio watchdog: respawn if it died, or truncate the ever-growing
-            # stream (~690 MB/hour) when safely between recordings
-            if not audio_cap.alive and not recording["on"]:
-                print("[audio capture died — respawning]", flush=True)
-                audio_cap.restart()
-            elif (AUDIO_PCM.exists()
-                    and AUDIO_PCM.stat().st_size > 1_500_000_000
-                    and not recording["on"]):
-                print("[truncating audio stream]", flush=True)
-                audio_cap.restart()
-
-            if video_swapping():
-                # capture is being respawned off-loop: the frame file goes
-                # briefly stale between the old process exiting and the new
-                # one writing. That is a handover, not a stall — respawning
-                # on top of it would fight the swap for the device.
-                last_frame_change = now
-            elif now - last_frame_change > 10:
-                stalled = now - last_frame_change
-                print(f"[capture stalled {stalled:.0f}s — respawning]",
-                      flush=True)
-                with video_lock:
-                    # keeps an in-progress recording going into a new
-                    # segment rather than ending it where the stall began
-                    respawn_capture(video)
-                last_frame_change = time.monotonic()
-                gate.reset()          # baseline belongs to the dead capture
-                continue
-
-            try:
-                mtime = FRAME.stat().st_mtime
-            except FileNotFoundError:
-                continue
-            if mtime == last_mtime:
+            mtime, last_frame_change = poll_frame(
+                video, last_mtime, last_frame_change, now, replay)
+            if mtime is None:
                 continue
             last_mtime = mtime
-            last_frame_change = now
 
-            # cheap pixel gate first: while the text region is identical to
-            # the previous frame, REPLAY the previous blocks through the
-            # normal path instead of paying for OCR. Replaying (not
-            # skipping) keeps stabilization counting, chat settle checks
-            # and panel-close detection ticking exactly as before.
-            # Gate ONLY while a line is on screen, watching that line's own
-            # blocks. Falling back to every block when there was no line
-            # looked like the safe direction — more boxes, more ways to
-            # notice a change — but the gate can only see where text ALREADY
-            # was, so a line appearing on a screen that had none lands
-            # outside every box it is watching and reads as unchanged.
-            # Measured over 1650 frames of a Genshin conversation: that
-            # fallback accounted for 10 of the 17 stale verdicts, and
-            # dropping it costs 11% of the skips to remove 76% of them.
-            if gate.unchanged(FRAME, latest_ocr["text_blocks"]):
-                blocks = latest_ocr["blocks"]
-                fresh_read = False
-                was_crop = False
-            else:
-                # Anchors are matched BEFORE OCR so a match can pay for its
-                # cost: with settings.anchor_roi on, matched chrome implies
-                # a screen kind and OCR reads only that kind's ROI. The
-                # pack is the STICKY game's — pre-OCR there is no fresh
-                # classify — which is right: during a game switch the old
-                # game's chrome stops matching, so the frames the switch
-                # decision needs are read whole.
-                # One decode, shared by the gate, the anchors and the
-                # bootstrap: when the gate decoded, its gray is used; when
-                # it didn't (disabled, skip-run break), the file is decoded
-                # ONCE here so they still judge the same frame. The daemon
-                # reads the file itself for the OCR, a few ms later; with
-                # ffmpeg's atomic rename that is a whole frame, at worst
-                # the next one, never a torn one.
-                frame_gray = gate.last_gray
-                if frame_gray is None and anchor_state["enabled"]:
-                    try:
-                        frame_gray = decode_half(FRAME)
-                    except Exception:
-                        frame_gray = None
-                roi = (match_anchors(game.profile.name, frame_gray)
-                       if anchor_state["enabled"] else None)
-                # The region rides on the request line and the daemon
-                # reads only that part of the frame, remapping its boxes
-                # to the whole frame before answering — so nothing
-                # downstream ever sees region-relative coordinates, and
-                # the frame is decoded once, in one process. This used to
-                # be a full decode + grayscale PNG write here (~10ms and
-                # 1.3MB of disk per fresh frame at 1080p) and a PNG
-                # decode in the daemon, for the same Vision/RapidOCR
-                # call on the same pixels.
-                if (roi is not None and anchor_state["roi"]
-                        and ocr.supports_regions()):
-                    if anchor_state["crop_run"] >= ANCHOR_MAX_CROP_RUN:
-                        # deferred long enough — read the whole frame so
-                        # text outside the region can't stay invisible,
-                        # and re-arm (the change gate's MAX_SKIP_RUN
-                        # medicine)
-                        anchor_state["crop_run"] = 0
-                        roi = None
-                else:
-                    roi = None
-                t0 = time.time()
-                blocks = ocr.recognize(FRAME, roi)
-                if blocks is None:
-                    # nothing was read: the file was not a complete image
-                    # (torn mid-rewrite — the daemon says so now, region
-                    # or not), or the daemon died and respawned itself.
-                    # A lost frame either way, and the one case a region
-                    # read must NOT pass off as an empty region below.
-                    lost_frames["n"] += 1
-                    continue
-                stats["ocr_ms"].append(int((time.time() - t0) * 1000))
-                was_crop = roi is not None
-                if was_crop:
-                    anchor_state["crop_run"] += 1
-                    anchor_state["crops"] += 1
-                else:
-                    anchor_state["crop_run"] = 0
-                latest_ocr["blocks"] = blocks
-                latest_ocr["text_blocks"] = None    # until classify sets it
-                fresh_read = True
+            blocks, fresh_read, frame_gray = read_frame(ocr)
             if not blocks:
-                # NO blocks at all means we failed to read the frame (a torn
-                # JPEG mid-rewrite, common under recording load), not that
-                # the screen is empty. Counting it as evidence made reader
-                # panels look closed while they were plainly on screen —
-                # which stopped the read and dropped its queue.
-                # A REGION read is the exception: an unreadable frame
-                # came back as None above, so [] here is a genuinely
-                # empty ROI (a fade, dialogue chrome up before text) — not
-                # a lost frame, but still no evidence to act on.
-                if not was_crop:
-                    lost_frames["n"] += 1
                 continue
 
             # which game's layout to read this frame with (sticky; only
@@ -3644,13 +3789,22 @@ def main():
             # background thread while the current one is still sounding —
             # keeping the main loop (OCR, panel-close, commands) responsive
             # on Windows where CPU Kokoro takes ~1s per chunk.
+            if read_active and skip_muted(read_active["spk"], read_active["text"]):
+                # A chat may already have a sentence playing and another
+                # rendered ahead when the user checks Mute.
+                read_gen += 1
+                read_active = read_next = read_synth = None
+                if speech.qr_playing:
+                    speech.stop()
             if read_synth is not None and not read_synth["thread"].is_alive():
                 res = read_synth["result"]
                 if read_synth["gen"] == read_gen and res is not None:
                     read_next = res
                 read_synth = None
-            if read_queue and read_active is None:
+            while read_queue and read_active is None:
                 spk, text = read_queue.popleft()
+                if skip_muted(spk, text):
+                    continue
                 voice, base_speed = pick_voice(spk)
                 read_active = {
                     "chunks": deque(reader_chunks(text)), "spk": spk,
@@ -3862,9 +4016,11 @@ def main():
                 spk = normalize_speaker(
                     VOICES.get("settings", {}).get("choice_speaker")
                     or screens.PLAYER_NAME)
-                voice, base_speed = pick_voice(spk)
-                audio, speed, _ = speech.try_synth(
-                    spk, text, voice, base_speed)
+                audio = None
+                if not skip_muted(spk, text):
+                    voice, base_speed = pick_voice(spk)
+                    audio, speed, _ = speech.try_synth(
+                        spk, text, voice, base_speed)
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -3879,7 +4035,7 @@ def main():
                                   normalize_text(opt),
                                   stack=True)
                 pending_choice = None
-                if audio is not None:       # else try_synth logged it
+                if audio is not None:
                     with speech._play_lock:
                         speech.play(audio)  # not qr: a late VO should cut it
                         stats["spoken"] += 1
@@ -4177,18 +4333,9 @@ def main():
                         break
             else:
                 remember_line(recent_lines, state["speaker"], new_norm)
-            SPOKEN_CACHE.write_text(json.dumps(
-                {"window": [[e["speaker"], e["norm"]] for e in recent_lines],
-                 "saved_at": time.time(),
-                 "voiced_history": voiced_history,
-                 "voiced_recent": {k: "".join(w)
-                                   for k, w in voiced_recent.items()}}),
-                encoding="utf-8")
+            save_spoken_cache(recent_lines)
 
-            if state["speaker"] in VOICES.get("always_voiced", []):
-                stats["always_voiced"] += 1
-                add_event("muted char", "always", state["speaker"],
-                          state["dialogue"], shot=True)
+            if skip_muted(state["speaker"], state["dialogue"]):
                 continue
 
             # Speculative synthesis: render audio while the VAD gate listens;
@@ -4305,6 +4452,9 @@ def main():
                 # a forced read says nothing about whether the game voiced
                 # the line, so it must not move the speaker's record
                 record_voiced(state["speaker"], voiced)
+                # The first save protected the line during synthesis. A
+                # stop before the next line must also keep this verdict.
+                save_spoken_cache(recent_lines)
             if voiced:
                 stats["skipped_voiced"] += 1
                 skip_label = ("skipped (voiced — soft gate)" if soft
@@ -4363,6 +4513,8 @@ def main():
             video.kill()
         audio_cap.kill()
         ocr.kill()
+    if replay:
+        print("[replay complete]", flush=True)
 
 
 if __name__ == "__main__":

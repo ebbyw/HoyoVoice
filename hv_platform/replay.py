@@ -13,10 +13,11 @@ Timing is wall-clock (a 2-minute clip replays in 2 minutes) so every
 production code path behaves exactly as it does live. When both streams are
 exhausted the process prints '[replay complete]' and exits.
 
-Caveat: recordings mux OUR TTS into the audio bed (+8dB), so the gate
-"hears" any TTS the original session spoke. Interpret gate decisions in
-windows right after an original spoken line accordingly.
+On older recordings with only a mixed track, replay hears HoyoVoice's
+original reads as part of the game audio. Newer recordings carry a
+separate game track, which the driver selects automatically.
 """
+import io
 import os
 import sys
 import threading
@@ -37,18 +38,14 @@ SYNTH_MS = int(os.environ.get("HOYOVOICE_SYNTH_MS", "900"))
 SAMPLE_RATE = 48000
 BYTES_PER_SEC = SAMPLE_RATE * 2 * 2
 
-_done = {"video": False, "audio": False, "armed": False}
+_done = {"video": None, "audio": None}
 
 
-def _maybe_finish():
-    if _done["video"] and _done["audio"] and not _done["armed"]:
-        _done["armed"] = True
-
-        def bye():
-            time.sleep(12)               # let in-flight lines settle
-            print("[replay complete]", flush=True)
-            os._exit(0)
-        threading.Thread(target=bye, daemon=True).start()
+def finished():
+    # Let in-flight lines settle. Returning from the reader loop closes
+    # the actual OCR daemon and its inherited pipes on both platforms.
+    return (all(t is not None for t in _done.values())
+            and time.monotonic() - max(_done.values()) >= 12)
 
 
 def list_devices():
@@ -88,8 +85,7 @@ class VideoCapture:
                 tmp = self.frame.with_suffix(".tmp")
                 tmp.write_bytes(f.read_bytes())
                 os.replace(tmp, self.frame)
-            _done["video"] = True
-            _maybe_finish()
+            _done["video"] = time.monotonic()
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
 
@@ -98,7 +94,7 @@ class VideoCapture:
 
     @property
     def alive(self):
-        return bool(self.thread and self.thread.is_alive()) or _done["video"]
+        return bool(self.thread and self.thread.is_alive()) or _done["video"] is not None
 
     def kill(self):
         self.stop_flag.set()
@@ -114,33 +110,33 @@ class AudioCapture:
         self.stop_flag = threading.Event()
 
     def restart(self):
-        if self.thread and self.thread.is_alive():
+        if (self.thread and self.thread.is_alive()) or _done["audio"] is not None:
             return
         self.stop_flag.clear()
         self.pcm.parent.mkdir(parents=True, exist_ok=True)
         src = REPLAY_DIR / "audio.pcm"
 
         def run():
-            data = src.read_bytes() if src.exists() else b""
             chunk = BYTES_PER_SEC // 20            # 50ms
             t0 = time.monotonic()
             pos = 0
-            with open(self.pcm, "wb", buffering=0) as out:
-                while pos < len(data) and not self.stop_flag.is_set():
-                    target = t0 + pos / BYTES_PER_SEC
-                    delay = target - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-                    out.write(data[pos:pos + chunk])
-                    pos += chunk
-            _done["audio"] = True
-            _maybe_finish()
+            # A one-hour bed is 691 MB. Only one 50 ms block needs to
+            # be resident at a time.
+            with (src.open("rb") if src.exists() else io.BytesIO()) as bed, \
+                    open(self.pcm, "wb", buffering=0) as out:
+                while not self.stop_flag.is_set() and (data := bed.read(chunk)):
+                    delay = t0 + pos / BYTES_PER_SEC - time.monotonic()
+                    if delay > 0 and self.stop_flag.wait(delay):
+                        return
+                    out.write(data)
+                    pos += len(data)
+            _done["audio"] = time.monotonic()
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
 
     @property
     def alive(self):
-        return bool(self.thread and self.thread.is_alive()) or _done["audio"]
+        return bool(self.thread and self.thread.is_alive()) or _done["audio"] is not None
 
     def kill(self):
         self.stop_flag.set()

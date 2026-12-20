@@ -11,6 +11,7 @@ import os
 import platform
 import re
 import socket
+import stat
 import sys
 import threading
 import time
@@ -19,6 +20,7 @@ import uuid
 from concurrent.futures import Future, TimeoutError
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
@@ -223,9 +225,9 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       <span class="muted" id="gameActive"></span>
     </div>
     <a href="/live.jpg" target="_blank"><img id="preview" style="width:100%;border-radius:8px;border:1px solid #26272e"></a>
-    <div id="previewOff" style="display:none;width:100%;aspect-ratio:16/9;border-radius:8px;border:1px solid #26272e;background:#0c0d10;color:#e0605e;align-items:center;justify-content:center;font-size:15px">feed paused</div>
+    <div id="previewOff" style="display:none;width:100%;aspect-ratio:16/9;border-radius:8px;border:1px solid #26272e;background:#0c0d10;color:#e0605e;align-items:center;justify-content:center;font-size:15px">reader paused · capture active</div>
     <div style="margin-top:6px"><span class="muted">recordings + screenshots save to</span>
-      <input id="recDir" size="24" autocomplete="off"><button onclick="setRecDir()">Set</button></div>
+      <input id="recDir" size="24" autocomplete="off"><button id="recSet" onclick="setRecDir()">Set</button></div>
     <div id="recordings" class="muted" style="margin-top:6px">none yet</div>
   </div>
 </div>
@@ -239,30 +241,43 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 let hidden=false, observing=true, recOn=false, lastCastFp='';
 let lastVoicesFp='', lastLogFp='';
 function toggleRecord(){post('/api/record',{on:!recOn});}
-function setRecDir(){post('/api/recdir',{dir:document.getElementById('recDir').value});}
+async function setRecDir(){
+  const r=await post('/api/recdir',{dir:document.getElementById('recDir').value});
+  if(!r.ok) alert((await r.json()).error||'Could not change folder.');
+}
 function setGame(){post('/api/game',{game:document.getElementById('gameSel').value});}
-function applyDev(){post('/api/device',{video:document.getElementById('vidDev').value,
-  audio:document.getElementById('audDev').value,
-  output:document.getElementById('outDev').value});}
+const deviceFields={video:'vidDev',audio:'audDev',output:'outDev'};
+function applyDev(){
+  const changes={};
+  for(const [key,id] of Object.entries(deviceFields)){
+    const el=document.getElementById(id);
+    if(el.options.length && el.value!==el.dataset.current) changes[key]=el.value;
+  }
+  if(Object.keys(changes).length){
+    post('/api/device',changes).then(r=>{
+      if(r.ok) for(const [key,id] of Object.entries(deviceFields)){
+        if(key in changes) document.getElementById(id).dataset.current=changes[key];
+      }
+    });
+  }
+}
 async function loadDevices(){
   try{
     const d=await (await fetch('/api/devices')).json();
-    const esc1=x=>x.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
-    const fill=(id,list,cur)=>{document.getElementById(id).innerHTML=
-      list.map(x=>'<option'+(x===cur?' selected':'')+'>'+esc1(x)+'</option>').join('');};
+    const fill=(id,list,cur,output=false)=>{
+      const el=document.getElementById(id);
+      el.replaceChildren();
+      if(output) el.add(new Option('System default',''));
+      // Applying a headphone change must never switch an unplugged capture
+      // card to the first camera or microphone in the OS device list.
+      if(cur&&!list.includes(cur)) el.add(new Option(cur+' (not found)',cur));
+      for(const name of list) el.add(new Option(name,name));
+      el.value=cur;
+      el.dataset.current=cur;
+    };
     fill('vidDev',d.video,d.current_video);
     fill('audDev',d.audio,d.current_audio);
-    // "" is a real option here: follow whatever Windows is set to
-    const cur=d.current_output||'';
-    let outs=d.output||[];
-    // keep a chosen-but-missing device listed (unplugged headset) — dropping
-    // it would silently reset the setting on the next Apply
-    if(cur&&!outs.includes(cur)) outs=[cur+' (not found)'].concat(outs);
-    document.getElementById('outDev').innerHTML=
-      '<option value=""'+(cur?'':' selected')+'>System default</option>'+
-      outs.map(x=>{const v=x.endsWith(' (not found)')?cur:x;
-        return '<option value="'+esc1(v)+'"'+(v===cur?' selected':'')+
-          '>'+esc1(x)+'</option>';}).join('');
+    fill('outDev',d.output||[],d.current_output||'',true);
   }catch(e){}
 }
 loadDevices();
@@ -363,7 +378,7 @@ function filterCast(){
     if(hit)shown++;}
   document.getElementById('castCount').textContent=
     q?(shown+' of '+total+(shown?'':' — no match')):'';}
-function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML;}
+function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML.replace(/"/g,'&quot;');}
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.role==='cast'&&t.value)
@@ -407,13 +422,18 @@ async function tick(){
       s.game.setting==='auto'?'· reading as '+s.game.active:'';
     recOn=s.recording;
     const rb=document.getElementById('recordBtn');
-    rb.textContent=recOn?'⏹ Stop recording':'⏺ Record';
+    rb.disabled=s.finalizing;
+    rb.textContent=s.finalizing?'Finishing recording…':recOn?'⏹ Stop recording':'⏺ Record';
     rb.style.borderColor=recOn?'#e0605e':'';
     const rd=document.getElementById('recDir');
     if(document.activeElement!==rd) rd.value=s.rec_dir;
+    rd.readOnly=!s.can_set_rec_dir;
+    const setDir=document.getElementById('recSet');
+    setDir.disabled=rd.readOnly;
+    setDir.title=rd.readOnly?'Change folders on the HoyoVoice computer':'';
     document.getElementById('recordings').innerHTML=
       s.recordings.length?s.recordings.map(r=>'<a class="pill" href="/recordings/'+
-      encodeURIComponent(r.name)+'" download>'+r.name+' ('+r.mb+' MB)</a>').join(''):'none yet';
+      encodeURIComponent(r.name)+'" download>'+esc(r.name)+' ('+r.mb+' MB)</a>').join(''):'none yet';
     const m=s.metrics;
     document.getElementById('metrics').innerHTML=
       ['vad '+m.vad,'spoken '+m.spoken,'skipped(voiced) '+m.skipped_voiced,'yielded '+m.yielded,
@@ -424,7 +444,7 @@ async function tick(){
        'lines/min '+m.lines_per_min].map(x=>'<span class="pill">'+x+'</span>').join('');
     const vname=x=>{const i=x.indexOf('_');
       return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
-    const opts=v=>s.voices.map(x=>'<option value="'+x+'"'+(x===v?' selected':'')+'>'+vname(x)+'</option>').join('');
+    const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
         always=s.always_read.includes(ch);
@@ -433,12 +453,10 @@ async function tick(){
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
         '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
-    // the default slots, pinned above the cast: who speaks when no
-    // character owns the line (narrator), and the seeds auto-casting
-    // hands a newly met character (female / male)
+    // Defaults count as used during the first pass through each pool.
     const slotTitle={narrator:'narration, lore cards, loading tips and any line with no speaker',
-      female:'fallback voice for unnamed female speakers; seeds auto-casting',
-      male:'fallback voice for unnamed male speakers; seeds auto-casting'};
+      female:'reserved until the pool runs out of unused voices',
+      male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
       '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
@@ -478,8 +496,8 @@ async function tick(){
       lastLogFp=logFp;
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
-      '<td class="voice">'+(e.voice||'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
-      '<td class="act-'+e.cls+'">'+e.action+'</td>'+
+      '<td class="voice">'+esc(e.voice)+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
+      '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
@@ -511,29 +529,53 @@ def _upload_destination(dest_dir, filename):
     return Path(dest_dir) / f"{uuid.uuid4().hex}_{safe or 'upload'}"
 
 
+# Recordings often share a directory with the user's own videos. Apply
+# the same rule to downloads as to the index, even on a cache hit.
+_MEDIA = re.compile(
+    r"(?:rec_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?(?:\.mp4|_raw(?:\.p[0-9]+)?\.mkv)"
+    r"|shot_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?\.jpg)")
+_SHOT = re.compile(r"[0-9]+\.(?:jpg|json)")
+_LOOPBACK = ("127.0.0.1", "::1", "localhost")
+
+
+def _file_size(path):
+    try:
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode):
+            return info.st_size
+    except OSError:
+        pass  # rotated away between the directory scan and the stat
+    return None
+
+
+def _active_files(recording):
+    if not (recording["on"] or recording.get("finalizing")):
+        return frozenset()
+    paths = [p["file"] for p in list(recording.get("parts", []))]
+    if recording.get("raw"):
+        paths.append(recording["raw"])
+    return frozenset(Path(p).name for p in paths)
+
+
 def _recordings(shared):
     global _REC_CACHE
     rd = shared["rec_dir"]["path"]
-    raw = (Path(shared["recording"]["raw"]).name
-           if shared["recording"]["on"] and shared["recording"].get("raw")
-           else None)
+    active = _active_files(shared["recording"])
     try:
-        rkey = (str(rd), rd.stat().st_mtime, raw)
+        rkey = (str(rd), rd.stat().st_mtime_ns, active)
+        cached_key, cached_list = _REC_CACHE
+        if cached_key != rkey:
+            cached_list = sorted(
+                ({"name": p.name, "mb": round(size / 1e6, 1)}
+                 for p in rd.iterdir()
+                 if _MEDIA.fullmatch(p.name) and p.name not in active
+                 and (size := _file_size(p)) is not None),
+                # Sort by timestamp so screenshots and takes interleave.
+                key=lambda r: r["name"].split("_", 1)[1], reverse=True)
+            _REC_CACHE = (rkey, cached_list)
+        return cached_list
     except OSError:
-        rkey = (str(rd), None, raw)
-    cached_key, cached_list = _REC_CACHE
-    if cached_key != rkey:
-        cached_list = sorted(
-            ({"name": p.name, "mb": round(p.stat().st_size / 1e6, 1)}
-             for ext in ("*.mp4", "*.mkv", "shot_*.jpg")
-             for p in rd.glob(ext)
-             # hide the raw file only while it's still being written
-             if p.name != raw),
-            # by the timestamp after the prefix, so shots and takes interleave
-            # in the order they were made instead of grouping by kind
-            key=lambda r: r["name"].split("_", 1)[-1], reverse=True)
-        _REC_CACHE = (rkey, cached_list)
-    return cached_list
+        return []
 
 
 def start_webui(shared, port=DASHBOARD_PORT):
@@ -542,6 +584,27 @@ def start_webui(shared, port=DASHBOARD_PORT):
     # a Kokoro voice pack is ~0.5 MB; this only has to stop a misdropped
     # model file from being buffered into memory before anyone looks at it
     app.config["MAX_CONTENT_LENGTH"] = 64 << 20
+
+    bind = shared["voices"].get("settings", {}).get(
+        "dashboard_bind", "127.0.0.1")
+
+    @app.before_request
+    def dashboard_origin():
+        if bind in _LOOPBACK and urlsplit(request.host_url).hostname not in _LOOPBACK:
+            return jsonify(error="Use the local dashboard address"), 400
+        if request.method == "POST":
+            origin = request.headers.get("Origin")
+            if (request.headers.get("Sec-Fetch-Site") == "cross-site"
+                    or (origin is not None and origin != request.host_url.rstrip("/"))):
+                return jsonify(error="Use the dashboard to make changes"), 403
+
+    @app.after_request
+    def private_response(response):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        return response
 
     def catalog():
         """Voices that may be cast: the packaged ones plus installed packs."""
@@ -554,12 +617,17 @@ def start_webui(shared, port=DASHBOARD_PORT):
     from voice_studio import register
     register(app, shared, catalog)
 
-    @app.get("/shots/<path:name>")
+    @app.get("/shots/<name>")
     def shot(name):
-        return send_from_directory(shared["shots_dir"], name)
+        rd = Path(shared["shots_dir"])
+        if not _SHOT.fullmatch(name) or _file_size(rd / name) is None:
+            return "", 404
+        return send_from_directory(rd, name)
 
     @app.get("/live.jpg")
     def live():
+        if not shared["observing"]["on"]:
+            return "", 404
         # ffmpeg rewrites this file continuously and replaces it by rename;
         # on Windows, opening it in the instant between the two raises
         # PermissionError rather than returning stale bytes, which turned a
@@ -569,16 +637,19 @@ def start_webui(shared, port=DASHBOARD_PORT):
             try:
                 resp = send_from_directory(shared["frame_dir"],
                                            "live_frame.jpg")
-                resp.headers["Cache-Control"] = "no-store"
                 return resp
             except PermissionError:
                 if attempt:
                     return ("", 503)          # caller just refreshes
                 time.sleep(0.05)
 
-    @app.get("/recordings/<path:name>")
+    @app.get("/recordings/<name>")
     def rec(name):
-        return send_from_directory(str(shared["rec_dir"]["path"]), name)
+        rd = shared["rec_dir"]["path"]
+        if (not _MEDIA.fullmatch(name) or name in _active_files(shared["recording"])
+                or _file_size(rd / name) is None):
+            return "", 404
+        return send_from_directory(rd.absolute(), name, as_attachment=True)
 
     @app.get("/log.txt")
     def log_txt():
@@ -715,6 +786,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "metrics": shared["metrics_fn"](),
             "observing": shared["observing"]["on"],
             "recording": shared["recording"]["on"],
+            "finalizing": shared["recording"].get("finalizing", False),
             "game": {
                 "setting": "auto" if shared["game"].auto
                            else shared["game"].profile.name,
@@ -722,6 +794,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 "choices": profile_choices(),
             },
             "rec_dir": str(shared["rec_dir"]["path"]),
+            "can_set_rec_dir": request.remote_addr in _LOOPBACK,
             "recordings": _recordings(shared),
         })
 
@@ -763,9 +836,13 @@ def start_webui(shared, port=DASHBOARD_PORT):
 
     @app.post("/api/recdir")
     def recdir():
-        d = request.get_json().get("dir", "").strip()
-        if d:
-            shared["commands"].put(("recdir", d))
+        if request.remote_addr not in _LOOPBACK:
+            return jsonify(error="Change folders on the HoyoVoice computer"), 403
+        data = request.get_json()
+        d = data.get("dir") if isinstance(data, dict) else None
+        if not isinstance(d, str) or not d.strip() or "\0" in d:
+            return jsonify(error="Choose a recordings folder"), 400
+        shared["commands"].put(("recdir", d.strip()))
         return jsonify(ok=True)
 
     @app.post("/api/assign")
@@ -808,7 +885,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             # opened up this box would let anyone on the network point the
             # app at any file on this disk and read the verifier's verdict
             # on it. A remote browser uploads instead.
-            if request.remote_addr not in ("127.0.0.1", "::1"):
+            if request.remote_addr not in _LOOPBACK:
                 return jsonify(ok=False, error="a path on this machine can "
                                "only be typed from a browser on this "
                                "machine — upload the file instead"), 403
@@ -944,11 +1021,6 @@ def start_webui(shared, port=DASHBOARD_PORT):
     def observe():
         shared["commands"].put(("observe", bool(request.get_json().get("on"))))
         return jsonify(ok=True)
-
-    # default localhost-only (no auth!); set settings.dashboard_bind to
-    # "0.0.0.0" to reach the dashboard from other machines you trust
-    bind = shared["voices"].get("settings", {}).get(
-        "dashboard_bind", "127.0.0.1")
 
     # fail LOUDLY if the port is taken (usually an orphaned instance) —
     # otherwise the serving thread dies silently and the app runs headless.

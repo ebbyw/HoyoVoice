@@ -19,10 +19,9 @@ floor ("byte-identical" was the wrong bar; wall-clock replay is not
 deterministic), and the Windows half measured `ocr_avg_ms` 321 against the
 box's ~554 dialogue baseline (~42% off, 530 crops, zero lost frames).
 `anchor_roi: false` restores full frames. See [plans/ANCHORS.md](ANCHORS.md)
-for the design and measurements. **4c needs a new candidate or a rewrite**:
-its target screen, the book/reading UI, shipped as hand-written profile code
-(`READABLE_*` in `tools/profiles/genshin.py`) before anchors could deliver it
-as data — exactly the outcome 4c existed to avoid, twice now.
+for the design and measurements. **4c is waiting for a screen
+with distinctive, stable chrome.** Books, character trials and field
+tutorials already use tested profile code.
 
 **Phase 5 shipped in 0.11.0**: `tools/textmap.py` +
 `settings.textmap`/`settings.player_name`. The "blocked on data" framing
@@ -101,28 +100,21 @@ Goal (as planned — the Genshin profile has since shipped as hand-written code,
 
 Design sketch: `tools/anchors.py` with normalized cross-correlation (numpy; no OpenCV dep needed for 3–5 small anchors on a downscaled gray frame) matching per-game anchor crops — autoplay icon, dialogue-advance arrow, chat-panel chrome — stored under `profiles/<game>/` with a JSON mapping: anchor → search region → ROIs relative to the match. Which anchors matched tells us the screen kind (a cheap, OCR-free replacement for some chrome heuristics); the ROI then optionally *crops* the frame before OCR (as sketched: write crop to the state dir, hand that path to the daemon, remap returned boxes into full-frame normalized coordinates so classify.py is unchanged — shipped that way in 0.11; since 2026-10-27 the region rides on the daemon request line instead and the daemons remap, see plans/ANCHORS.md). Cropping is also the real speed play: detector cost scales with area, so a dialogue-band crop should cut the 154ms DirectML time well under 100ms even before the change gate.
 
-Sequencing inside the phase: (a) anchors as *additional evidence* only — surface matches in the log, change nothing; (b) once trusted on HSR recordings, enable ROI cropping behind a setting; (c) build the Genshin profile from Genshin captures. Full-frame fallback whenever no anchor matches, so unknown screens degrade to today's behavior. This phase gets its own plan doc when started — protocol change to the daemons and coordinate remapping deserve their own gotcha table.
+Sequencing inside the phase: (a) anchors as *additional evidence* only — surface matches in the log, change nothing; (b) once trusted on HSR recordings, enable ROI cropping behind a setting; (c) build the Genshin profile from Genshin captures. Full-frame fallback whenever no anchor matches, so unknown screens degrade to today's behavior. The shipped protocol and measurements are in [the anchor plan](ANCHORS.md).
 
-## Phase 5 (experimental) — TextMap canonical-text snapping
+## Phase 5 — Optional local text matching, shipped in 0.11.0
 
-The Genshin-Subtitles finding: they don't trust OCR output at all — they fuzzy-match it (n-gram index + Levenshtein) against a community-datamined TextMap dump and display the *canonical* line. Adapted to us: after stabilization, snap the line to canonical text before synth. Every residual OCR defect disappears for matched lines, and a strong partial match could fire *before* the typewriter finishes — beating even sentence streaming on latency. Speaker names from the same data would harden `canon_sender` and speaker normalization.
+The prototype tested 164 misreads. It repaired 113 and kept 51 unchanged.
+A later 315,000-line index produced convincing matches to different
+sentences, which is why the reader also checks the runner-up and any
+likely names lost in the replacement. See [the matching guide](../docs/README.md#optional-text-matching)
+for the measurements and current checks.
 
-Real constraints, hence experimental: datamined text cannot ship in the public repo (the language packs are fan-datamined; Genshin-Subtitles is Apache-2.0 but the *data* isn't theirs to license) — it must be a local-only optional asset like voices.json, seeded by the user; English TextMap is large, so the n-gram index needs a memory budget (their FNV-1a hashing approach is the reference); player-name interpolation (`{NICKNAME}` → the Trailblazer's nameplate) needs a template-aware matcher or those lines will never match exactly. Prototype offline first: run the matcher over replay transcripts and measure match rate + wrong-match rate before it goes anywhere near the live path. A wrong snap is worse than a fusion — it reads a *different* line confidently.
-
-**Direction settled 2026-08-12 (OCR-stack review):** this phase is the agreed
-next ceiling-raiser after 4b — it kills *all* residual OCR defects for matched
-lines regardless of font, engine, or platform, where any recognizer-side work
-only shrinks them. The "blocked on data" framing softens to "local-only
-seeding by design": the user seeds the TextMap locally exactly like
-voices.json, nothing ships in the repo, and the offline prototype
-(matcher over existing replay transcripts, measuring match rate and
-wrong-match rate) needs no live-path work at all. Also weighed in the same
-review and **rejected: licensing** — using the games' font to help OCR (the
-recognizers here aren't trainable anyway, and rec fine-tuning is days of
-pipeline work). The open Windows book-page bug (`hum`/`Ium` rows) has its
-strongest lead in RapidOCR's per-row angle classifier, caught flipping a
-row 180° on DirectML and disabled 2026-08-13 — confirmation it stays gone
-is tracked in plans/WINDOWS-TESTING.md's known open items.
+Use only local text you have permission to use. No source database,
+index or game font belongs in this repository. Training on the games'
+fonts was rejected because of licensing concerns and the cost of replacing
+the recognition pipeline. The Windows book-page issue is still tracked in
+[the Windows checklist](WINDOWS-TESTING.md#known-open-items).
 
 ## Phase 6 (backlog) — Florence-2 as offline arbiter
 

@@ -9,7 +9,6 @@ bottom-left OCR coordinates, 24 kHz float32 TTS audio.
 Verified end to end on real hardware; see plans/WINDOWS-TESTING.md for
 the checklist and the platform quirks this backend works around.
 """
-import json
 import os
 import re
 import shutil
@@ -20,7 +19,7 @@ import time
 from glob import glob
 from pathlib import Path
 
-from hv_platform.base import probe_regions, request_line
+from hv_platform.base import probe_regions, recognize_blocks
 
 SAMPLE_RATE = 48000
 CHANNELS = 2
@@ -318,6 +317,8 @@ class VideoCapture:
                 self.proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
+                raise  # a forced close must keep the raw take
         self.proc = None
 
     @property
@@ -517,23 +518,13 @@ class OcrDaemon:
     def _spawn(self):
         self.regions = None             # re-probed after every spawn
         self.proc = subprocess.Popen(
-            [sys.executable, str(self.root / "tools" / "ocrd_win.py"),
+            [sys.executable, "-X", "utf8", str(self.root / "tools" / "ocrd_win.py"),
              str(self.custom_words)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, bufsize=1, creationflags=NO_WINDOW)
+            encoding="utf-8", bufsize=1, creationflags=NO_WINDOW)
 
     def recognize(self, image_path, roi=None):
-        try:
-            self.proc.stdin.write(request_line(image_path, roi))
-            raw = self.proc.stdout.readline()
-        except (BrokenPipeError, OSError):
-            raw = ""
-        if not raw:
-            print("OCR daemon died — respawning", flush=True)
-            self.kill()
-            self._spawn()
-            return None
-        return json.loads(raw)      # `null` (unreadable frame) → None
+        return recognize_blocks(self, image_path, roi)
 
     def supports_regions(self):
         return probe_regions(self)
@@ -541,6 +532,7 @@ class OcrDaemon:
     def kill(self):
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
+            self.proc.wait()
         self.proc = None
 
 

@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 try:
@@ -119,22 +120,36 @@ def test_stall_watchdog_is_suppressed():
     live.swap_video_async(v, finalize_first=True)
     # the loop's watchdog, with an already-expired stall timer: without the
     # swap guard it would respawn on top of the worker every iteration
-    respawns = 0
     last_frame_change = time.monotonic() - 30
-    while live.video_swapping():
-        now = time.monotonic()
-        if live.video_swapping():
-            last_frame_change = now
-        elif now - last_frame_change > 10:
-            respawns += 1
-            with live.video_lock:
-                v.restart()
-            last_frame_change = time.monotonic()
-        time.sleep(0.01)
-    check("watchdog suppressed during the swap", respawns == 0,
-          f"{respawns} respawns")
+    with patch.object(live, "FRAME", Mock()):
+        live.FRAME.stat.return_value.st_mtime = 1
+        while live.video_swapping():
+            _, last_frame_change = live.poll_frame(
+                v, 1, last_frame_change, time.monotonic(), False)
+            time.sleep(0.01)
+        check("watchdog suppressed during the swap",
+              v.log == ["restart(record=False)", "finalize", "restart(record=False)"],
+              str(v.log))
     check("swap left no overlap", not v.violations and v.live == 1,
           str(v.violations))
+
+
+def test_capture_after_slow_ocr():
+    v = FakeCapture()
+    with patch.object(live, "FRAME", Mock()), patch.object(live, "gate"), \
+            patch.object(live, "respawn_capture") as respawn:
+        live.FRAME.stat.return_value.st_mtime = 2
+        assert live.poll_frame(v, 1, 0, 15, False) == (2, 15)
+        assert live.poll_frame(v, 2, 0, 15, True) == (None, 15)
+        assert live.poll_frame(v, 2, 15, 20, False) == (None, 15)
+        respawn.assert_not_called()
+        assert live.poll_frame(v, 2, 15, 26, False)[0] is None
+        respawn.assert_called_once_with(v)
+        live.gate.reset.assert_called_once()
+        respawn.reset_mock()
+        live.FRAME.stat.side_effect = FileNotFoundError
+        assert live.poll_frame(v, 2, 15, 26, False)[0] is None
+        respawn.assert_called_once_with(v)
 
 
 def test_mux_waits_for_the_mkv_to_close():
@@ -247,6 +262,7 @@ if __name__ == "__main__":
     for fn in (test_loop_is_not_blocked,
                test_restart_recording_does_not_race_the_swap,
                test_stall_watchdog_is_suppressed,
+               test_capture_after_slow_ocr,
                test_mux_waits_for_the_mkv_to_close,
                test_shutdown_leaves_no_orphan,
                test_a_stall_does_not_amputate_the_recording,
