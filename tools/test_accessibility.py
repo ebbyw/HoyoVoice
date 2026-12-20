@@ -23,12 +23,20 @@ class AccessibilityTests(unittest.TestCase):
                 validate(raw)
 
     def test_master_preserves_independent_preferences_across_restart(self):
-        for key in ("speaker_names", "longer_choices", "number_choices", "status"):
+        for key in ("speaker_names", "longer_choices", "number_choices", "status",
+                    "tracked_objectives", "interaction_prompts"):
             saved = validate(normalize({key: True}))
             loaded = normalize(json.loads(json.dumps(saved)))
             self.assertFalse(active(loaded, key))
             loaded["enabled"] = True
             self.assertEqual({k for k in loaded if active(loaded, k)}, {key, "enabled"})
+
+    def test_screen_reading_does_not_enable_automatic_genshin_announcements(self):
+        loaded = normalize({"enabled": True, "read_screen": True, "status": True})
+        self.assertTrue(action_allowed(loaded, "read_screen"))
+        for key in ("tracked_objectives", "interaction_prompts"):
+            self.assertFalse(loaded[key])
+            self.assertFalse(action_allowed(dict(loaded, **{key: True}), key))
 
     def test_upgrading_keeps_screen_reading_off(self):
         old = {"enabled": True, "shortcuts": True, "repeat": True}

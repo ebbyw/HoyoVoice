@@ -9,6 +9,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Genshin quest objectives and interaction prompts.** Two independent
+  Accessibility switches let the narrator read the tracker and nearby
+  actions or names. Both start off. The compact tracker changed from
+  33 to 31 to 18 meters while the objective stayed the same, so distance
+  helps locate the tracker but never triggers speech. Replaying five
+  saved frames in sequence produced four distinct objectives. A separate
+  video replay announced a pair of NPCs, then the guild receptionist, and
+  left the voiced greeting to the game.
+
 - **Read screen on demand.** Enable the button in Accessibility and, if
   useful, its Alt+Shift+D shortcut. Each request reads one full capture
   frame, even when the dialogue region has stayed still. On two Genshin

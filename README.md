@@ -108,6 +108,14 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
   include recognized prompts with three or more choices, or number choices
   from top to bottom. A number tells you the order on screen. It cannot tell
   you which option is highlighted or select it for you.
+- **Read tracked objectives** announces the active Genshin objective when it
+  changes, including the quest title if visible. Walking closer to the marker
+  won’t repeat the objective.
+- **Read interaction prompts** announces a visible Genshin action or NPC
+  name. Move away and back to hear it again. This works with the English
+  controller layout when the Chat hint is visible and one or two prompts
+  appear to the right of center. Larger stacks and brief prompts can be missed.
+  Neither Genshin setting controls the game or gives directions.
 - **Read screen** adds a button at the top of the Accessibility page. Resume
   the reader and press it on a stationary screen. The narrator reads the
   visible English text once, including menu labels and potentially private
@@ -124,6 +132,11 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
 - **Announce reader status** lets a screen reader report changes such as
   paused, ready or lost capture on either page. On the dashboard, press Tab
   to reach links that skip directly to capture devices or Test TTS.
+
+The two Genshin announcements wait for a gap in dialogue and game speech.
+They need two matching OCR reads. If a prompt vanishes while waiting, the
+reader drops it. If auto-detection hasn’t switched games yet, select **Genshin
+Impact** under **game**.
 
 Read screen does not save a screenshot or add the recognized text to the
 log. If you are recording, the video and narration still go into the recording.
@@ -210,7 +223,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Star Rail phone Messages and incoming popups | Messages as they arrive, including your reply once it appears as a sent bubble. Contact lists, delivery notices and unsent reply buttons stay quiet. A reward overlay lets queued messages finish. |
 | Star Rail Furbobocom | Clue Investigation threads, group-chat popups and results, narrator-read clue clippings, player choices and office dialogue with corner nameplates. Press Affairs and Furbo List cards stay quiet. |
 | Floating host bubbles | The character selected by `settings.overlay_speaker`. |
-| Ordinary menus, boards and HUD labels | Ignored. |
+| Ordinary menus, boards and HUD labels | Ignored by default. [Accessibility](#optional-accessibility-controls) offers on-demand reading and optional Genshin objectives and interaction prompts. |
 
 ## How it stays out of the way
 

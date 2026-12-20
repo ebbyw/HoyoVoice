@@ -46,6 +46,13 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
     <p>Say the count and number each option from top to bottom. Numbers describe order only.</p>
   </section>
   <section>
+    <h2>Genshin Impact</h2>
+    <label><input type="checkbox" name="tracked_objectives" aria-describedby="objectiveHelp">Read tracked objectives</label>
+    <p id="objectiveHelp">Read the tracked quest objective when it changes. Changes in distance alone stay silent.</p>
+    <label><input type="checkbox" name="interaction_prompts" aria-describedby="interactionHelp">Read interaction prompts</label>
+    <p id="interactionHelp">Read a visible interaction prompt once when it appears or changes.</p>
+  </section>
+  <section>
     <h2>Playback controls</h2>
     <p>Show these buttons at the top of this page.</p>
     <label><input type="checkbox" name="read_screen" aria-describedby="readHelp">Read screen</label>

@@ -42,6 +42,7 @@ from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
+from hud_reader import HudReader  # noqa: E402
 from screen_reader import ScreenReader  # noqa: E402
 import accessibility  # noqa: E402
 import voicepack  # noqa: E402
@@ -2323,6 +2324,7 @@ class Speech:
         self.t_play = None
         self._qr = False
         self._features = ()
+        self.hud_cue = None
         self._prompt = None
         self._effects = {}                # sound file → decoded 24k mono
         self._synth_lock = threading.Lock()
@@ -2371,6 +2373,7 @@ class Speech:
         with self._lock("_play_lock", reentrant=True):
             interrupted = self.player.stop()
             self._features = ()
+            self.hud_cue = None
             self._prompt = None
             self._qr = False
             # if a recorded clip was cut short (yield/interrupt), trim it in the mix
@@ -3279,6 +3282,11 @@ def poll_frame(video, last_mtime, last_change, now, replay):
     return None, last_change
 
 
+def hud_enabled():
+    return game.profile.name == "genshin" and (
+        accessibility_on("tracked_objectives") or accessibility_on("interaction_prompts"))
+
+
 def read_frame(ocr):
     """Return blocks, whether OCR ran, and any gray image for calibration."""
     # cheap pixel gate first: while the text region is identical to
@@ -3295,7 +3303,11 @@ def read_frame(ocr):
     # Measured over 1650 frames of a Genshin conversation: that
     # fallback accounted for 10 of the 17 stale verdicts, and
     # dropping it costs 11% of the skips to remove 76% of them.
-    due = anchor_state["crop_run"] >= ANCHOR_MAX_CROP_RUN
+    # Dialogue pixels can stay fixed while a new prompt appears elsewhere.
+    # Cap deferral at two frames (~0.5 s per full read at 6 fps) only while
+    # tracking HUD text. Open-world frames already run full OCR by default.
+    limit = 2 if hud_enabled() else ANCHOR_MAX_CROP_RUN
+    due = anchor_state["crop_run"] >= limit
     if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due):
         anchor_state["crop_run"] += 1
         return latest_ocr["blocks"], False, None
@@ -3336,7 +3348,7 @@ def read_frame(ocr):
         roi = None
     t0 = time.monotonic()
     blocks = ocr.recognize(FRAME, roi)
-    latest_ocr.update(blocks=blocks, text_blocks=None)  # classify sets the boxes
+    latest_ocr.update(blocks=blocks, text_blocks=None, full=roi is None)
     if blocks is None:
         # The gate just stored the NEW pixels. Pairing them with the
         # previous read after a lost frame would replay the wrong line.
@@ -3562,6 +3574,41 @@ def main():
     yield_state = {"event_id": None, "last_spoken_norm": None,
                    "speaker": None, "stop": threading.Event()}
 
+    hud = HudReader()
+
+    def interrupt_hud():
+        hud.cancel()
+        if speech.hud_cue:
+            speech.stop()
+
+    def check_hud_playback():
+        with speech._play_lock:
+            if speech.hud_cue and hud.invalidated(*speech.hud_cue):
+                speech.stop()
+
+    def announce_hud():
+        if not hud_frame or not hud.cues or pending_choice or opts or read_active:
+            return
+        now = time.monotonic()
+        if (speech.playing or now - speech_busy_t < CHOICE_LEAD_IN
+                or is_voiced(now - CHOICE_VO_LOOKBACK)):
+            return
+        result = hud.poll(speech.screen_audio)
+        if not result:
+            return
+        feature, key, text, audio = result
+        if audio is None or not len(audio):
+            add_event("HUD synthesis failed", "yield")
+            return
+        voice = VOICES["defaults"]["narrator"]
+        with speech._play_lock:
+            speech.play(audio, features=(feature,))
+            speech.hud_cue = (feature, key)
+            stats["spoken"] += 1
+            yield_state["speaker"] = None
+            yield_state["event_id"] = add_event("HUD", "spoken", None, text, voice)
+        print(f"[HUD → {voice}] {text}", flush=True)
+
     def check_late_yield():
         """Cut our own playback promptly if game VO starts while we speak.
         Serialized with Speech._play_lock so the 50ms watcher thread and the
@@ -3636,6 +3683,7 @@ def main():
         while not replay or not backend.finished():
             time.sleep(0.03)
             if handle_commands(speech, recent_lines):
+                hud.cancel(dismiss=True)
                 stopped_norm = last_handled_norm
                 pending_choice = None
                 read_queue.clear()
@@ -3726,6 +3774,7 @@ def main():
             maintain_audio(audio_cap)
 
             if not observing["on"]:
+                hud.configure(None, accessibility_on)
                 candidate, candidate_count = None, 0
                 # keep the stall timer fresh while paused, or resuming
                 # instantly trips the "capture stalled" watchdog
@@ -3739,13 +3788,18 @@ def main():
             # Manual reads must also run on an unchanged or missing frame.
             # Give narration the player until it finishes or is cancelled.
             if screen_read.active:
+                interrupt_hud()
                 screen_read.advance(speech, ocr, FRAME)
                 continue
             if mtime is None:
                 continue
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
+            hud_frame = fresh_read and latest_ocr.get("full", True)
             if not blocks:
+                if blocks == [] and hud_frame and hud.cues:
+                    hud.observe(game.profile, [])
+                    check_hud_playback()
                 if blocks is not None:
                     speech.check_prompt("")
                 continue
@@ -3753,6 +3807,11 @@ def main():
             # which game's layout to read this frame with (sticky; only
             # switches on sustained chrome from another game)
             screens = game.observe(blocks)
+            if hud.cues or hud_enabled():
+                hud.configure(screens.name, accessibility_on)
+                if hud_frame:
+                    hud.observe(screens, blocks)
+                check_hud_playback()
 
             # Anchor self-calibration: template PNGs don't ship (the
             # games' pixels are HoYoverse's), so a pack with pending
@@ -3828,6 +3887,8 @@ def main():
                 qr = screens.classify_infoscreen(blocks)
             chat = None if qr is not None else screens.classify_chat(blocks)
             if qr is not None or chat is not None:
+                if hud.cues:
+                    interrupt_hud()
                 qr_absent = 0
                 reader_closed = False
                 items = [(None, t) for t in qr] if qr is not None else chat
@@ -4057,6 +4118,8 @@ def main():
             # sighting. Handled before the branches below so a prompt is
             # logged even when the line under it is skipped.
             opts = state["choices"]
+            if opts and hud.cues:
+                interrupt_hud()
             # A prompt the profile REFUSED is invisible otherwise, and a
             # missing read is the hardest thing to diagnose from a log —
             # there is nothing in it to notice. Genshin drops a prompt that
@@ -4292,6 +4355,7 @@ def main():
                     # stability, so a line that never gets N consecutive hits
                     # is never spoken at all. Ride out a short gap; a real
                     # screen change lands on the branches above instead.
+                    announce_hud()
                     miss_streak += 1
                     if miss_streak > MISS_TOLERANCE:
                         candidate, candidate_count = None, 0
@@ -4329,8 +4393,11 @@ def main():
                                 "skipped (unknown speaker, no story chrome)",
                                 "skip", spk, state["dialogue"], shot=True)
                         candidate, candidate_count = None, 0
+                        announce_hud()
                         continue
 
+            if hud.cues:
+                interrupt_hud()
             miss_streak = 0          # a real read: the line is on screen
             state["speaker"] = normalize_speaker(state["speaker"])
             state["dialogue"] = fix_ocr_text(state["dialogue"])
@@ -4727,6 +4794,7 @@ def main():
                   + (f"\n  ↳ synth heard: {said}" if said != speak_text else ""),
                   flush=True)
     finally:
+        hud.cancel()
         yield_state["stop"].set()
         screen_read.cancel(speech)
         speech.stop()
