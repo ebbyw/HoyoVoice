@@ -29,11 +29,15 @@ def register(app, shared, catalog):
         config = shared["voices"]
         packs = dict(config.get("custom_voices", {}))
         counts = Counter(c.get("voice") for c in list(config["characters"].values()))
-        return jsonify(voices=catalog(), controls=design.CONTROLS,
+        recent = [{"id": e["id"], "speaker": e.get("speaker") or "Narrator",
+                   "text": e["text"]} for e in reversed(list(shared.get("events", [])))
+                  if e.get("can_replay") and e.get("text")][:12]
+        return jsonify(voices=catalog(), controls=design.CONTROLS, recent=recent,
                        effects=design.EFFECTS, voice_import=dict(shared["voice_import"]),
                        installed={v: {"source": p.get("source", ""),
                                       "pool": p.get("pool", "manual"),
-                                      "design": p.get("design"), "uses": counts[v]}
+                                      "design": p.get("design"), "parts": p.get("parts"),
+                                      "uses": counts[v]}
                                   for v, p in packs.items()})
 
     @app.post("/api/studio/<action>")
@@ -43,6 +47,8 @@ def register(app, shared, catalog):
         if not busy.acquire(blocking=False):
             return jsonify(error="Studio busy. Try again in a moment."), 409
         try:
+            if request.content_length and request.content_length > 16384:
+                return jsonify(error="Voice design too large"), 413
             d = request.get_json(silent=True)
             if not isinstance(d, dict):
                 raise ValueError("Expected a voice design")
@@ -51,7 +57,7 @@ def register(app, shared, catalog):
                 controls = design.settings(d.get("design"))
             if action == "preview":
                 text = d.get("text")
-                if not isinstance(text, str) or not 1 <= len(text.strip()) <= 240:
+                if not isinstance(text, str) or not text.strip() or len(text) > 240:
                     raise ValueError("Enter a line of 1–240 characters")
                 wav = shared["preview_voice"](text.strip(), parts, controls)
                 return Response(wav, mimetype="audio/wav",
@@ -62,7 +68,8 @@ def register(app, shared, catalog):
                 raise ValueError("Choose a valid auto-cast pool")
             if action == "pool":
                 voice = d.get("voice")
-                if not isinstance(voice, str) or voice not in shared["voices"].get("custom_voices", {}):
+                if (not isinstance(voice, str)
+                        or voice not in shared["voices"].get("custom_voices", {})):
                     raise ValueError("Choose an installed voice")
                 data = (voice, pool)
             else:

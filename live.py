@@ -2042,8 +2042,14 @@ def register_custom_voices(speech):
         save_voices()
 
 
+def save_packs(packs):
+    # Publish a new library to the dashboard only after the disk write.
+    save_voices({**VOICES, "custom_voices": packs})
+    VOICES["custom_voices"] = packs
+
+
 def install_voice(speech, src, name=None, key=None, source=None, *,
-                  design=None, pool="manual"):
+                  design=None, pool="manual", parts=None):
     """Verify a voice-pack file, install it, and prove it makes sound.
 
     Two halves of verification, and the second is the one that matters: the
@@ -2075,11 +2081,10 @@ def install_voice(speech, src, name=None, key=None, source=None, *,
         pack = {"file": dest.relative_to(STATE).as_posix(),
                 "source": source or Path(src).name}
         if design:
-            pack.update(design=design, pool=pool)
-        VOICES.setdefault("custom_voices", {})[voice_id] = pack
-        save_voices()
+            pack.update(design=design, pool=pool,
+                        parts=[{"voice": v, "weight": w} for v, w in parts])
+        save_packs({**VOICES.get("custom_voices", {}), voice_id: pack})
     except Exception:
-        VOICES.get("custom_voices", {}).pop(voice_id, None)
         speech.tts.forget_voice(voice_id)
         dest.unlink(missing_ok=True)
         raise
@@ -2112,21 +2117,17 @@ def studio_change(speech, action, data):
         packs = VOICES.get("custom_voices", {})
         if voice not in packs:
             raise ValueError("That voice has been removed")
-        original = packs[voice]
-        packs[voice] = dict(original, pool=pool)
-        try:
-            save_voices()
-        except Exception:
-            packs[voice] = original
-            raise
+        save_packs({**packs, voice: dict(packs[voice], pool=pool)})
         return voice
-    name, parts, design, pool = data
+    return install_design(speech, *data)[0]
+
+
+def install_design(speech, name, parts, design, pool):
     with tempfile.TemporaryDirectory(prefix="hv_design_") as folder:
         path = Path(folder) / "design.safetensors"
         recipe = studio_style(speech, parts, path)
-        voice, _ = install_voice(speech, path, name=name, source=recipe,
-                                 design=design, pool=pool)
-        return voice
+        return install_voice(speech, path, name=name, source=recipe,
+                             design=design, pool=pool, parts=parts)
 
 
 # Honorifics, kinship terms and role nouns that put a gender on a nameplate
@@ -2713,6 +2714,8 @@ def handle_commands(speech, recent_lines):
                 result.set_result(len(cast["characters"]))
         elif cmd[0] == "assign":
             _, char, voice = cmd
+            if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
+                continue  # removal can be ahead of this assignment in the queue
             VOICES["characters"].setdefault(char, {})["voice"] = voice
             VOICES["characters"][char].setdefault("speed", 1.0)
             VOICES["characters"][char].pop("auto", None)   # now user-chosen
@@ -2757,6 +2760,8 @@ def handle_commands(speech, recent_lines):
                 add_event("re-read", "spoken", e["speaker"], e["text"], voice)
         elif cmd[0] == "say":
             _, text, voice = cmd
+            if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
+                continue
             speech.say(text, voice)
             add_event("test", "spoken", None, text, voice)
         elif cmd[0] == "mute":
@@ -2847,20 +2852,11 @@ def handle_commands(speech, recent_lines):
                     src.unlink(missing_ok=True)
         elif cmd[0] == "blendvoice":
             _, name, parts = cmd
-            tmp = None
             try:
-                styles = [speech.tts.voice_style(v) for v, _ in parts]
-                arr, weights = voicepack.blend(styles, [w for _, w in parts])
-                recipe = " + ".join(f"{w:.2f}*{v}" for (v, _), w
-                                    in zip(parts, weights))
-                # write the mix as an ordinary pack file so it goes through
-                # the same install path as an imported one: same id rules,
-                # same synthesize-and-hear-it verification, same rollback
-                UPLOADS.mkdir(parents=True, exist_ok=True)
-                tmp = UPLOADS / "blend.safetensors"
-                voicepack.write_safetensors(tmp, arr, {"source": recipe})
-                voice_id, audio = install_voice(
-                    speech, tmp, name=name or "blend", source=recipe)
+                # Older dashboard tabs can still submit the original blend API.
+                voice_id, audio = install_design(
+                    speech, name or "blend", parts, voice_design.settings({}), "manual")
+                recipe = VOICES["custom_voices"][voice_id]["source"]
                 speech.play(audio)
                 add_event(f"blended voice {voice_id} = {recipe}", "spoken",
                           None, SMOKE_LINE, voice_id)
@@ -2874,9 +2870,6 @@ def handle_commands(speech, recent_lines):
                 voice_import.update(state="error", voice=None,
                                     msg=f"{type(exc).__name__}: {exc}")
                 print(f"[voice] blend failed: {exc}", flush=True)
-            finally:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
         elif cmd[0] == "delvoice":
             voice_id = cmd[1]
             pack = VOICES.get("custom_voices", {}).pop(voice_id, None)

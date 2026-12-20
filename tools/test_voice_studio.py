@@ -16,6 +16,7 @@ from flask import Flask
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import live
+from hv_platform import win32
 import voice_design
 import voice_studio
 import voicepack
@@ -71,6 +72,8 @@ def check(state):
         return live.VOICE_CATALOG + list(voices.get("custom_voices", {}))
 
     shared = dict(voices=voices, commands=SimpleNamespace(put=enqueue),
+                  events=[{"id": 1, "text": "Hello", "can_replay": True},
+                          {"id": 2, "text": "Ignored", "can_replay": False}],
                   voice_import={}, preview_voice=speech.preview)
     voice_studio.register(app, shared, catalog)
     client = app.test_client()
@@ -108,7 +111,10 @@ def check(state):
     voice = post("save", **data).json["voice"]
     assert voice == "cu_cloud"
     assert voice in catalog()
-    library = client.get("/api/studio").json["installed"][voice]
+    state_json = client.get("/api/studio").json
+    assert state_json["recent"] == [{"id": 1, "speaker": "Narrator", "text": "Hello"}]
+    library = state_json["installed"][voice]
+    assert library["parts"] == parts
     assert "file" not in library and library["pool"] == "manual"
     assert library["design"] == voice_design.settings(knobs)
     assert live.auto_cast("First", "female") != voice
@@ -135,6 +141,7 @@ def check(state):
     assert copy == "cu_cloud2"
     voices["defaults"]["narrator"] = voice
     enqueue(("delvoice", voice))
+    enqueue(("assign", "Third", voice))  # stale tab after deletion
     assert voice not in catalog() and "Third" not in voices["characters"]
     assert live.pick_voice(None)[0] == "bm_george"
     assert np.array_equal(speech.synth(data["text"], copy)[0], rendered)
@@ -156,6 +163,32 @@ def check(state):
     assert len(list(live.CUSTOM_VOICES.iterdir())) == 1
 
 
+def check_windows(state):
+    # Real Windows style loading, registration and sample conversion. Only
+    # kokoro.create itself needs a model, so stand in for just that call.
+    path = state / "voices.bin"
+    with path.open("wb") as f:
+        np.savez(f, af_heart=np.ones(voicepack.SHAPE, np.float32),
+                 bm_lewis=np.full(voicepack.SHAPE, 3, np.float32))
+
+    def create(text, voice, speed, lang):
+        assert np.all(voice == 1.5) and lang == "en-us" and speed == .9
+        return .2 * np.sin(np.arange(12000) / 8), 24000
+
+    speech = make_speech()
+    tts = win32.Tts.__new__(win32.Tts)
+    tts.np, tts.custom, tts.VOICES = np, {}, path
+    tts.kokoro = SimpleNamespace(create=create)
+    speech.tts = tts
+    controls = voice_design.settings({"speed": .9, "pitch": -2})
+    parts = [("af_heart", 3), ("bm_lewis", 1)]
+    preview, sr = sf.read(io.BytesIO(speech.preview("Hello.", parts, controls)))
+    assert sr == 24000 and not tts.custom
+    voice, _ = live.install_design(speech, "Windows mix", parts, controls, "manual")
+    rendered, _, _ = speech.synth("Hello.", voice)
+    assert np.allclose(preview, rendered, atol=1/32768)
+
+
 def test_studio():
     with tempfile.TemporaryDirectory() as folder:
         state = Path(folder)
@@ -165,6 +198,7 @@ def test_studio():
                             VOICES_PATH=state / "voices.json",
                             CUSTOM_VOICES=state / "voices_custom"):
             check(state)
+            check_windows(state)
 
 
 if __name__ == "__main__":
