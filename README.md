@@ -85,7 +85,7 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 
 ![Paused dashboard with a sample cast, recording controls, the link to the voice studio and a log of spoken and skipped lines](docs/dashboard.png)
 
-*Example session with fictional speakers and lines. The preview goes blank on Pause.*
+*Example session with fictional speakers and lines. Pause stops reading and hides the preview. The capture devices and any recording keep running. Stop HoyoVoice to turn capture off.*
 
 | To… | Use… |
 |---|---|
@@ -95,7 +95,7 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 | Understand performance | **ocr saved** counts skipped OCR calls, **roi crops** counts regional reads, **snapped** counts text matches and **synth saved** counts voice renders avoided on voiced lines. [Metric details](docs/README.md#reading-the-dashboard) |
 | Keep evidence | Use **Screenshot** for one screen, **Record** for timing, or **Download log** for the decisions and environment. [Debugging a session](#debugging-a-session) |
 
-The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network where everyone who can reach it may view the feed, download recordings and change the cast.
+The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network. Everyone who can reach the dashboard can resume the reader, view the feed, download logs, recordings and shots, import voices and change settings. Keep it off the public internet.
 
 ## Adding your own voice actors
 
@@ -222,7 +222,7 @@ See [all shipped defaults](voices.example.json) and the [settings reference](doc
 
 ## Recording and screenshots
 
-Choose the folder under the preview and click **Set**. It defaults to `~/Videos`. The dashboard lists recent screenshots and recordings together.
+On the HoyoVoice computer, choose a dedicated folder under the preview and click **Set**. The starter configuration uses `~/Videos`. The dashboard lists and serves files matching HoyoVoice’s screenshot and recording names. Keep other media in a different folder.
 
 - **Screenshot** copies the current full-size frame to `shot_<time>.jpg`. If OCR data is available, a matching `.json` file in the folder holds the active game and latest text blocks. Use this pair for a missed panel or a misread name.
 - **Record** starts a video. Click **Stop recording** and wait for the finished MP4 before quitting. HoyoVoice keeps the raw MKV until the final file is assembled. Use video for repeats, interruptions and missed voiceover.

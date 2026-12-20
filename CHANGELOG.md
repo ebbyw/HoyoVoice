@@ -25,6 +25,17 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   and text indexes, which contain both source text and the chosen name.
   The reporting guide asks for a redacted excerpt first.
 
+### Fixed
+
+- **Keep personal files out of the dashboard.** The recordings folder
+  often contains other videos. The index and download route now agree
+  on the screenshot and take names they accept. Both leave out symbolic
+  links and open recording segments. Folder changes require a local
+  browser. Pause also closes the direct preview while capture continues.
+- **Changing headphones leaves the capture card alone.** If the card was
+  missing, the device picker showed the first camera or microphone in
+  its place. It now retains missing choices and sends only the changes.
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

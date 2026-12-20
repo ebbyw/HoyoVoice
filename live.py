@@ -2794,7 +2794,11 @@ def handle_commands(speech, recent_lines):
         elif cmd[0] == "screenshot":
             take_screenshot()
         elif cmd[0] == "setdevice":
-            device_request["want"] = cmd[1]   # {"video": …, "audio": …}
+            # An output-only change can arrive while a capture change
+            # is queued behind a recording. Preserve the other fields.
+            pending = device_request["want"] or {}
+            pending.update({k: v for k, v in cmd[1].items() if v is not None})
+            device_request["want"] = pending
         elif cmd[0] == "recdir":
             try:
                 p = Path(cmd[1]).expanduser()
@@ -2803,7 +2807,7 @@ def handle_commands(speech, recent_lines):
                 VOICES.setdefault("settings", {})["recordings_dir"] = cmd[1]
                 save_voices()
                 print(f"[recordings dir] {p}", flush=True)
-            except OSError as e:
+            except (OSError, ValueError, RuntimeError) as e:
                 add_event(f"bad recordings dir: {e}", "yield", None, cmd[1])
         elif cmd[0] == "delete":
             char = cmd[1]
@@ -3219,7 +3223,7 @@ def main():
                     save_voices()
                     print(f"[devices] output={out or 'system default'}",
                           flush=True)
-                capture = {k: v for k, v in want.items() if v}
+                capture = {k: v for k, v in want.items() if v and v != DEVICES[k]}
                 if not capture:
                     device_request["want"] = None
                 elif not recording["on"]:
