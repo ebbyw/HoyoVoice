@@ -171,6 +171,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Three or more options | Logged as a menu and left silent. The reader can also reject a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
+| Genshin field tutorials | The narrator reads the centered instructions below the illustration once while the Confirm prompt is visible. |
 | Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
 | Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
