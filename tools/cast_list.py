@@ -1,4 +1,5 @@
 """Portable casting. Never move device settings or installed pack paths."""
+import hashlib
 import json
 
 
@@ -19,11 +20,14 @@ def _unique(pairs):
     return obj
 
 
-def parse_cast(raw):
+def parse_request(raw):
     try:
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_unique)
     except (UnicodeError, json.JSONDecodeError, RecursionError):
         raise ValueError("Choose a valid UTF-8 JSON cast export.") from None
+    review = None
+    if isinstance(data, dict) and set(data) == {"cast", "review"}:
+        data, review = data["cast"], data["review"]
     if (not isinstance(data, dict) or data.pop("format", None) != "hoyovoice-cast-v1"
             or set(data) != {"defaults", "characters", "always_voiced", "always_read"}):
         raise ValueError("Choose a HoyoVoice cast export.")
@@ -53,23 +57,68 @@ def parse_cast(raw):
             raise ValueError("Invalid or duplicate name in muted or always list.")
     if set(muted).intersection(forced):
         raise ValueError("A character cannot be both muted and always read.")
-    return data
+    return data, review
 
 
-def combine_cast(current, incoming, mode, catalog):
-    # A pack removal may be ahead of us in the command queue.
+class Conflicts(Exception):
+    pass
+
+
+def _entries(cast):
+    entries = {name: {"speed": 1, "auto": False, **row}
+               for name, row in cast["characters"].items()}
+    for entry in entries.values():
+        entry["speed"] = float(entry["speed"])
+    for key in ("always_voiced", "always_read"):
+        for name in cast.get(key, []):
+            entries.setdefault(name, {})["flag"] = key
+    return entries
+
+
+def combine_cast(current, incoming, mode, catalog, review):
+    local, imported = _entries(current), _entries(incoming)
+    conflicts = []
+    for slot, voice in sorted(incoming["defaults"].items()):
+        previous = current["defaults"].get(slot)
+        if previous and previous != voice:
+            conflicts.append(["default", slot, {"voice": previous}, {"voice": voice}])
+    for name in sorted(imported):
+        row = imported[name]
+        if name in local and row != local[name]:
+            conflicts.append(["character", name, local[name], row])
+
+    # A speaker can be auto-cast or edited while the dialog is open. Never
+    # apply positional choices to a different set of rows.
+    token = hashlib.sha256(json.dumps([mode, conflicts], sort_keys=True).encode()).hexdigest()
+    choices = review.get("choices") if isinstance(review, dict) else None
+    if (conflicts or review is not None) and (
+            not isinstance(choices, list) or review.get("token") != token
+            or len(choices) != len(conflicts)
+            or any(c not in ("local", "file") for c in choices)):
+        raise Conflicts(conflicts, token)
+
+    keep = set()
+    for (kind, name, _, _), choice in zip(conflicts, choices or []):
+        if choice == "local":
+            if kind == "default":
+                incoming["defaults"][name] = current["defaults"][name]
+            else:
+                keep.add(name)
+
+    # A pack removal may be ahead of us in the command queue. Only check
+    # voices that will actually be imported.
     used = set(incoming["defaults"].values())
-    used.update(c["voice"] for c in incoming["characters"].values())
+    used.update(c["voice"] for n, c in incoming["characters"].items() if n not in keep)
     missing = used.difference(catalog)
     if missing:
         raise ValueError("Install missing voices first: " + ", ".join(sorted(missing)))
-    if mode == "replace":
-        return incoming
-    # An imported assignment with neither box ticked clears both local flags.
-    names = set(incoming["characters"]).union(incoming["always_voiced"],
-                                              incoming["always_read"])
-    merged = dict(incoming)
-    merged["characters"] = {**current["characters"], **incoming["characters"]}
+    if mode == "merge":
+        keep.update(local.keys() - imported.keys())
+    merged = {"defaults": incoming["defaults"]}
+    merged["characters"] = {n: c for n, c in current["characters"].items() if n in keep}
+    merged["characters"].update((n, c) for n, c in incoming["characters"].items()
+                                if n not in keep)
     for key in ("always_voiced", "always_read"):
-        merged[key] = [n for n in current.get(key, []) if n not in names] + incoming[key]
+        merged[key] = ([n for n in current.get(key, []) if n in keep]
+                       + [n for n in incoming[key] if n not in keep])
     return merged
