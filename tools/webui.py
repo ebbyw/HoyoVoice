@@ -207,7 +207,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       <button onclick="say()">Speak</button>
     </div>
     <div style="margin-top:8px">
-      <a href="/voices" style="color:#8ab4f8" title="import Kokoro voice packs or blend the voices you have into new ones">Voice packs — add &amp; blend →</a>
+      <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Voice designer &amp; audition studio →</a>
     </div>
   </div>
   <div>
@@ -490,125 +490,6 @@ document.getElementById('sayText').value='';
 tick();
 </script></body></html>""".replace("__STYLE__", STYLE)
 
-VOICES_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HoyoVoice — voice packs</title><style>__STYLE__</style></head><body>
-<h1>Voice packs <span class="muted" style="font-size:12px;font-weight:normal">v__VERSION__</span>
-<a href="/">← dashboard</a></h1>
-<div style="max-width:680px">
-<div id="voiceMsg" class="muted" style="min-height:18px"></div>
-
-<h2>Add voice file</h2>
-<div>
-  <input type="file" id="voiceFile" accept=".pt,.pth,.safetensors,.npy,.npz,.bin"
-         style="max-width:220px" title="a Kokoro voice pack: .pt, .safetensors, .npy, .npz or .bin">
-  <input id="voiceName" placeholder="name (optional)" size="12" autocomplete="off">
-  <input id="voiceKey" placeholder="voice in pack" size="10" autocomplete="off"
-         title="only for a file holding several voices — the name of the one you want">
-  <button onclick="addVoice()">Add &amp; verify</button>
-</div>
-<div class="muted" style="margin-top:4px">a Kokoro voice pack: .pt, .safetensors, .npy, .npz or .bin —
-verified by actually synthesizing with it, then auditioned out loud. Leave the picker empty to type a
-path on the machine running HoyoVoice instead.</div>
-
-<h2>Blend voices</h2>
-<div class="muted" style="margin-bottom:6px">a weighted mix of any voices in the menu, saved as a new
-voice. Weights are relative and get normalized — 3 and 1 mean 75% and 25%.</div>
-<div id="blendRows"></div>
-<div style="margin-top:6px">
-  <button onclick="addRow()">+ voice</button>
-  <input id="blendName" placeholder="name (optional)" size="12" autocomplete="off">
-  <button onclick="blend()">Blend &amp; verify</button>
-</div>
-
-<h2>Installed <span class="muted">(hover one for its source)</span></h2>
-<div id="customVoices" class="muted">none yet</div>
-
-<h2>Test a voice</h2>
-<div>
-  <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
-  <select id="sayVoice"></select>
-  <button onclick="say()">Speak</button>
-</div>
-</div>
-<script>
-let voices=[], lastVoicesFp='', lastVoiceMsg=null;
-function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
-function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML;}
-const vname=x=>{const i=x.indexOf('_');
-  return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
-const opts=v=>voices.map(x=>'<option value="'+x+'"'+(x===v?' selected':'')+'>'+vname(x)+'</option>').join('');
-function fillSelect(el){
-  if(!voices.length||document.activeElement===el) return;
-  if(!el.options.length||el.dataset.fp!==lastVoicesFp){el.innerHTML=opts(el.value||'af_heart');el.dataset.fp=lastVoicesFp;}}
-function addRow(){
-  const d=document.createElement('div');d.className='part';d.style.marginTop='4px';
-  d.innerHTML='<select></select> <span class="muted">weight</span> '+
-    '<input type="number" step="0.05" min="0.01" value="1" style="width:70px"> '+
-    '<button data-role="rmrow" title="remove this voice from the mix">✕</button>';
-  document.getElementById('blendRows').appendChild(d);
-  fillSelect(d.querySelector('select'));
-}
-function blend(){
-  const parts=[...document.querySelectorAll('#blendRows .part')].map(d=>({
-    voice:d.querySelector('select').value, weight:parseFloat(d.querySelector('input').value)}));
-  const msg=document.getElementById('voiceMsg');
-  if(parts.some(p=>!p.voice||!(p.weight>0))){
-    msg.textContent='every row needs a voice and a positive weight'; msg.className='paused'; return;}
-  msg.textContent='blending…'; msg.className='muted';
-  post('/api/blendvoice',{name:document.getElementById('blendName').value.trim(),parts:parts})
-    .then(async r=>{if(!r.ok){const j=await r.json().catch(()=>({}));
-      throw new Error(j.error||'blend failed');}})
-    .catch(e=>{msg.textContent=e.message; msg.className='paused';});
-}
-function addVoice(){
-  const f=document.getElementById('voiceFile');
-  const fd=new FormData();
-  if(f.files.length) fd.append('file',f.files[0]);
-  else{const p=prompt('Path to a voice-pack file on this machine:'); if(!p) return; fd.append('path',p);}
-  fd.append('name',document.getElementById('voiceName').value.trim());
-  fd.append('key',document.getElementById('voiceKey').value.trim());
-  const msg=document.getElementById('voiceMsg');
-  msg.textContent='uploading…'; msg.className='muted';
-  fetch('/api/addvoice',{method:'POST',body:fd})
-    .then(r=>{if(!r.ok) throw new Error(r.status===413?'that file is too large':'upload failed');
-              f.value='';})
-    .catch(e=>{msg.textContent=e.message; msg.className='paused';});
-}
-function say(){post('/api/say',{text:document.getElementById('sayText').value,
-  voice:document.getElementById('sayVoice').value});}
-document.addEventListener('click',e=>{
-  const t=e.target;
-  if(t.dataset.role==='rmrow'&&document.querySelectorAll('#blendRows .part').length>2)
-    t.closest('.part').remove();
-  if(t.dataset.role==='delvoice'){e.preventDefault();
-    const v=decodeURIComponent(t.dataset.v);
-    if(confirm('Remove '+v+'? Characters cast to it are re-cast to a built-in voice.'))
-      post('/api/delvoice',{voice:v});}
-});
-async function tick(){
-  try{
-    const s=await (await fetch('/api/state')).json();
-    voices=s.voices; lastVoicesFp=voices.join(',');
-    for(const el of document.querySelectorAll('#blendRows select, #sayVoice')) fillSelect(el);
-    const vi=s.voice_import||{};
-    if(vi.msg!==lastVoiceMsg){lastVoiceMsg=vi.msg;
-      const m=document.getElementById('voiceMsg');
-      m.textContent=vi.msg||'';
-      m.className=vi.state==='error'?'paused':(vi.state==='ok'?'live':'muted');}
-    const cs=s.custom_sources||{};
-    document.getElementById('customVoices').innerHTML=s.custom_voices.length
-      ? s.custom_voices.map(v=>'<span class="pill" title="'+esc(cs[v]||'')+'">'+esc(v)+
-        ' <a href="#" data-role="delvoice" data-v="'+encodeURIComponent(v)+'" title="remove">✕</a></span>').join('')
-      : 'none yet';
-  }catch(err){}
-  setTimeout(tick,1000);
-}
-addRow(); addRow();
-tick();
-</script></body></html>""".replace("__STYLE__", STYLE)
-
-
 # /api/state polls at 1 Hz per open tab, and the recordings list only
 # changes when a file lands in or leaves the directory — keyed on the
 # dir's own mtime (adding/removing a file bumps it; a finished file's
@@ -670,9 +551,8 @@ def start_webui(shared, port=DASHBOARD_PORT):
     def index():
         return PAGE.replace("__VERSION__", _build_id())
 
-    @app.get("/voices")
-    def voices_page():
-        return VOICES_PAGE.replace("__VERSION__", _build_id())
+    from voice_studio import register
+    register(app, shared, catalog)
 
     @app.get("/shots/<path:name>")
     def shot(name):
