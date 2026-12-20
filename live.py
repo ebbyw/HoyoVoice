@@ -41,7 +41,7 @@ from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
 import voicepack  # noqa: E402
-from cast_list import combine_cast  # noqa: E402
+from cast_list import Conflicts, combine_cast  # noqa: E402
 from webui import VOICE_CATALOG, start_webui  # noqa: E402
 from hv_platform import get_backend  # noqa: E402
 
@@ -2608,14 +2608,14 @@ def handle_commands(speech, recent_lines):
     while not commands.empty():
         cmd = commands.get_nowait()
         if cmd[0] == "importcast":
-            _, incoming, mode, result = cmd
+            _, incoming, mode, review, result = cmd
             if not result.set_running_or_notify_cancel():
                 continue
             try:
-                cast = combine_cast(VOICES, incoming, mode,
-                                    set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {})))
+                catalog = set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {}))
+                cast = combine_cast(VOICES, incoming, mode, catalog, review)
                 save_voices({**VOICES, **cast})
-            except (ValueError, OSError) as exc:
+            except (Conflicts, ValueError, OSError) as exc:
                 result.set_exception(exc)
             else:
                 VOICES.update(cast)
