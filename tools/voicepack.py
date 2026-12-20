@@ -29,6 +29,7 @@ import math
 import pickle
 import re
 import struct
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -300,9 +301,15 @@ def write_safetensors(path, arr, meta=None):
         header["__metadata__"] = {k: str(v) for k, v in meta.items()}
     blob = json.dumps(header).encode()
     blob += b" " * ((8 - len(blob) % 8) % 8)    # spec: data starts 8-aligned
-    tmp = Path(str(path) + ".part")
-    tmp.write_bytes(struct.pack("<Q", len(blob)) + blob + arr.tobytes())
-    tmp.replace(path)                           # never leave a half file behind
+    f = tempfile.NamedTemporaryFile(dir=Path(path).parent, suffix=".part",
+                                    delete=False)
+    tmp = Path(f.name)
+    try:
+        with f:
+            f.write(struct.pack("<Q", len(blob)) + blob + arr.tobytes())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 # --- blending --------------------------------------------------------------
@@ -371,9 +378,23 @@ def install(src, dest_dir, name=None, key=None, taken=(), source=None):
     """
     src = Path(src)
     arr = normalize(read(src, key))
-    voice_id = make_id(name or key or src.stem, taken)
     dest_dir = Path(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f"{voice_id}.safetensors"
-    write_safetensors(dest, arr, {"source": source or src.name})
+    # Restoring an older voices.json can leave newer files in the library.
+    # Reserve the name on disk too, before verification can replace or
+    # roll back a file belonging to a different installation.
+    occupied = set(taken)
+    while True:
+        voice_id = make_id(name or key or src.stem, occupied)
+        dest = dest_dir / f"{voice_id}.safetensors"
+        try:
+            dest.touch(exist_ok=False)
+            break
+        except FileExistsError:
+            occupied.add(voice_id)
+    try:
+        write_safetensors(dest, arr, {"source": source or src.name})
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
     return voice_id, dest

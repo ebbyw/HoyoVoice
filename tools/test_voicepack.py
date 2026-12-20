@@ -275,6 +275,22 @@ def main():
     if meta.get("__metadata__", {}).get("source") != "af_test.pt":
         bad += _fail("install", "lost the source filename")
 
+    # This voice was saved after the last settings backup. Its file is
+    # still there, even though its id no longer appears in 'taken'.
+    original = path.read_bytes()
+    new_id, _ = voicepack.install(pt, dest, taken=("af_test",), source="new")
+    if new_id != "af_test3" or path.read_bytes() != original:
+        bad += _fail("install", "overwrote a voice missing from the cast")
+    from unittest.mock import patch
+    with patch.object(Path, "replace", side_effect=OSError("disk full")):
+        try:
+            voicepack.install(pt, dest, name="new")
+            bad += _fail("install", "accepted a failed write")
+        except OSError:
+            pass
+    if list(dest.glob("*.part")) or (dest / "cu_new.safetensors").exists():
+        bad += _fail("install", "left part of a failed install behind")
+
     # a blend installs through the same path, carrying its recipe as the
     # source instead of the meaningless temp filename
     recipe = "0.75*af_one + 0.25*am_two"

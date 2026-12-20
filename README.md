@@ -154,7 +154,7 @@ The **Add voice file** form in **Library** accepts Kokoro-82M packs in `.pt`, `.
 
 1. Use only a file you trust and have permission to use. Pick the file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
 2. Click **Add & verify**. HoyoVoice checks the voice data, synthesizes a test line and checks for audible output. A successful import plays the line on the HoyoVoice computer. A failed verification rolls back the install.
-3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
+3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. A matching name gets a numeric suffix even if you restored an older cast that omits the file. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
 
 The catalog includes American and British English voices, plus voices from Spanish, French, Hindi, Italian, Japanese, Portuguese and Mandarin. All use English pronunciation rules. Audition a few lines for clarity before assigning a role. The catalog omits `af_nicole` because it fails in the packaged model.
 

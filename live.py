@@ -2003,7 +2003,7 @@ def auto_cast(speaker, gender):
 SMOKE_LINE = "Voice check, one two three."
 
 
-def release_voice(voice_id):
+def release_voice(voice_id, cast):
     """Undo every reference to a voice that no longer exists.
 
     A dangling id is not a cosmetic problem: the character cast to it goes
@@ -2011,15 +2011,51 @@ def release_voice(voice_id):
     every unnamed speaker or every narration line with it. Characters go
     back to the auto-caster (which claims a packaged voice on their next
     line); defaults are put back to a packaged voice outright."""
-    for char, c in list(VOICES["characters"].items()):
+    for char, c in list(cast["characters"].items()):
         if c.get("voice") == voice_id:
-            VOICES["characters"].pop(char)
+            cast["characters"].pop(char)
     fallback = {"female": VOICE_POOLS["female"][0],
                 "male": VOICE_POOLS["male"][0], "narrator": "bm_george"}
-    for slot, voice in VOICES.get("defaults", {}).items():
+    for slot, voice in cast.get("defaults", {}).items():
         if voice == voice_id:
-            VOICES["defaults"][slot] = fallback.get(slot,
-                                                    VOICE_POOLS["female"][0])
+            cast["defaults"][slot] = fallback.get(slot, VOICE_POOLS["female"][0])
+
+
+def remove_voice(speech, voice_id):
+    packs = VOICES.get("custom_voices", {})
+    if voice_id not in packs:
+        return
+    cast = {k: dict(VOICES.get(k, {}))
+            for k in ("characters", "defaults", "custom_voices")}
+    pack = cast["custom_voices"].pop(voice_id)
+    release_voice(voice_id, cast)
+    try:
+        save_voices({**VOICES, **cast})
+    except OSError as exc:
+        voice_import.update(state="error", voice=None,
+                            msg=f"could not remove {voice_id}: {exc}")
+        return
+    VOICES.update(cast)
+    lexicon_stale["flag"] = True
+    with speech._lock("_synth_lock"):
+        speech.tts.forget_voice(voice_id)
+    msg = f"removed {voice_id}"
+    # A hand-edited config can refer to the original download, or to a
+    # pack shared with another voice. Only remove our own installed copy.
+    dest = CUSTOM_VOICES / f"{voice_id}.safetensors"
+    try:
+        shared = any((STATE / p["file"]).resolve() == dest.resolve()
+                     for p in cast["custom_voices"].values())
+        if (dest.parent == CUSTOM_VOICES and STATE / pack["file"] == dest
+                and CUSTOM_VOICES.resolve() == STATE.resolve() / "voices_custom"
+                and not dest.is_symlink() and not shared):
+            dest.unlink(missing_ok=True)
+        else:
+            msg += " (kept shared or external file)"
+    except OSError as exc:
+        msg += f" (file cleanup failed: {exc})"
+    print(f"[voice] {msg}", flush=True)
+    voice_import.update(state="ok", voice=None, msg=msg)
 
 
 def register_custom_voices(speech):
@@ -2046,7 +2082,7 @@ def register_custom_voices(speech):
             print(f"[voice] {voice_id} ← {path.name}", flush=True)
         except Exception as exc:
             packs.pop(voice_id)
-            release_voice(voice_id)
+            release_voice(voice_id, VOICES)
             dropped = True
             print(f"[voice] dropped {voice_id}: {exc}", flush=True)
     if dropped:
@@ -3028,17 +3064,7 @@ def handle_commands(speech, recent_lines):
                                     msg=f"{type(exc).__name__}: {exc}")
                 print(f"[voice] blend failed: {exc}", flush=True)
         elif cmd[0] == "delvoice":
-            voice_id = cmd[1]
-            pack = VOICES.get("custom_voices", {}).pop(voice_id, None)
-            if pack:
-                with speech._lock("_synth_lock"):
-                    speech.tts.forget_voice(voice_id)
-                    (STATE / pack["file"]).unlink(missing_ok=True)
-                release_voice(voice_id)
-                save_voices()
-                print(f"[voice] removed {voice_id}", flush=True)
-                voice_import.update(state="ok", voice=None,
-                                    msg=f"removed {voice_id}")
+            remove_voice(speech, cmd[1])
         elif cmd[0] == "clearlog":
             # The dedupe window goes with it. It outlives a restart on
             # purpose, so a crash mid-scene doesn't re-read the line still on

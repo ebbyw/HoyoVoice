@@ -140,6 +140,14 @@ def check(state):
     copy = post("save", **(data | {"parts": [{"voice": voice, "weight": 1}]})).json["voice"]
     assert copy == "cu_cloud2"
     voices["defaults"]["narrator"] = voice
+    live.save_voices()
+    original = live.VOICES_PATH.read_bytes()
+    with patch.object(live, "save_voices", side_effect=OSError("disk full")):
+        enqueue(("delvoice", voice))
+    assert live.voice_import["state"] == "error"
+    assert live.VOICES_PATH.read_bytes() == original
+    assert live.pick_voice("Third")[0] == live.pick_voice(None)[0] == voice
+    assert voice in speech.tts.custom and (state / voices["custom_voices"][voice]["file"]).is_file()
     enqueue(("delvoice", voice))
     enqueue(("assign", "Third", voice))  # stale tab after deletion
     assert voice not in catalog() and "Third" not in voices["characters"]
@@ -161,6 +169,19 @@ def check(state):
             pass
     assert list(speech.tts.custom) == list(voices["custom_voices"]) == [copy]
     assert len(list(live.CUSTOM_VOICES.iterdir())) == 1
+
+    # A second entry can still need the installed copy.
+    path = state / voices["custom_voices"][copy]["file"]
+    voices["custom_voices"]["cu_shared"] = {"file": str(path)}
+    enqueue(("delvoice", copy))
+    assert path.is_file() and copy not in catalog()
+
+    # A custom path to an original file is not an installed copy.
+    external = state / "download.safetensors"
+    path.rename(external)
+    voices["custom_voices"]["cu_shared"]["file"] = external.name
+    enqueue(("delvoice", "cu_shared"))
+    assert external.is_file() and "cu_shared" not in catalog()
 
 
 def check_windows(state):

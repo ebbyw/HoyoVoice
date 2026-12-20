@@ -27,6 +27,12 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Keep voices through a settings restore.** Importing the same name
+  after restoring an older cast overwrote a voice that was still on disk.
+  Each import now reserves an unused name. Removing a voice saves the
+  updated cast first. A simulated full disk left the original voice
+  playable, and removing one of two entries kept their shared file.
+
 - **Long voice names round-trip through recipes.** A 48-character name
   gained a three-character prefix on export, so saving the imported
   recipe failed its own name limit. The editor now removes that extra
