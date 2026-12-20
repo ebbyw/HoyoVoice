@@ -6,6 +6,7 @@ Dashboard: http://127.0.0.1:8470
 """
 import difflib
 import functools
+import io
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -42,6 +44,7 @@ from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
 import voicepack  # noqa: E402
 from cast_list import Conflicts, combine_cast  # noqa: E402
+import voice_design  # noqa: E402
 from webui import VOICE_CATALOG, start_webui  # noqa: E402
 from hv_platform import get_backend  # noqa: E402
 
@@ -1970,7 +1973,11 @@ VOICE_POOLS = {
 def auto_cast(speaker, gender):
     used = {c["voice"] for c in VOICES["characters"].values()}
     used.update(VOICES["defaults"].values())
-    pool = VOICE_POOLS[gender]
+    # An opt-in voice participates immediately, even before the built-in
+    # pool is exhausted. Existing characters keep their assignments.
+    approved = [v for v, pack in VOICES.get("custom_voices", {}).items()
+                if pack.get("pool") == gender]
+    pool = approved + VOICE_POOLS[gender]
     voice = next((v for v in pool if v not in used), None)
     if voice is None:   # pool exhausted: reuse the least-assigned voice
         counts = {v: sum(1 for c in VOICES["characters"].values()
@@ -2016,6 +2023,14 @@ def register_custom_voices(speech):
     for voice_id in list(packs):
         path = (STATE / packs[voice_id]["file"]).resolve()
         try:
+            pack = packs[voice_id]
+            if "design" in pack:
+                try:
+                    pack["design"] = voice_design.settings(pack["design"])
+                except ValueError as exc:
+                    # A bad knob should not cost the underlying voice or cast.
+                    pack.pop("design")
+                    print(f"[voice] {voice_id} using dry voice: {exc}", flush=True)
             speech.tts.register_voice(voice_id, path)
             print(f"[voice] {voice_id} ← {path.name}", flush=True)
         except Exception as exc:
@@ -2027,7 +2042,14 @@ def register_custom_voices(speech):
         save_voices()
 
 
-def install_voice(speech, src, name=None, key=None, source=None):
+def save_packs(packs):
+    # Publish a new library to the dashboard only after the disk write.
+    save_voices({**VOICES, "custom_voices": packs})
+    VOICES["custom_voices"] = packs
+
+
+def install_voice(speech, src, name=None, key=None, source=None, *,
+                  design=None, pool="manual", parts=None):
     """Verify a voice-pack file, install it, and prove it makes sound.
 
     Two halves of verification, and the second is the one that matters: the
@@ -2042,28 +2064,70 @@ def install_voice(speech, src, name=None, key=None, source=None):
         src, CUSTOM_VOICES, name=name, key=key, source=source,
         taken=set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {})))
     try:
-        speech.tts.register_voice(voice_id, dest)
-        audio = speech.tts.synth(SMOKE_LINE, voice_id, 1.0)
+        with speech._lock("_synth_lock"):
+            speech.tts.register_voice(voice_id, dest)
+            speed = design["speed"] if design else 1.0
+            audio = speech.tts.synth(SMOKE_LINE, voice_id, speed)
+        audio = voice_design.process(audio, design)
         if audio is None or len(audio) < 4000:          # <0.17s isn't a line
             raise voicepack.VoiceError(
                 "the engine produced no audio from that voice")
         rms = float(speech.np.sqrt(speech.np.mean(
             speech.np.square(speech.np.asarray(audio, dtype="float32")))))
-        if rms < 0.005:
+        if not speech.np.isfinite(rms) or rms < 0.005:
             raise voicepack.VoiceError(
                 f"that voice synthesizes near-silence (rms {rms:.4f}) — the "
                 "data is shaped like a voice but isn't one")
+        pack = {"file": dest.relative_to(STATE).as_posix(),
+                "source": source or Path(src).name}
+        if design:
+            pack.update(design=design, pool=pool,
+                        parts=[{"voice": v, "weight": w} for v, w in parts])
+        save_packs({**VOICES.get("custom_voices", {}), voice_id: pack})
     except Exception:
         speech.tts.forget_voice(voice_id)
         dest.unlink(missing_ok=True)
         raise
-    VOICES.setdefault("custom_voices", {})[voice_id] = {
-        # posix separators: voices.json is portable between the two platforms
-        "file": dest.relative_to(STATE).as_posix(),
-        "source": source or Path(src).name}
-    save_voices()
     print(f"[voice] installed {voice_id} from {Path(src).name}", flush=True)
     return voice_id, audio
+
+
+def studio_style(speech, parts, path):
+    """Freeze a mix as an independent pack. A source contributes its
+    Kokoro tensor only. The designer applies one set of controls per mix."""
+    styles = []
+    with speech._lock("_synth_lock"):
+        for voice, _ in parts:
+            if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
+                raise ValueError("A source voice was removed. Choose a new source.")
+            styles.append(speech.tts.voice_style(voice))
+    if len(parts) == 1:
+        arr, weights = styles[0], [1.]
+    else:
+        arr, weights = voicepack.blend(styles, [w for _, w in parts])
+    recipe = " + ".join(f"{w:.3g}*{v}" for (v, _), w in zip(parts, weights))
+    voicepack.write_safetensors(path, arr, {"source": recipe})
+    return recipe
+
+
+def studio_change(speech, action, data):
+    """Only the orchestrator writes casting, including studio changes."""
+    if action == "pool":
+        voice, pool = data
+        packs = VOICES.get("custom_voices", {})
+        if voice not in packs:
+            raise ValueError("That voice has been removed")
+        save_packs({**packs, voice: dict(packs[voice], pool=pool)})
+        return voice
+    return install_design(speech, *data)[0]
+
+
+def install_design(speech, name, parts, design, pool):
+    with tempfile.TemporaryDirectory(prefix="hv_design_") as folder:
+        path = Path(folder) / "design.safetensors"
+        recipe = studio_style(speech, parts, path)
+        return install_voice(speech, path, name=name, source=recipe,
+                             design=design, pool=pool, parts=parts)
 
 
 # Honorifics, kinship terms and role nouns that put a gender on a nameplate
@@ -2274,28 +2338,55 @@ class Speech:
             return None, None, 0
 
     def synth(self, text, voice, base_speed=1.0):
-        # sentiment reads the line as written — spoken_form respells names
-        # into nonsense words, which is not what a sentiment model should see
-        speed = round(base_speed * self.sentiment_speed(text), 3)
-        t0 = time.time()
+        pack = VOICES.get("custom_voices", {}).get(voice, {})
+        audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"))
+        if audio is not None:
+            stats["synth_ms"].append(elapsed)
+        return audio, speed, elapsed
+
+    def _render(self, text, voice, base_speed, design, *, preview=False):
+        # Sentiment sees the original words, before name respelling.
+        pace = design["speed"] if design else 1.
+        speed = round(base_speed * pace * self.sentiment_speed(text), 3)
+        t0 = time.monotonic()
+        audible = False
         pieces = []
         for kind, val in speech_parts(spoken_form(text)):
             if kind == "play":
                 pieces.append(self.effect(val))
-            else:
-                # a piece with nothing to pronounce — "…", a stray quote
-                # mark — has no phonemes, and both runtimes answer that
-                # with no audio; skip it rather than pay a model call for
-                # silence
+                continue
+            for sentence in sentences(val):
+                if not _PRONOUNCEABLE.search(sentence):
+                    continue
                 with self._lock("_synth_lock"):
-                    pieces += [self.trim(self.tts.synth(s, voice, speed))
-                               for s in sentences(val) if _PRONOUNCEABLE.search(s)]
-        pieces = [p for p in pieces if p is not None and len(p)]
-        audio = self.join(pieces)
-        synth_ms = int((time.time() - t0) * 1000)
-        if audio is not None:
-            stats["synth_ms"].append(synth_ms)
-        return audio, speed, synth_ms
+                    clip = self.trim(self.tts.synth(sentence, voice, speed))
+                clip = voice_design.process(clip, design)
+                pieces.append(clip)
+                if preview and clip is not None and self.np.any(self.np.abs(clip) > SILENCE):
+                    audible = True
+        # A recorded sound effect alone is not a successful voice audition.
+        if preview and not audible:
+            raise ValueError("No audible speech. Try a line with words or another voice.")
+        audio = self.join([p for p in pieces if p is not None and len(p)])
+        return audio, speed, int((time.monotonic() - t0) * 1000)
+
+    def preview(self, text, parts, design):
+        # A private pack keeps a preview independent of a concurrent delete.
+        # Never go through play(): no stop, recording clip or gameplay stats.
+        with tempfile.TemporaryDirectory(prefix="hv_audition_") as folder:
+            path = Path(folder) / "preview.safetensors"
+            studio_style(self, parts, path)
+            voice = "_audition_" + path.parent.name
+            try:
+                self.tts.register_voice(voice, path)
+                audio, _, _ = self._render(text, voice, 1., design, preview=True)
+            finally:
+                self.tts.forget_voice(voice)
+        if not self.np.isfinite(audio).all():
+            raise ValueError("Invalid audio. Try another voice.")
+        buf = io.BytesIO()
+        self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
+        return buf.getvalue()
 
     def play(self, audio, qr=False):
         if audio is None or not len(audio):
@@ -2623,6 +2714,8 @@ def handle_commands(speech, recent_lines):
                 result.set_result(len(cast["characters"]))
         elif cmd[0] == "assign":
             _, char, voice = cmd
+            if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
+                continue  # removal can be ahead of this assignment in the queue
             VOICES["characters"].setdefault(char, {})["voice"] = voice
             VOICES["characters"][char].setdefault("speed", 1.0)
             VOICES["characters"][char].pop("auto", None)   # now user-chosen
@@ -2667,6 +2760,8 @@ def handle_commands(speech, recent_lines):
                 add_event("re-read", "spoken", e["speaker"], e["text"], voice)
         elif cmd[0] == "say":
             _, text, voice = cmd
+            if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
+                continue
             speech.say(text, voice)
             add_event("test", "spoken", None, text, voice)
         elif cmd[0] == "mute":
@@ -2726,6 +2821,13 @@ def handle_commands(speech, recent_lines):
                     encoding="utf-8")
             lexicon_stale["flag"] = True
             print(f"[deleted] {char}", flush=True)
+        elif cmd[0] == "studio":
+            _, action, data, result = cmd
+            if result.set_running_or_notify_cancel():
+                try:
+                    result.set_result(studio_change(speech, action, data))
+                except Exception as exc:
+                    result.set_exception(exc)
         elif cmd[0] == "addvoice":
             _, src, name, key = cmd
             src = Path(src)
@@ -2750,20 +2852,11 @@ def handle_commands(speech, recent_lines):
                     src.unlink(missing_ok=True)
         elif cmd[0] == "blendvoice":
             _, name, parts = cmd
-            tmp = None
             try:
-                styles = [speech.tts.voice_style(v) for v, _ in parts]
-                arr, weights = voicepack.blend(styles, [w for _, w in parts])
-                recipe = " + ".join(f"{w:.2f}*{v}" for (v, _), w
-                                    in zip(parts, weights))
-                # write the mix as an ordinary pack file so it goes through
-                # the same install path as an imported one: same id rules,
-                # same synthesize-and-hear-it verification, same rollback
-                UPLOADS.mkdir(parents=True, exist_ok=True)
-                tmp = UPLOADS / "blend.safetensors"
-                voicepack.write_safetensors(tmp, arr, {"source": recipe})
-                voice_id, audio = install_voice(
-                    speech, tmp, name=name or "blend", source=recipe)
+                # Older dashboard tabs can still submit the original blend API.
+                voice_id, audio = install_design(
+                    speech, name or "blend", parts, voice_design.settings({}), "manual")
+                recipe = VOICES["custom_voices"][voice_id]["source"]
                 speech.play(audio)
                 add_event(f"blended voice {voice_id} = {recipe}", "spoken",
                           None, SMOKE_LINE, voice_id)
@@ -2777,15 +2870,13 @@ def handle_commands(speech, recent_lines):
                 voice_import.update(state="error", voice=None,
                                     msg=f"{type(exc).__name__}: {exc}")
                 print(f"[voice] blend failed: {exc}", flush=True)
-            finally:
-                if tmp is not None:
-                    tmp.unlink(missing_ok=True)
         elif cmd[0] == "delvoice":
             voice_id = cmd[1]
             pack = VOICES.get("custom_voices", {}).pop(voice_id, None)
             if pack:
-                speech.tts.forget_voice(voice_id)
-                (STATE / pack["file"]).unlink(missing_ok=True)
+                with speech._lock("_synth_lock"):
+                    speech.tts.forget_voice(voice_id)
+                    (STATE / pack["file"]).unlink(missing_ok=True)
                 release_voice(voice_id)
                 save_voices()
                 print(f"[voice] removed {voice_id}", flush=True)
@@ -2870,7 +2961,7 @@ def main():
     register_custom_voices(speech)
 
     port = start_webui({"events": events, "voices": VOICES,
-                        "voice_import": voice_import,
+                        "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
                         "unknown": unknown_speakers, "metrics_fn": metrics,
                         "commands": commands, "observing": observing,

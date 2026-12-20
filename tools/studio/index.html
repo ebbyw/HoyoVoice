@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Voice studio · HoyoVoice</title>
+  <link rel="stylesheet" href="/studio/style.css">
+  <script src="/studio/studio.js" defer></script>
+</head>
+<body>
+<header>
+  <nav aria-label="Voice studio">
+    <a class="brand" href="/" title="Back to dashboard">
+      <svg viewBox="0 0 32 32" width="31" height="31" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="currentColor"/>
+        <path d="M6 14v4m5-9v14m5-18v22m5-16v10m5-7v4" stroke="#161421" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>HoyoVoice
+    </a>
+    <div class="tabs">
+      <a href="#design" id="designLink" aria-current="page">Studio</a>
+      <a href="#library" id="libraryLink">Library <span id="count"></span></a>
+    </div>
+    <a href="/" class="back">← Dashboard</a>
+  </nav>
+</header>
+<main>
+  <p id="connection" role="alert">Loading your voices…</p>
+  <div id="design" hidden>
+    <section class="panel designer" aria-labelledby="designerTitle">
+      <div class="heading">
+        <h1 id="designerTitle">Voice designer</h1>
+        <button class="plain" id="reset" title="Keep the source mix and clear processing">Reset controls</button>
+      </div>
+      <div class="section">
+        <label class="field" for="preset">Starting point</label>
+        <select id="preset" class="wide"></select>
+        <div class="heading sources">
+          <h2>Source voices</h2>
+          <button id="addSource" class="plain">+ Blend voice</button>
+        </div>
+        <div id="parts"></div>
+        <p id="blendHint" class="hint" hidden>Weights are relative. Sources contribute their raw voices. One set of controls shapes the mix.</p>
+      </div>
+      <div class="section controls" id="delivery"></div>
+      <div class="section controls" id="texture"></div>
+      <div class="section">
+        <div class="effectRow">
+          <label for="effect">Effect</label>
+          <select id="effect"></select>
+        </div>
+        <div id="amount" class="controls"></div>
+      </div>
+    </section>
+    <div class="right">
+      <section class="panel audition" aria-labelledby="auditionTitle">
+        <div class="heading">
+          <h2 id="auditionTitle">Audition studio</h2>
+          <select id="example" aria-label="Sample line">
+            <option value="dialogue">Dialogue</option>
+            <option value="excited">Excited</option>
+            <option value="quiet">Quiet</option>
+            <option value="lore">Narration</option>
+            <option value="custom">Custom line</option>
+            <optgroup id="recent" label="Recent dialogue" hidden></optgroup>
+          </select>
+        </div>
+        <div class="section">
+          <label class="sr" for="line">Audition line</label>
+          <textarea id="line" rows="2" maxlength="240" placeholder="Type a line for every voice to read"></textarea>
+          <div class="player">
+            <canvas id="wave" height="52" aria-hidden="true"></canvas>
+            <div class="heading"><span id="now" role="status">Ready to preview</span><span id="time">0:00</span></div>
+          </div>
+          <div class="actions">
+            <button class="primary" id="listen">▶ Preview design</button>
+            <button id="dry" title="Hear this source mix without processing">Play original</button>
+            <button id="stop" disabled>■ Stop</button>
+          </div>
+          <p id="audioNote" class="hint">Previews play in this browser, outside game recordings.</p>
+        </div>
+        <div class="section">
+          <div class="heading">
+            <h3>Compare takes</h3>
+            <button id="pin" class="plain">+ Keep current</button>
+          </div>
+          <div id="takes"></div>
+          <div class="actions">
+            <button id="variations">Generate 3 variations</button>
+            <button id="sequence" disabled>▶ Play all</button>
+          </div>
+          <p id="takeNote" class="hint">Keep up to four designs here and play them on the same line.</p>
+        </div>
+      </section>
+      <section class="panel save" aria-labelledby="saveTitle">
+        <h2 id="saveTitle">Save to library</h2>
+        <form id="save">
+          <label>Voice name<input required maxlength="48" id="name" placeholder="Name this voice" autocomplete="off"></label>
+          <label>Auto-casting<select id="pool"></select></label>
+          <button type="submit" class="primary">Save voice</button>
+        </form>
+        <p class="hint" id="saveNote" role="status">Saves a verified copy. Existing characters keep their voices.</p>
+      </section>
+    </div>
+  </div>
+  <div id="library" hidden>
+    <section class="panel" aria-labelledby="libraryTitle">
+      <div class="heading">
+        <h1 id="libraryTitle">Voice library</h1>
+        <div class="actions">
+          <input id="recipeFile" type="file" hidden accept=".json,application/json">
+          <button id="openRecipe">Open recipe…</button>
+          <a href="#design">+ Design a voice</a>
+        </div>
+      </div>
+      <p class="hint">Load a voice into the designer to audition it or save a variation. Auto-casting applies to new characters only.</p>
+      <p class="hint">Recipes carry the controls and source names. Install the same source voices before opening a recipe on another machine.</p>
+      <p class="hint" id="libraryNote" role="status"></p>
+      <div id="installed"></div>
+    </section>
+    <section class="panel" aria-labelledby="importTitle">
+      <h2 id="importTitle">Add voice file</h2>
+      <p class="hint">Import a Kokoro pack. Verification plays a test line on the HoyoVoice machine. Leave the picker empty to enter a local path.</p>
+      <form id="import">
+        <label>Voice pack<input type="file" id="file" accept=".pt,.pth,.safetensors,.npy,.npz,.bin"></label>
+        <label>Name (optional)<input id="importName" maxlength="48" autocomplete="off"></label>
+        <label>Key (multi-voice packs)<input id="key" autocomplete="off"></label>
+        <button class="primary">Add &amp; verify</button>
+      </form>
+      <p class="hint" role="status" id="importNote"></p>
+    </section>
+    <section class="panel" aria-labelledby="testTitle">
+      <h2 id="testTitle">Test on HoyoVoice</h2>
+      <form id="test">
+        <label>Voice<select id="testVoice"></select></label>
+        <label class="grow">Test line<input id="testLine" required placeholder="Type a line to play on the selected game output"></label>
+        <button>Speak</button>
+      </form>
+      <p id="testNote" class="hint" role="status"></p>
+    </section>
+  </div>
+</main>
+</body>
+</html>

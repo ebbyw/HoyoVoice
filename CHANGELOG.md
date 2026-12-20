@@ -9,6 +9,23 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Design and audition voices before changing the cast.** In one local
+  cast, 122 characters shared 34 voices while ten installed voices sat
+  unused. The studio brings those voices into the same mixer as the
+  built-ins, with eight starting recipes and independent pitch, formant,
+  speed, tone, resonance, saturation and effect controls. Compare four
+  takes on a recent line in the browser without interrupting playback or
+  adding clips to a recording. Saved designs can join either auto-cast
+  pool by choice. The Library can also move a recipe between machines
+  without distributing voice files.
+
+  A two-semitone lift took a 175 Hz tone to 196.5 Hz at the original
+  duration. On one Apple Silicon Mac the processing added 16–22 ms across
+  five three-to-four-second Kokoro samples. A deterministic engine matched
+  the saved voice to its audition within one 16-bit sample step, including
+  an unchanged recorded stage direction. Real Kokoro takes vary slightly
+  between renders, so the studio caches recent takes for repeat listening.
+
 - **Export and import a cast from the dashboard.** Moving the whole
   `voices.json` between machines also moved the capture devices and recording
   directory. The cast file keeps the defaults, speeds, auto-cast labels and
