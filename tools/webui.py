@@ -4,6 +4,7 @@ Log (with voice used + screenshot hover-previews), casting with instant
 re-read and per-character mute, pause/resume, test speech, analytics.
 """
 import functools
+import json
 import logging
 import math
 import os
@@ -15,11 +16,13 @@ import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import Future, TimeoutError
 from datetime import datetime
 from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+from cast_list import export_cast, parse_cast
 from profiles import PROFILES, profile_choices
 
 VERSION = "0.13.0"  # x-release-please-version
@@ -166,6 +169,15 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       <button onclick="addChar()">Add</button>
     </div>
     <div style="margin-top:8px">
+      <a class="pill" href="/api/cast/export" download>⤓ Export cast</a>
+      <select id="castMode" aria-label="Cast import mode">
+        <option value="merge">Merge</option><option value="replace">Replace all</option>
+      </select>
+      <input hidden type="file" id="castFile" accept=".json,application/json" onchange="importCast(this)">
+      <button id="castImport" onclick="document.getElementById('castFile').click()">Import cast…</button>
+      <div id="castResult" class="muted" role="status"></div>
+    </div>
+    <div style="margin-top:8px">
       <span class="muted">Test TTS</span>
       <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
       <select id="sayVoice"></select>
@@ -241,6 +253,25 @@ function toggleLog(){hidden=!hidden;document.getElementById('log').classList.tog
   document.getElementById('toggleLog').textContent=hidden?'Show':'Hide';}
 function say(){post('/api/say',{text:document.getElementById('sayText').value,
   voice:document.getElementById('sayVoice').value});}
+async function importCast(input){
+  const file=input.files[0], mode=document.getElementById('castMode').value;
+  input.value='';
+  if(!file)return;
+  document.getElementById('castMode').value='merge';
+  const status=document.getElementById('castResult'), button=document.getElementById('castImport');
+  const action=mode==='replace'?'Replace the entire cast and defaults? Local-only assignments will be removed.':
+    'Merge into this cast? Imported assignments, mute/always choices and defaults win. Other characters stay.';
+  if(!confirm(file.name+' — '+action))return;
+  button.disabled=true;
+  status.textContent='Importing…';
+  try{
+    const response=await fetch('/api/cast/import?mode='+mode,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:file});
+    const result=await response.json();
+    status.textContent=result.ok?'Cast saved · '+result.count+' assigned characters':result.error;
+  }catch(e){status.textContent='Could not confirm import. Check the dashboard connection and cast.';}
+  finally{button.disabled=false;}
+}
 function addChar(){const n=document.getElementById('newChar').value.trim();
   if(!n) return;
   post('/api/assign',{character:n,voice:document.getElementById('newVoice').value});
@@ -876,6 +907,37 @@ def start_webui(shared, port=DASHBOARD_PORT):
         if v in shared["voices"].get("custom_voices", {}):
             shared["commands"].put(("delvoice", v))
         return jsonify(ok=True)
+
+    @app.get("/api/cast/export")
+    def download_cast():
+        body = json.dumps(export_cast(shared["voices"].copy()), indent=2, ensure_ascii=False)
+        return Response(body, mimetype="application/json", headers={
+            "Content-Disposition": 'attachment; filename="hoyovoice-cast.json"',
+            "Cache-Control": "no-store"})
+
+    @app.post("/api/cast/import")
+    def upload_cast():
+        mode = request.args.get("mode", "merge")
+        if mode not in ("merge", "replace") or not request.is_json:
+            return jsonify(ok=False, error="Invalid cast import request."), 400
+        limit = 2 << 20
+        raw = request.stream.read(limit + 1)
+        if len(raw) > limit:
+            return jsonify(ok=False, error="Cast file exceeds 2 MiB."), 413
+        try:
+            incoming = parse_cast(raw)
+            result = Future()
+            shared["commands"].put(("importcast", incoming, mode, result))
+            count = result.result(timeout=15)
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        except TimeoutError:
+            if result.cancel():
+                return jsonify(ok=False, error="App busy. Import cancelled, try again."), 503
+            return jsonify(ok=False, error="Still saving. Check the cast before retrying."), 503
+        except OSError:
+            return jsonify(ok=False, error="Could not save voices.json. Cast unchanged."), 500
+        return jsonify(ok=True, count=count)
 
     @app.post("/api/default")
     def set_default():

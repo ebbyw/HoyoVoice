@@ -202,6 +202,12 @@ Casting is per character, and every character is one entry in `voices.json`. The
 
 **From the dashboard (do it this way).** A character appears in **Casting** the moment OCR reads their nameplate, already auto-cast with a distinct voice from a gender-guessed pool and marked `(auto)`. Pick a different voice from their dropdown and they are re-cast immediately — HoyoVoice re-reads their last line in the new voice so you can audition it in context. To cast someone before they first speak, type their **exact** nameplate spelling into **Add cast**, choose a voice, and hit Add; matching is fuzzy to ~80%, so near-misses still land, but a wrong name silently creates a second character. The **muted** checkbox means *never speak for this character* — use it for characters whose real VO the detector can't hear. The **always** checkbox is its opposite: *speak every line of theirs*, with no voiced/unvoiced check and no cutting off mid-line when the game seems to start talking. Use it for a character the game never voices whose lines keep being skipped or cut short because music or ambience reads as speech. A character can't have both, so ticking one clears the other. ✕ deletes an entry, including bogus ones OCR invented. The **Test TTS** box speaks any text in any voice, which is the fastest way to compare candidates before assigning one.
 
+**Moving a cast between machines.** Under **Casting**, **Export cast** downloads the whole list as `hoyovoice-cast.json`, even when the search box filters the table. It includes voice assignments, speeds, auto-cast labels, muted and always-read names, and the three defaults. Device settings, pronunciations and voice packs stay on this machine.
+
+On the other machine, choose **Import cast…** and select the JSON file. **Merge** keeps local-only characters. Imported assignments and checkbox choices win for matching names, and the three defaults come from the file. **Replace all** restores the exported list exactly, removing local-only assignments and checkbox choices. Export a backup first if you want to switch back. Both modes ask for confirmation and apply immediately without auditioning each character.
+
+Install any custom voices under the same IDs first. A missing voice, conflicting checkboxes or an invalid file leaves the whole cast unchanged. Imports accept files up to 2 MiB and speeds from 0.5 to 2.
+
 **By hand, in `voices.json`.** Same thing, plus `speed` (1.0 is normal; ~0.85–1.15 is the useful range before it sounds processed):
 
 ```jsonc

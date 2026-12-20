@@ -9,6 +9,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Export and import a cast from the dashboard.** Moving the whole
+  `voices.json` between machines also moved the capture devices and recording
+  directory. The cast file keeps the defaults, speeds, auto-cast labels and
+  both checkbox lists, even for names without an assignment. Merge keeps
+  local-only characters and Replace all restores a snapshot. A round trip
+  covered 122 assignments. Tests also verified that a missing pack or a
+  failed disk write leaves the previous cast in memory and on disk.
+
 - **An "always" box in Casting, the opposite of "muted".** Muted says never
   speak for a character; there was no way to say the reverse — read every
   line of theirs, whatever the detector hears. `settings.gate_prior:
