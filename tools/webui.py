@@ -22,7 +22,7 @@ from pathlib import Path
 
 from flask import Flask, Response, jsonify, request, send_from_directory
 
-from cast_list import export_cast, parse_cast
+from cast_list import Conflicts, export_cast, parse_request
 from profiles import PROFILES, profile_choices
 
 VERSION = "0.13.0"  # x-release-please-version
@@ -135,6 +135,14 @@ a.btn:hover{border-color:#7ec97e}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
 .castwrap{max-height:280px;overflow-y:auto;border:1px solid #26272e;border-radius:8px}
 .castwrap table{margin:0}
+#castDialog{background:#14151a;color:inherit;border:1px solid #454854;border-radius:12px;width:min(720px,85vw)}
+#castDialog::backdrop{background:#000a}
+#castDialog label{display:block;padding:7px;border:1px solid #454854;border-radius:6px;cursor:pointer}
+#castDialog label:has(:checked){background:#20384f;border-color:#8ab4f8}
+#castDialog th,#castDialog td{vertical-align:middle;overflow-wrap:anywhere}
+#castDialog thead th{position:sticky;top:0;background:#14151a}
+#castDialog footer{display:flex;gap:8px;align-items:center;margin-top:12px}
+#castDialog button:disabled{opacity:.45;cursor:default}
 #recordings{max-height:110px;overflow-y:auto;border:1px solid #26272e;border-radius:8px;padding:6px}
 #recordings .pill{display:block;margin:2px 0;width:fit-content}
 .shot{position:relative;text-decoration:none}
@@ -175,6 +183,21 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
       </select>
       <input hidden type="file" id="castFile" accept=".json,application/json" onchange="importCast(this)">
       <button id="castImport" onclick="document.getElementById('castFile').click()">Import cast…</button>
+      <dialog id="castDialog" aria-labelledby="castTitle">
+        <form method="dialog">
+          <h1 id="castTitle">Resolve cast conflicts</h1>
+          <p id="castPrompt"></p>
+          <div style="max-height:55vh;overflow:auto">
+            <table style="table-layout:fixed"><thead><tr><th>Entry</th><th>Keep local</th><th>Use file</th></tr></thead>
+              <tbody id="castChoices"></tbody>
+            </table>
+          </div>
+          <footer><span id="castProgress" style="flex:1" aria-live="polite"></span>
+            <button value="cancel" formnovalidate>Cancel</button>
+            <button value="apply" disabled>Apply import</button>
+          </footer>
+        </form>
+      </dialog>
       <div id="castResult" class="muted" role="status"></div>
     </div>
     <div style="margin-top:8px">
@@ -253,22 +276,67 @@ function toggleLog(){hidden=!hidden;document.getElementById('log').classList.tog
   document.getElementById('toggleLog').textContent=hidden?'Show':'Hide';}
 function say(){post('/api/say',{text:document.getElementById('sayText').value,
   voice:document.getElementById('sayVoice').value});}
+function resolveCast(rows,changed){
+  const dialog=document.getElementById('castDialog'), body=document.getElementById('castChoices');
+  const apply=dialog.querySelector('[value=apply]'), choices=Array(rows.length).fill(null);
+  document.getElementById('castPrompt').textContent=(changed?'The cast changed. Review again. ':'')+
+    (rows.length?'Choose one version for each entry.':'No conflicts remain. Apply this import?');
+  body.replaceChildren();
+  function update(){
+    const left=choices.filter(x=>!x).length;
+    apply.disabled=left>0;
+    document.getElementById('castProgress').textContent=left?left+' left to resolve':'Ready to import';
+  }
+  rows.forEach(([kind,name,local,file],i)=>{
+    const tr=body.insertRow(), title=document.createElement('th');
+    title.scope='row';
+    title.textContent=kind==='default'?name+' (default)':name;
+    tr.append(title);
+    [local,file].forEach((entry,j)=>{
+      const label=document.createElement('label'), radio=document.createElement('input');
+      radio.type='radio'; radio.name='entry'+i;
+      const text=[entry.voice||'Unassigned'];
+      if(kind==='character'){
+        if(entry.voice)text.push(entry.speed+'×',entry.auto?'auto':'manual');
+        text.push(entry.flag==='always_read'?'always':entry.flag==='always_voiced'?'muted':'normal');
+      }
+      radio.onchange=()=>{choices[i]=j?'file':'local';update();};
+      label.append(radio,' '+text.join(' · '));
+      tr.insertCell().append(label);
+    });
+  });
+  update();
+  dialog.returnValue='';
+  return new Promise(resolve=>{
+    dialog.onclose=()=>resolve(dialog.returnValue==='apply'?choices:null);
+    dialog.showModal();
+  });
+}
 async function importCast(input){
   const file=input.files[0], mode=document.getElementById('castMode').value;
   input.value='';
   if(!file)return;
   document.getElementById('castMode').value='merge';
   const status=document.getElementById('castResult'), button=document.getElementById('castImport');
-  const action=mode==='replace'?'Replace the entire cast and defaults? Local-only assignments will be removed.':
-    'Merge into this cast? Imported assignments, mute/always choices and defaults win. Other characters stay.';
+  const action=mode==='replace'?'Replace this cast? Local-only entries will be removed. You can review conflicts first.':
+    'Merge into this cast? Local-only entries stay. You can review conflicts first.';
   if(!confirm(file.name+' — '+action))return;
   button.disabled=true;
   status.textContent='Importing…';
   try{
-    const response=await fetch('/api/cast/import?mode='+mode,{
-      method:'POST',headers:{'Content-Type':'application/json'},body:file});
-    const result=await response.json();
-    status.textContent=result.ok?'Cast saved · '+result.count+' assigned characters':result.error;
+    let body=file;
+    while(true){
+      const response=await fetch('/api/cast/import?mode='+mode,{
+        method:'POST',headers:{'Content-Type':'application/json'},body});
+      const result=await response.json();
+      if(response.status!==409){
+        status.textContent=result.ok?'Cast saved · '+result.count+' assigned characters':result.error;
+        break;
+      }
+      const choices=await resolveCast(result.conflicts,body!==file);
+      if(!choices){status.textContent='Import cancelled.';break;}
+      body=JSON.stringify({cast:JSON.parse(await file.text()),review:{token:result.token,choices}});
+    }
   }catch(e){status.textContent='Could not confirm import. Check the dashboard connection and cast.';}
   finally{button.disabled=false;}
 }
@@ -925,10 +993,13 @@ def start_webui(shared, port=DASHBOARD_PORT):
         if len(raw) > limit:
             return jsonify(ok=False, error="Cast file exceeds 2 MiB."), 413
         try:
-            incoming = parse_cast(raw)
+            incoming, review = parse_request(raw)
             result = Future()
-            shared["commands"].put(("importcast", incoming, mode, result))
+            shared["commands"].put(("importcast", incoming, mode, review, result))
             count = result.result(timeout=15)
+        except Conflicts as exc:
+            rows, token = exc.args
+            return jsonify(ok=False, conflicts=rows, token=token), 409
         except ValueError as exc:
             return jsonify(ok=False, error=str(exc)), 400
         except TimeoutError:

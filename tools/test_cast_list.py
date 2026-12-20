@@ -46,8 +46,30 @@ def main():
                       always_voiced=["Local", "姫子"], always_read=["March"])
         voices["defaults"]["male"] = "am_adam"
         settings = voices["settings"].copy()
-        assert upload(data).get_json()["count"] == 3
-        assert voices["always_voiced"] == ["Local", "Unassigned"]
+        before = live.VOICES_PATH.read_bytes()
+        preview = upload(data)
+        assert preview.status_code == 409
+        assert live.VOICES_PATH.read_bytes() == before and "Unassigned" not in voices["always_voiced"]
+        rows = preview.get_json()["conflicts"]
+        assert {row[1] for row in rows} == {"male", "March", "姫子"}
+        review = {"token": preview.get_json()["token"], "choices": []}
+        payload = {"cast": data, "review": review}
+        assert upload(payload).status_code == 409
+        review["choices"] = ["file" if row[1] == "March" else "local" for row in rows]
+        voices["characters"]["姫子"]["voice"] = "af_bella"
+        assert upload(payload).status_code == 409
+        assert live.VOICES_PATH.read_bytes() == before
+        voices["characters"]["姫子"]["voice"] = "af_sky"
+        assert upload(payload).get_json()["count"] == 3
+        assert voices["characters"]["姫子"] == {"voice": "af_sky"}
+        assert voices["defaults"]["male"] == "am_adam"
+        assert voices["always_voiced"] == ["Local", "姫子", "Unassigned"]
+        assert voices["always_read"] == []
+        preview = upload(data, "replace").get_json()
+        review.update(token=preview["token"], choices=["file"] * len(preview["conflicts"]))
+        assert upload(payload, "replace").status_code == 200
+        assert upload(data).status_code == 200
+        assert voices["always_voiced"] == ["Unassigned"]
         assert voices["always_read"] == ["姫子"]
         assert live.lexicon_stale["flag"]
         assert upload(data, "replace").status_code == 200
@@ -58,10 +80,10 @@ def main():
 
         for bad in [dict(settings={}), dict(always_read=["Unassigned"]),
                     dict(characters={"X": {"voice": "af_sky", "speed": True}}),
-                    dict(characters={"X": {"voice": "cu_missing"}})]:
+                    dict(characters={**data["characters"], "X": {"voice": "cu_missing"}})]:
             assert upload({**data, **bad}, "replace").status_code == 400
         with patch("os.replace", side_effect=OSError("disk full")):
-            assert upload({**data, "characters": {}}, "replace").status_code == 500
+            assert upload({**data, "characters": {}, "always_read": []}, "replace").status_code == 500
         assert live.VOICES_PATH.read_bytes() == saved and voices == json.loads(saved)
         print("ok    cast download, merge, replace, validation and failed save")
 
