@@ -146,6 +146,37 @@ def test_dialogue_and_articles_are_page_none():
     assert GENSHIN.classify_infoscreen(dialogue) is None
 
 
+# Field overlay measured from rec_20261219_184545 with Vision and RapidOCR.
+CONFIRM = blk("× Confirm", 0.076, 0.87, 0.065)
+CAPTION = [blk("Hold the lever until the light turns green. Keep the dial", 0.275, 0.256, 0.487),
+           blk("inside the marked area until the gate opens all the", 0.248, 0.241, 0.517),
+           blk("way.", 0.216, 0.478, 0.044)]
+
+
+def test_field_tutorial_reads_one_caption_without_hud():
+    hud = [UID, blk("Find a key (0/2)", 0.76, 0.07, 0.19),
+           blk("R2", 0.24, 0.92, 0.02), blk("Chat", 0.06, 0.06, 0.03)]
+    expected = [" ".join(b["text"] for b in CAPTION)]
+    blocks = hud + [CONFIRM] + CAPTION[::-1]
+    assert GENSHIN.classify_infoscreen(blocks) == expected
+    assert GENSHIN.reader_page(blocks) is None
+    split = [blk("the gate opens all the", 0.249, 0.55, 0.208),
+             blk("inside the marked area until", 0.248, 0.241, 0.30)]
+    assert GENSHIN.classify_infoscreen(
+        [CONFIRM, CAPTION[0], CAPTION[2]] + split) == expected
+
+
+def test_field_tutorial_needs_confirm_and_centered_prose_above_dialogue():
+    for blocks in (CAPTION, CAPTION + [dict(CONFIRM, text="Confirm selection")],
+                   CAPTION + [dict(CONFIRM, x=0.45)],
+                   CAPTION + [CONFIRM, blk("Auto", 0.067, 0.83, 0.03)],
+                   [CONFIRM, dict(CAPTION[0], x=0.12)],
+                   [CONFIRM, dict(CAPTION[0], y=0.18)],
+                   [CONFIRM, blk("Inventory", 0.275, 0.45, 0.1)],
+                   [CONFIRM, CAPTION[0], dict(CAPTION[1], y=0.17)]):
+        assert GENSHIN.classify_infoscreen(blocks) is None, blocks
+
+
 if __name__ == "__main__":
     failed = 0
     for name, fn in list(globals().items()):

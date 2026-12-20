@@ -48,7 +48,7 @@ from:
 """
 import re
 
-from .base import Profile, in_region, split_camel
+from .base import Profile, _bounds, in_region, split_camel
 
 
 class Genshin(Profile):
@@ -414,6 +414,14 @@ class Genshin(Profile):
         edge, in reading order. Shared by the readable article and the
         trial-guide panel: both are a prose column that other text sits
         beside, and the left edge is what keeps that text out."""
+        body, n_rows = [], 0
+        for row in self._reading_rows(band):
+            if left_edge[0] <= row[0]["x"] <= left_edge[1]:
+                body.extend(row)
+                n_rows += 1
+        return body, n_rows
+
+    def _reading_rows(self, band):
         band = sorted(band, key=lambda b: -(b["y"] + b["h"] / 2))
         rows, cur, top = [], [], None
         for b in band:
@@ -423,13 +431,8 @@ class Genshin(Profile):
                 rows.append(cur)
                 top = cy
             cur.append(b)
-        body, n_rows = [], 0
         for row in rows:
-            row.sort(key=lambda b: b["x"])
-            if left_edge[0] <= row[0]["x"] <= left_edge[1]:
-                body.extend(row)
-                n_rows += 1
-        return body, n_rows
+            yield sorted(row, key=lambda b: b["x"])
 
     def _is_prose(self, body):
         """Prose, not a stat block: the same guards the narration cards use."""
@@ -499,12 +502,44 @@ class Genshin(Profile):
                 return f"{int(m.group(1))}/{int(m.group(2))}"
         return None
 
+    # rec_20261219_184545: the illustration's caption starts at cy=.273,
+    # then .248 and .216. Dialogue shares Confirm but its prose starts
+    # below .20. Test whole rows so a split caption still centers and a
+    # short last word survives even when it looks like a nameplate.
+    FIELD_CONFIRM = {"x": (0.85, 0.96), "y": (0.05, 0.10)}
+    FIELD_CAPTION = {"x": (0.21, 0.79), "y": (0.15, 0.29)}
+    FIELD_FIRST = {"x": (0.48, 0.52), "y": (0.26, 0.29)}
+    FIELD_ROW = {"x": (0.48, 0.52), "y": (0.15, 0.29)}
+
+    def _field_tutorial(self, conf):
+        if not any(in_region(b, self.FIELD_CONFIRM)
+                   and self._is_hint(b["text"], ("confirm",)) for b in conf):
+            return None
+        if any(b["y"] < 0.10 and self._CHROME.match(b["text"].strip())
+               for b in conf):
+            return None
+        band = [b for b in conf if in_region(b, self.FIELD_CAPTION)]
+        rows = [_bounds(row) for row in self._reading_rows(band)]
+        if not rows or not in_region(rows[0], self.FIELD_FIRST):
+            return None
+        if any(not in_region(b, self.FIELD_ROW) for b in rows[1:]):
+            return None
+        # Measured pitch .025–.032. A gap of a row could join a
+        # centered label to the dialogue beneath it.
+        centers = [b["y"] + b["h"] / 2 for b in rows]
+        if any(a - b > 0.04 for a, b in zip(centers, centers[1:])):
+            return None
+        if not self._is_prose(rows):
+            return None
+        return [" ".join(b["text"].strip() for b in rows)]
+
     def classify_infoscreen(self, blocks):
-        """The trial guide's title and visible body rows, or None."""
+        """Read a trial guide or the caption under a field tutorial."""
         if "infoscreen" not in self.SCREENS:
             return None
-        if self._tutorial_pager(self.confident(blocks)) is None:
-            return None
+        conf = self.confident(blocks)
+        if self._tutorial_pager(conf) is None:
+            return self._field_tutorial(conf)
         pool = [b for b in blocks
                 if b["confidence"] >= self.READABLE_MIN_CONF
                 and b["text"].strip() not in self.IGNORE]

@@ -9,6 +9,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Genshin field tutorials.** The narrator reads the caption beneath the
+  illustration as one passage, including a final word on a line of its own.
+  The monitoring-device recording had zero speech clips. Confirm also appears
+  in dialogue, so the reader checks that the caption starts above the
+  dialogue rows and stays centered. Replay queued one reading in nine seconds,
+  and RapidOCR returned the same complete passage on all nine sampled frames.
+
 - **Design and audition voices before changing the cast.** In one local
   cast, 122 characters shared 34 voices while ten installed voices sat
   unused. The studio brings those voices into the same mixer as the
