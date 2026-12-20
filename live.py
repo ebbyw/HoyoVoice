@@ -957,6 +957,18 @@ def speculate_synth(speaker):
     return not usually_voiced(speaker)
 
 
+def always_read(speaker):
+    """True if the dashboard's "always" box is ticked for this speaker:
+    read every line of theirs, whatever the VAD hears, and never yield.
+
+    The opposite of the muted list (voices.json `always_voiced`, named for
+    the game always voicing them), and stronger than gate_prior "unvoiced",
+    which still skips a line on sustained speech. For a character whose
+    lines the gate keeps eating — usually music or ambience under a scene
+    the game never voices — where a talk-over is the cheaper mistake."""
+    return bool(speaker) and speaker in VOICES.get("always_read", [])
+
+
 def never_voiced(speaker):
     """True once a speaker has a consistent record of the game NOT voicing
     them — every line so far has been ours to read.
@@ -1909,7 +1921,8 @@ def normalize_speaker(speaker):
     speaker = canonical_quotes(speaker)
     quoted = len(speaker) >= 2 and speaker[0] == '"' and speaker[-1] == '"'
     known = [k for k in (list(VOICES["characters"].keys()) + ["Narrator"]
-                         + VOICES.get("always_voiced", []))
+                         + VOICES.get("always_voiced", [])
+                         + VOICES.get("always_read", []))
              if (k.startswith('"') and k.endswith('"')) == quoted]
     m = difflib.get_close_matches(speaker, known, n=1, cutoff=0.8)
     if m:
@@ -2647,8 +2660,24 @@ def handle_commands(speech, recent_lines):
                 av.append(char)
             if not muted and char in av:
                 av.remove(char)
+            # muted and always-read are opposites: ticking one clears
+            # the other, here rather than only in the dashboard, so a
+            # stale page can't leave a character in both lists
+            if muted and char in VOICES.get("always_read", []):
+                VOICES["always_read"].remove(char)
             save_voices()
             print(f"[mute] {char} = {muted}", flush=True)
+        elif cmd[0] == "always":
+            _, char, on = cmd
+            ar = VOICES.setdefault("always_read", [])
+            if on and char not in ar:
+                ar.append(char)
+            if not on and char in ar:
+                ar.remove(char)
+            if on and char in VOICES.get("always_voiced", []):
+                VOICES["always_voiced"].remove(char)
+            save_voices()
+            print(f"[always read] {char} = {on}", flush=True)
         elif cmd[0] == "record":
             record_request["want"] = cmd[1]
         elif cmd[0] == "screenshot":
@@ -2668,8 +2697,9 @@ def handle_commands(speech, recent_lines):
         elif cmd[0] == "delete":
             char = cmd[1]
             VOICES["characters"].pop(char, None)
-            if char in VOICES.get("always_voiced", []):
-                VOICES["always_voiced"].remove(char)
+            for lst in ("always_voiced", "always_read"):
+                if char in VOICES.get(lst, []):
+                    VOICES[lst].remove(char)
             unknown_speakers.discard(char)
             save_voices()
             if UNKNOWN_LOG.exists():
@@ -2984,10 +3014,11 @@ def main():
         Serialized with Speech._play_lock so the 50ms watcher thread and the
         main loop can never race play()/stop()."""
         with speech._play_lock:
-            if not (speech.playing and speech.t_play
-                    and not speech.qr_playing and LATE_YIELD):
-                return
             spk = yield_state["speaker"]
+            if not (speech.playing and speech.t_play
+                    and not speech.qr_playing and LATE_YIELD
+                    and not always_read(spk)):
+                return
             yield_soft = usually_voiced(spk) if spk else False
             yield_firm = bool(not yield_soft and spk and never_voiced(spk))
             t_play = speech.t_play
@@ -3807,7 +3838,8 @@ def main():
                 spk = normalize_speaker(state["speaker"])
                 known = (spk in VOICES["characters"]
                          or (spk or "").lower() == "narrator"
-                         or spk in VOICES.get("always_voiced", []))
+                         or spk in VOICES.get("always_voiced", [])
+                         or spk in VOICES.get("always_read", []))
                 if not known and not screens.trusts_dialogue(blocks):
                     # a comms message floats over the live HUD with no
                     # chrome at all — its left-anchored plate geometry is
@@ -4094,12 +4126,13 @@ def main():
             # before that belongs to the PREVIOUS line's VO, not this one
             gate_since = max(t_stable - VAD_LOOKBACK,
                              candidate_t0 - VAD_LINE_MARGIN)
-            voiced = is_voiced(gate_since, soft)
-            deadline = t_stable + VAD_WAIT
+            forced = always_read(state["speaker"])
+            voiced = False if forced else is_voiced(gate_since, soft)
+            deadline = t_stable + (0 if forced else VAD_WAIT)
             while not voiced and time.monotonic() < deadline:
                 time.sleep(0.05)
                 voiced = is_voiced(gate_since, soft)
-            if not voiced:
+            if not voiced and not forced:
                 quiet_deadline = time.monotonic() + 2.5
                 while time.monotonic() < quiet_deadline:
                     if speech_hits(time.monotonic() - 0.4, threshold=0.25) == 0:
@@ -4129,7 +4162,7 @@ def main():
             # which is the exact case this layer exists for.
             cut = decisive_cut(state["speaker"])
             decisive = mid_up - side_up >= cut
-            if (not voiced
+            if (not voiced and not forced
                     and not continues_spoken_line(
                         ext_base, yield_state["last_spoken_norm"])
                     and center_energy_voiced(mid_up, side_up, vad_peak, cut)):
@@ -4161,7 +4194,10 @@ def main():
                 wait_until = time.monotonic() + 15
                 while speech.playing and time.monotonic() < wait_until:
                     time.sleep(0.05)
-            record_voiced(state["speaker"], voiced)
+            if not forced:
+                # a forced read says nothing about whether the game voiced
+                # the line, so it must not move the speaker's record
+                record_voiced(state["speaker"], voiced)
             if voiced:
                 stats["skipped_voiced"] += 1
                 skip_label = ("skipped (voiced — soft gate)" if soft
@@ -4202,6 +4238,7 @@ def main():
             tag = "" if screen_kind == "spoken" else f"{screen_kind}: "
             said = tts_text(speak_text)
             print(f"[{tag}{state['speaker'] or 'Narrator'} → {voice} ×{speed} "
+                  f"{'always-read ' if forced else ''}"
                   f"gate={gate_max:.2f} mid+{mid_up:.1f} side+{side_up:.1f}] "
                   f"{speak_text}"
                   + (f"\n  ↳ synth heard: {said}" if said != speak_text else ""),

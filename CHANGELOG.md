@@ -9,6 +9,21 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **An "always" box in Casting, the opposite of "muted".** Muted says never
+  speak for a character; there was no way to say the reverse — read every
+  line of theirs, whatever the detector hears. `settings.gate_prior:
+  "unvoiced"` came closest, but it only makes a mid-line cut need sustained
+  speech: a line that opens over music or ambience the VAD scores as speech
+  is still skipped as voiced. A ticked character (`always_read` in
+  voices.json) now goes past the VAD gate, the centre-energy layer and the
+  late yield, and their forced reads are kept out of the voiced/unvoiced
+  record, since a read we didn't gate is no evidence either way. The two
+  boxes are exclusive, enforced in live.py as well as the page, so a stale
+  dashboard tab can't leave a character in both lists; ticking one clears
+  the other. Dedupe still applies — "always" overrides the voiced check,
+  not the repeat check. Verified in the dashboard against the real command
+  handler, both directions; not yet exercised in a live session.
+
 - **Auto-casting reads a title or role word on the nameplate before guessing
   from the name's ending.** "Aunt LePuy" was auto-cast `am_liam`: no table
   lists her, and the last-resort guess calls anything not ending in a
