@@ -15,8 +15,8 @@ repo, in whichever format that repo happened to use:
 All four are read here with numpy alone. The .pt reader is deliberately not
 torch: this project has no torch dependency (the VAD is onnx for the same
 reason), and pulling in ~200 MB of it to read 522 KB of floats would be a
-bad trade. It is a restricted unpickler — it will build tensors and nothing
-else, so a hostile .pt cannot execute code through it.
+bad trade. It uses a restricted unpickler for tensor metadata. Import
+only files from a source you trust.
 
 Everything is normalized and written back out as .safetensors under one
 key, "voice", because that is the one format both runtimes can consume:
@@ -25,6 +25,7 @@ the parser below covers Windows, where safetensors isn't installed.
 """
 import io
 import json
+import math
 import pickle
 import re
 import struct
@@ -34,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 SHAPE = (510, 1, 256)      # what Kokoro indexes; both runtimes assume it
+VOICE_SHAPES = (SHAPE, (SHAPE[0], SHAPE[2]), (1, SHAPE[0], SHAPE[2]))
 MAX_BYTES = 64 << 20       # a voice is ~0.5 MB; anything huge is a wrong file
 
 # torch storage classes → numpy dtypes. Only what a voice pack can plausibly
@@ -66,21 +68,49 @@ def _check_archive_limits(zf, path):
                 f"{Path(path).name} expands to more than {MAX_BYTES // (1 << 20)} "
                 "MB, so it is not a safe voice pack")
 
-def read_pt(path):
+
+def _voice_shape(shape):
+    shape = tuple(shape)
+    if any(type(n) is not int for n in shape) or shape not in VOICE_SHAPES:
+        raise VoiceError(f"voice data is shaped {shape}, but Kokoro needs {SHAPE}")
+    return shape
+
+
+def _tensor_view(raw, dtype, offset, size, stride):
+    """Validate the layout against the actual storage before making a copy."""
+    size = _voice_shape(size)
+    dtype = np.dtype(dtype)
+    if (len(stride) != len(size)
+            or any(type(n) is not int or n < 0 for n in (offset, *stride))):
+        raise VoiceError("invalid voice tensor layout")
+    end = offset + 1 + sum((n - 1) * step for n, step in zip(size, stride))
+    if end * dtype.itemsize > len(raw):
+        raise VoiceError("voice tensor exceeds the available storage")
+    # ndarray checks the buffer too. Strides in a torch archive count
+    # elements, whereas NumPy expects bytes.
+    return np.ndarray(size, dtype=dtype, buffer=raw, offset=offset * dtype.itemsize,
+                      strides=tuple(s * dtype.itemsize for s in stride)).copy()
+
+
+def read_pt(path, key=None):
     """A torch .pt voice pack, without torch.
 
     The file is a zip: `<name>/data.pkl` is a pickle whose tensors are
     persistent ids pointing at raw storage blobs under `<name>/data/`. The
-    unpickler below resolves exactly two things — a storage id, and a call
-    to torch's tensor rebuilder — and refuses every other global, so no
-    code from the file is ever imported or run.
+    restricted reader accepts the storage tags and rebuild functions used
+    by a voice pack. Arbitrary Python imports are refused.
     """
     try:
-        zf = zipfile.ZipFile(path)
-        _check_archive_limits(zf, path)
-        pkl = next(n for n in zf.namelist() if n.endswith("data.pkl"))
+        with zipfile.ZipFile(path) as zf:
+            _check_archive_limits(zf, path)
+            pkl = next(n for n in zf.namelist() if n.endswith("data.pkl"))
+            return _read_pt_archive(zf, pkl, path, key)
     except (zipfile.BadZipFile, StopIteration) as exc:
         raise VoiceError(f"not a readable .pt file ({exc})") from exc
+
+
+def _read_pt_archive(zf, pkl, path, key):
+    remaining = MAX_BYTES
     prefix = pkl[: -len("data.pkl")]
 
     class Storage:
@@ -88,21 +118,21 @@ def read_pt(path):
             self.key, self.dtype = key, dtype
 
     def rebuild(storage, offset, size, stride, *_rest):
+        nonlocal remaining
+        if not isinstance(storage, Storage):
+            raise VoiceError("invalid voice tensor storage")
+        remaining -= math.prod(SHAPE) * np.dtype(storage.dtype).itemsize
+        if remaining < 0:
+            raise VoiceError("too many voice tensors in this file")
         raw = zf.read(f"{prefix}data/{storage.key}")
-        flat = np.frombuffer(raw, dtype=storage.dtype)
-        n = int(np.prod(size)) if len(size) else 1
-        flat = flat[offset:offset + n]
-        # a tensor carries its own strides; honour them rather than assume
-        # the storage is laid out contiguously in the order we want
-        return np.lib.stride_tricks.as_strided(
-            flat, shape=tuple(size),
-            strides=tuple(s * flat.itemsize for s in stride)).copy()
+        return _tensor_view(raw, storage.dtype, offset, size, stride)
 
     class Restricted(pickle.Unpickler):
         def find_class(self, module, name):
-            if name in ("_rebuild_tensor_v2", "_rebuild_tensor"):
+            if module == "torch._utils" and name in (
+                    "_rebuild_tensor_v2", "_rebuild_tensor"):
                 return rebuild
-            if name in _TORCH_DTYPES:
+            if module == "torch" and name in _TORCH_DTYPES:
                 return name                     # storage class, used as a tag
             if (module, name) == ("collections", "OrderedDict"):
                 return dict
@@ -111,7 +141,8 @@ def read_pt(path):
                 "voice pack — refusing to unpickle it")
 
         def persistent_load(self, pid):
-            if not (isinstance(pid, tuple) and pid[0] == "storage"):
+            if not (isinstance(pid, tuple) and len(pid) >= 3
+                    and pid[0] == "storage" and pid[1] in _TORCH_DTYPES):
                 raise VoiceError("unexpected data in .pt")
             return Storage(pid[2], _TORCH_DTYPES[pid[1]])
 
@@ -121,7 +152,10 @@ def read_pt(path):
         raise
     except Exception as exc:                    # malformed pickle, short read
         raise VoiceError(f"could not read this .pt ({exc})") from exc
-    return _single(obj, path)
+    arr = _single(obj, path, key)
+    if not isinstance(arr, np.ndarray):
+        raise VoiceError("expected a voice tensor")
+    return arr
 
 
 _ST_DTYPES = {"F32": "<f4", "F16": "<f2", "F64": "<f8", "BF16": "<u2"}
@@ -139,39 +173,56 @@ def read_safetensors(path, key=None):
         header = json.loads(raw[8:8 + n])
     except (struct.error, ValueError, json.JSONDecodeError) as exc:
         raise VoiceError(f"not a readable .safetensors file ({exc})") from exc
-    header.pop("__metadata__", None)
-    tensors = {}
-    for name, meta in header.items():
-        dtype = _ST_DTYPES.get(meta.get("dtype"))
-        if dtype is None:
-            continue
+    try:
+        tensors = {name: meta for name, meta in header.items()
+                   if name != "__metadata__" and meta.get("dtype") in _ST_DTYPES}
+        meta = _single(tensors, path, key, prefer="voice")
+        dtype = np.dtype(_ST_DTYPES[meta["dtype"]])
+        shape = _voice_shape(meta["shape"])
         a, b = meta["data_offsets"]
-        buf = raw[8 + n + a: 8 + n + b]
-        tensors[name] = np.frombuffer(buf, dtype=dtype).reshape(meta["shape"])
-    return _single(tensors, path, key, prefer="voice")
+        if (type(a) is not int or type(b) is not int or a < 0
+                or b - a != math.prod(shape) * dtype.itemsize or b > len(raw) - 8 - n):
+            raise VoiceError("incorrect voice tensor offsets")
+        return np.frombuffer(raw, dtype=dtype, offset=8 + n + a,
+                             count=math.prod(shape)).reshape(shape)
+    except VoiceError:
+        raise
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise VoiceError(f"invalid safetensors metadata ({exc})") from exc
 
 
 def read_npz(path, key=None):
-    if zipfile.is_zipfile(path):
-        try:
+    try:
+        if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as zf:
                 _check_archive_limits(zf, path)
-        except (zipfile.BadZipFile, OSError) as exc:
-            raise VoiceError(f"not a readable numpy file ({exc})") from exc
-    try:
-        obj = np.load(path, allow_pickle=False)
-    except (ValueError, OSError) as exc:
-        # numpy's own message here recommends allow_pickle=True, which is
-        # advice this app will not take — a .npy holding pickled objects is
-        # a file we decline to execute, not a loading option
-        if "pickle" in str(exc):
-            raise VoiceError(
-                "that numpy file holds pickled objects rather than a plain "
-                "array, so it isn't a voice pack") from exc
+                members = {n.removesuffix(".npy"): n for n in zf.namelist()
+                           if n.endswith(".npy")}
+                data = zf.read(_single(members, path, key))
+        else:
+            data = Path(path).read_bytes()
+        # Read the header before allocating. Even a tiny file may declare
+        # a very large shape, and a multi-voice pack needs only one member.
+        fh = io.BytesIO(data)
+        fmt = np.lib.format
+        version = fmt.read_magic(fh)
+        if version == (1, 0):
+            shape, fortran, dtype = fmt.read_array_header_1_0(fh)
+        elif version in ((2, 0), (3, 0)):
+            shape, fortran, dtype = fmt.read_array_header_2_0(fh)
+        else:
+            raise VoiceError("unsupported numpy format")
+        if dtype.hasobject:
+            raise VoiceError("that numpy file holds pickled objects")
+        shape = _voice_shape(shape)
+        if len(data) - fh.tell() != math.prod(shape) * dtype.itemsize:
+            raise VoiceError("incorrect numpy voice data size")
+        return np.frombuffer(data, dtype=dtype, offset=fh.tell()).reshape(
+            shape, order="F" if fortran else "C")
+    except VoiceError:
+        raise
+    except (ValueError, TypeError, OSError, EOFError, zipfile.BadZipFile) as exc:
         raise VoiceError(f"not a readable numpy file ({exc})") from exc
-    if isinstance(obj, np.ndarray):             # plain .npy
-        return obj
-    return _single({k: obj[k] for k in obj.files}, path, key)
 
 
 def _single(obj, path, key=None, prefer=None):
@@ -218,8 +269,6 @@ def read(path, key=None):
         raise VoiceError(
             f"{path.suffix or 'that file'} is not a voice-pack format — "
             "expected .pt, .safetensors, .npy, .npz or .bin")
-    if reader is read_pt:
-        return reader(path)
     return reader(path, key)
 
 
@@ -233,16 +282,8 @@ def normalize(arr):
         arr = (arr.astype(np.uint32) << 16).view(np.float32)
     if not np.issubdtype(arr.dtype, np.floating):
         raise VoiceError(f"voice data is {arr.dtype}, expected floats")
-    arr = arr.astype(np.float32)
-    if arr.shape != SHAPE:
-        if arr.shape in ((SHAPE[0], SHAPE[2]),          # (510, 256)
-                         (1, SHAPE[0], SHAPE[2])):      # (1, 510, 256)
-            arr = arr.reshape(SHAPE)
-        else:
-            raise VoiceError(
-                f"voice data is shaped {tuple(arr.shape)}, but Kokoro needs "
-                f"{SHAPE} — one 256-value style vector per token count. "
-                "This file is something else.")
+    _voice_shape(arr.shape)
+    arr = arr.astype(np.float32).reshape(SHAPE)
     if not np.isfinite(arr).all():
         raise VoiceError("voice data contains NaN or infinity")
     if not np.abs(arr).any():

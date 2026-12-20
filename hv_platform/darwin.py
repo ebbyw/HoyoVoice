@@ -164,6 +164,7 @@ class OcrDaemon:
     def kill(self):
         if self.proc is not None and self.proc.poll() is None:
             self.proc.kill()
+            self.proc.wait()
         self.proc = None
 
 

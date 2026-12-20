@@ -152,7 +152,7 @@ Devices, pronunciations, recording paths and auto-casting pool preferences stay 
 
 The **Add voice file** form in **Library** accepts Kokoro-82M packs in `.pt`, `.pth`, `.safetensors`, `.npy`, `.npz` and `.bin`. The designer works with synthetic voices and cannot clone a speaker from a recording.
 
-1. Pick a file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
+1. Use only a file you trust and have permission to use. Pick the file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
 2. Click **Add & verify**. HoyoVoice checks the voice data, synthesizes a test line and checks for audible output. A successful import plays the line on the HoyoVoice computer. A failed verification rolls back the install.
 3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
 

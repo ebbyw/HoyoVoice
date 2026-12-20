@@ -422,7 +422,9 @@ def main():
     if vpath.exists():
         settings = json.loads(
             vpath.read_text(encoding="utf-8")).get("settings", {})
-    maps = args.maps or list((settings.get("textmap") or {}).values())
+    configured = settings.get("textmap") or {}
+    paths = [configured] if isinstance(configured, str) else configured.values()
+    maps = args.maps or [p for p in paths if p]
     if not maps:
         raise SystemExit("no maps: pass one, or set settings.textmap in "
                          f"{vpath}")

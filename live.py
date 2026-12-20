@@ -3415,8 +3415,9 @@ def main():
           f"{game.profile.label}", flush=True)
     print("live — watching feed + listening for VO", flush=True)
 
+    replay = os.environ.get("HOYOVOICE_BACKEND") == "replay"
     try:
-        while True:
+        while not replay or not backend.finished():
             time.sleep(0.03)
             handle_commands(speech, recent_lines)
             if lexicon_stale["flag"]:
@@ -4485,6 +4486,8 @@ def main():
             video.kill()
         audio_cap.kill()
         ocr.kill()
+    if replay:
+        print("[replay complete]", flush=True)
 
 
 if __name__ == "__main__":

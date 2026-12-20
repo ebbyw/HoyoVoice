@@ -6,8 +6,31 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import replay
+from hv_platform import replay as playback
 import sweep_frames
+
+
+def test_playback():
+    with tempfile.TemporaryDirectory() as tmp, \
+            patch.object(playback, "REPLAY_DIR", Path(tmp)), \
+            patch.object(playback, "_done", {"audio": None, "video": None}):
+        root = Path(tmp)
+        data = bytes(10_004)  # one full block and a short tail
+        (root / "audio.pcm").write_bytes(data)
+        target = root / "out.pcm"
+        audio = playback.AudioCapture({}, target)
+        audio.restart()
+        audio.thread.join(timeout=3)
+        assert target.read_bytes() == data and not playback.finished()
+        done = playback._done["audio"]
+        playback._done["video"] = done
+        with patch.object(playback.time, "monotonic", return_value=done + 13):
+            assert playback.finished()
+        assert not audio.thread.is_alive()
+        audio.restart()
+        assert not audio.thread.is_alive()
 
 
 def test_isolation():
@@ -65,5 +88,6 @@ def test_isolation():
 
 
 if __name__ == "__main__":
+    test_playback()
     test_isolation()
     print("ok    private replay paths, failure status, and temp cleanup")

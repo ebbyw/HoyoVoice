@@ -27,6 +27,17 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Check imported data before using it.** Voice imports now validate a
+  tensor’s shape and storage bounds before copying samples, and extract
+  only the selected member of a multi-voice NumPy file. A padded voice
+  and all 53 catalog voices passed the new checks. The local text index
+  now uses JSON records and rebuilds older caches on first use. The
+  pronunciation checker accepts the single-path setting too.
+- **Close the replay reader on exit.** One 40-second capture finished
+  processing but the driver timed out with the OCR worker still present.
+  Replay now leaves the main loop through its normal cleanup. Both
+  240-frame checks then completed and released the reader.
+
 - **Recover on the next frame after an OCR failure.** A changed picture
   could acquire the previous line’s text for 12 more frames. The reader
   now discards the failed comparison. Cropped and skipped frames also

@@ -38,18 +38,14 @@ SYNTH_MS = int(os.environ.get("HOYOVOICE_SYNTH_MS", "900"))
 SAMPLE_RATE = 48000
 BYTES_PER_SEC = SAMPLE_RATE * 2 * 2
 
-_done = {"video": False, "audio": False, "armed": False}
+_done = {"video": None, "audio": None}
 
 
-def _maybe_finish():
-    if _done["video"] and _done["audio"] and not _done["armed"]:
-        _done["armed"] = True
-
-        def bye():
-            time.sleep(12)               # let in-flight lines settle
-            print("[replay complete]", flush=True)
-            os._exit(0)
-        threading.Thread(target=bye, daemon=True).start()
+def finished():
+    # Let in-flight lines settle. Returning from the reader loop closes
+    # the actual OCR daemon and its inherited pipes on both platforms.
+    return (all(t is not None for t in _done.values())
+            and time.monotonic() - max(_done.values()) >= 12)
 
 
 def list_devices():
@@ -89,8 +85,7 @@ class VideoCapture:
                 tmp = self.frame.with_suffix(".tmp")
                 tmp.write_bytes(f.read_bytes())
                 os.replace(tmp, self.frame)
-            _done["video"] = True
-            _maybe_finish()
+            _done["video"] = time.monotonic()
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
 
@@ -99,7 +94,7 @@ class VideoCapture:
 
     @property
     def alive(self):
-        return bool(self.thread and self.thread.is_alive()) or _done["video"]
+        return bool(self.thread and self.thread.is_alive()) or _done["video"] is not None
 
     def kill(self):
         self.stop_flag.set()
@@ -115,7 +110,7 @@ class AudioCapture:
         self.stop_flag = threading.Event()
 
     def restart(self):
-        if self.thread and self.thread.is_alive():
+        if (self.thread and self.thread.is_alive()) or _done["audio"] is not None:
             return
         self.stop_flag.clear()
         self.pcm.parent.mkdir(parents=True, exist_ok=True)
@@ -135,14 +130,13 @@ class AudioCapture:
                         return
                     out.write(data)
                     pos += len(data)
-            _done["audio"] = True
-            _maybe_finish()
+            _done["audio"] = time.monotonic()
         self.thread = threading.Thread(target=run, daemon=True)
         self.thread.start()
 
     @property
     def alive(self):
-        return bool(self.thread and self.thread.is_alive()) or _done["audio"]
+        return bool(self.thread and self.thread.is_alive()) or _done["audio"] is not None
 
     def kill(self):
         self.stop_flag.set()

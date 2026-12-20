@@ -98,6 +98,18 @@ def main():
     if got.shape != SHAPE or not np.allclose(got, arr):
         bad += _fail("read .pt", f"got {got.shape}, values differ")
 
+    # A valid strided view with a one-element offset and row padding
+    # must agree with an ordinary array and take its own copy.
+    padded = np.pad(arr, ((0, 0), (0, 0), (1, 2)))
+    got = voicepack._tensor_view(padded.tobytes(), "<f4", 1, SHAPE,
+                                 tuple(s // 4 for s in padded.strides))
+    if not np.array_equal(got, arr) or not got.flags.owndata:
+        bad += _fail("strided voice", "padding read as samples")
+    bad += check("short storage", lambda: voicepack._tensor_view(
+        b"", "<f4", 0, SHAPE, (256, 256, 1)), want_error="available storage")
+    bad += check("missing stride", lambda: voicepack._tensor_view(
+        b"", "<f4", 0, SHAPE, (256, 1)), want_error="layout")
+
     st = tmp / "af_test.safetensors"
     voicepack.write_safetensors(st, arr, {"source": "af_test.pt"})
     if not np.allclose(voicepack.normalize(voicepack.read(st)), arr):
@@ -122,6 +134,11 @@ def main():
         bad += _fail("pack with a key", "returned the wrong voice")
     bad += check("pack with a bad key", lambda: voicepack.read(pack, "nope"),
                  want_error="no voice named")
+
+    multi = tmp / "selected.npz"
+    np.savez_compressed(multi, chosen=np.asfortranarray(arr), other=np.arange(10))
+    if not np.array_equal(voicepack.read(multi, "chosen"), arr):
+        bad += _fail("compressed column-major voice", "values differ")
 
     # --- files that parse but are not voices ---
     wrong = tmp / "wrong.npy"

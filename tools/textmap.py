@@ -90,8 +90,8 @@ costs four of the seven repairs to remove two wrong lines; not worth it.
 import difflib
 import json
 import os
-import pickle
 import re
+import tempfile
 import zlib
 from array import array
 from collections import Counter
@@ -99,7 +99,7 @@ from pathlib import Path
 
 # Bump whenever the index layout or entry normalization changes so stale
 # on-disk caches rebuild automatically.
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 # A misread can lose or gain this share of a line's length before it stops
 # being a candidate. Two dialogue rows fused into one lose about a third.
@@ -389,38 +389,73 @@ class TextMap:
             "nickname": kw.get("nickname") or "",
             "min_score": kw.get("min_score", MIN_SCORE),
             "min_margin": kw.get("min_margin", MIN_MARGIN),
-            "params": (MIN_CHARS, MAX_CHARS, BUCKET, SAMPLE),
+            "params": [MIN_CHARS, MAX_CHARS, BUCKET, SAMPLE],
         }
 
     @classmethod
     def _load_cache(cls, cache_path, meta):
+        # A neighboring index can arrive with the text file. Accept data
+        # only. Stream one posting list at a time: a whole map can have
+        # ten million positions, far too many to expand to Python ints.
         try:
-            with open(cache_path, "rb") as fh:
-                saved_meta, entries, buckets = pickle.load(fh)
-            if saved_meta != meta:
-                return None
-            tm = cls.__new__(cls)
-            tm.min_score = meta["min_score"]
-            tm.min_margin = meta["min_margin"]
-            tm.entries = entries
-            tm.buckets = buckets
-            return tm
-        except Exception:
+            with cache_path.open(encoding="utf-8") as fh:
+                if json.loads(fh.readline(65536)) != meta:
+                    return None
+                entries, buckets = [], {}
+                for line in fh:
+                    if line == "\n":
+                        break
+                    k, original, group = json.loads(line)
+                    if not (isinstance(k, str) and isinstance(original, str)
+                            and type(group) is int and MIN_CHARS <= len(k) <= MAX_CHARS):
+                        return None
+                    entries.append((k, original, group))
+                for line in fh:
+                    if line == "\n":
+                        break
+                    bucket, gram, positions = json.loads(line)
+                    if not (type(bucket) is int and isinstance(gram, str)
+                            and len(gram) == 3 and isinstance(positions, list)
+                            and positions and min(positions) >= 0
+                            and max(positions) < len(entries)):
+                        return None
+                    buckets.setdefault(bucket, {})[gram] = array("i", positions)
+                else:
+                    return None  # missing final separator, truncated write
+                if fh.read(1):
+                    return None
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
             return None
+        tm = cls.__new__(cls)
+        tm.min_score = meta["min_score"]
+        tm.min_margin = meta["min_margin"]
+        tm.entries = entries
+        tm.buckets = buckets
+        return tm
 
     @classmethod
     def _save_cache(cls, cache_path, meta, tm):
-        tmp = cache_path.with_name(f"{cache_path.name}.{os.getpid()}.tmp")
+        tmp = None
         try:
-            with open(tmp, "wb") as fh:
-                pickle.dump((meta, tm.entries, tm.buckets), fh,
-                            protocol=pickle.HIGHEST_PROTOCOL)
+            with tempfile.NamedTemporaryFile(
+                    mode="w", encoding="utf-8", dir=cache_path.parent,
+                    prefix=cache_path.name + ".", suffix=".tmp", delete=False) as fh:
+                tmp = Path(fh.name)
+                fh.write(json.dumps(meta) + "\n")
+                for entry in tm.entries:
+                    fh.write(json.dumps(entry) + "\n")
+                fh.write("\n")
+                for bucket, index in tm.buckets.items():
+                    for gram, positions in index.items():
+                        fh.write(json.dumps([bucket, gram, positions.tolist()]) + "\n")
+                fh.write("\n")
             os.replace(tmp, cache_path)
         except OSError:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     @classmethod
     def load(cls, path, cache=True, **kw):
