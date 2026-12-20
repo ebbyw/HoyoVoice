@@ -1,341 +1,294 @@
 # HoyoVoice
 
-> Fan-made accessibility tool. **Not affiliated with or endorsed by HoYoverse/miHoYo**; Genshin Impact, Honkai: Star Rail and their text, art and marks are theirs. HoyoVoice only observes an HDMI feed and plays audio on your computer — it does not modify the game, inject input, or touch game files, and no game content ships in this repository. See the full [Disclaimer](#disclaimer) and [NOTICE](NOTICE).
+**Hear the silent lines in Genshin Impact and Honkai: Star Rail.** HoyoVoice watches an HDMI capture feed, listens for game voiceover and reads unvoiced English dialogue aloud in each character's assigned synthetic voice. You can design those voices, compare them on the same line and keep a cast across sessions.
 
-**Live TTS voiceover for the dialogue Hoyoverse forgot to voice.**
+Capture, text recognition and speech run locally on Apple Silicon Macs and Windows 10/11. No cloud service or API key is needed during play. HoyoVoice never modifies the game, touches its files or sends it input.
 
-*Runs on macOS (Apple Silicon) and Windows 10/11 — see [Requirements](#requirements).*
+> Fan-made accessibility tool. HoyoVoice is independent of HoYoverse/miHoYo. The games and their text, art and marks belong to their respective owners. See the [disclaimer](#disclaimer) and [NOTICE](NOTICE).
 
-Genshin Impact and Honkai: Star Rail voice some quest dialogue but leave many lines — and sometimes entire quests — silent. HoyoVoice watches your game feed, notices when a line has no voiceover, and reads it aloud in a per-character artificial voice within about a second. Lines the game *does* voice are left untouched. Everything runs locally on your own machine: no cloud, no API keys, no game modification.
+[Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
 
-```
-console ──HDMI──► capture card ──USB──► your computer
-                                         │
-              ┌───────── video ──────────┤────────── audio ──────┐
-              ▼                                                  ▼
-       rolling frame (6 fps)                          48 kHz PCM stream
-              │                                                  │
-            OCR                                          Silero VAD
-       (screen classification)                     (is the game talking?)
-              │                                                  │
-              └──────────────► orchestrator ◄────────────────────┘
-                                    │  new line + no game VO
-                                    ▼
-                         Kokoro-82M TTS (local) ──► speakers
-                                    │
-                     web dashboard · http://127.0.0.1:8470
-```
+## What's new since v0.13.0
 
-Every stage above is platform-native, selected at startup by `hv_platform/`:
+These changes are on `main`. See the [full comparison](https://github.com/ebbyw/HoyoVoice/compare/v0.13.0...main) and [changelog](CHANGELOG.md) for the individual changes.
 
-| Stage | macOS | Windows |
-|---|---|---|
-| Video | ffmpeg + AVFoundation | ffmpeg + DirectShow |
-| Audio | sox + CoreAudio | in-process WASAPI (`sounddevice`) |
-| OCR | Apple Vision (`tools/ocrd`) | RapidOCR on DirectML (English rec model), or built-in Windows OCR (`tools/ocrd_win.py`) |
-| TTS | Kokoro-82M on MLX (GPU) | Kokoro-82M on ONNX Runtime |
-| Playback | `afplay` | `sounddevice` |
+- **[Voice designer & audition studio](#designing-and-auditioning-voices)** lets you blend up to eight voices, compare four takes on recent dialogue and save a voice for one role or for automatic casting.
+- **[Casting](#adding-your-own-voice-actors)** recognizes titles and occupations. Use **always** to keep a character's lines from being skipped, or [transfer a cast](#moving-a-cast-between-machines) and resolve conflicts by character.
+- In **[Star Rail](#what-it-recognizes)**, the reader now handles incoming message popups, Furbobocom clue threads, group chats and office scenes. Messages can finish playing under a reward popup.
+- **[Screenshots and recordings](#recording-and-screenshots)** give you a full-size still with OCR data or a video with separate game and speech tracks. Windows tries hardware encoding first. [Replay](#debugging-a-session) supports ffmpeg 9.
+- **[Windows OCR](docs/README.md#capture-and-ocr)** reads pale panels more clearly and separates joined words. On both platforms, a flickering nameplate no longer repeats a line. [Voice detection](docs/README.md#detecting-game-voiceover) stays responsive in long sessions and can interrupt a read while OCR is busy.
 
 ## Requirements
 
-**Platform: macOS on Apple Silicon (M1+, macOS 14+ recommended), or Windows 10/11.** Intel Macs and Linux are not supported: the macOS TTS path needs Apple Silicon for MLX. See `plans/WINDOWS-TESTING.md` for the Windows first-run checklist and platform quirks.
-
-You'll also need:
-
-- A UVC HDMI capture card (built with a Genki ShadowCast 3; any UVC device should work — even a webcam pointed at a screen, selectable in the dashboard)
-- A console or device running the game (on PS5, **disable HDCP** in Settings → System → HDMI or you'll capture black)
-- macOS: Homebrew, Xcode Command Line Tools (`xcode-select --install`), Python 3.13 (`brew install python@3.13`)
-- Windows: winget (ships with Windows) — `setup.ps1` installs ffmpeg and Python itself. Any GPU is strongly recommended: `setup.ps1` installs DirectML, which runs the accurate OCR engine at roughly 0.1–0.3s/frame instead of ~4s on CPU (without it the app falls back to the built-in Windows OCR, which misreads small game fonts). `setup.ps1` also fetches an English recognition model (~8 MB) into `models\`.
-- ~2 GB of disk for models and the Python environment; the game feed itself never leaves your machine
+- **Game feed** — a device running either game with English text, a USB HDMI capture card that supplies video and stereo audio, and headphones or speakers. On PS5, disable HDCP under **Settings → System → HDMI** for capture. A Genki ShadowCast 3 was used for development.
+- **Mac** — Apple Silicon, macOS 14 or later recommended, Homebrew, Xcode Command Line Tools (`xcode-select --install`) and Python 3.13 (`brew install python@3.13`).
+- **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
+- **Both** — Git, internet access for installation and model downloads, and about 2 GB free for the environment and models. Allow extra space for recordings.
 
 ## Quick start
 
-macOS:
+Connect the capture card to the game device over HDMI and to the computer over USB. Run the commands for your platform. The `--write --offline` step adds the complete bundled pronunciation table to your new `voices.json` without fetching rosters.
+
+### macOS
 
 ```sh
-git clone <this repo> && cd HoyoVoice
-./setup.sh              # deps (ffmpeg, sox, espeak-ng, python env), OCR daemon, VAD model
-./hoyovoice.sh start    # first run downloads the Kokoro TTS model (~360 MB)
+git clone https://github.com/ebbyw/HoyoVoice.git
+cd HoyoVoice
+./setup.sh
+.venv/bin/python tools/pronounce_names.py --write --offline
+./hoyovoice.sh start
 ```
 
-Windows (PowerShell):
+Setup builds the Apple Vision reader and installs the audio tools. The first launch downloads the Kokoro speech model (about 360 MB).
+
+### Windows
+
+Open PowerShell for setup.
 
 ```powershell
-git clone <this repo> ; cd HoyoVoice
-powershell -ExecutionPolicy Bypass -File setup.ps1   # deps + VAD + Kokoro models (~340 MB)
+git clone https://github.com/ebbyw/HoyoVoice.git
+cd HoyoVoice
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+If setup just installed Python, open a new PowerShell window in `HoyoVoice` and run the setup command again. Once setup finishes downloading the models, merge the bundled pronunciations and start the app.
+
+```powershell
+.\.venv\Scripts\python.exe tools\pronounce_names.py --write --offline
 python hoyovoice.py start
 ```
 
-Open **http://127.0.0.1:8470** — the app starts **paused**. Pick your video and audio devices from the dropdowns above the preview if they aren't auto-selected, then hit **Resume** and play. Unvoiced lines are spoken about half a second after their text settles.
+### First session
 
-> **Important (macOS):** audio must be captured with sox (the app does this itself). ffmpeg's AVFoundation audio input silently drops ~12% of samples — if you ever refactor capture, don't route audio through ffmpeg. On Windows, audio is captured in-process via WASAPI; both paths write the same 48 kHz stereo PCM stream that the VAD and the recorder depend on.
+1. Open the [dashboard](http://127.0.0.1:8470/). HoyoVoice starts **paused**, so a blank preview is expected.
+2. Choose **video** and **audio** for the same capture card. On Windows, **speaks to** selects the output for HoyoVoice. Click **Apply**. Type a line in **Test TTS** and click **Speak** to check the output.
+3. To try a voice before playing, open the [studio](http://127.0.0.1:8470/voices) under **Test TTS**. Try **General → Generate 3 variations → Play all**. You can do this while paused.
+4. Return to the dashboard and click **Resume**. Check the preview, the active game and the **vad** speech meter. Stop on an unvoiced line and watch the log for `spoken`. The first read usually follows within a second or two of the text settling.
+
+Use `./hoyovoice.sh stop` on Mac or `python hoyovoice.py stop` on Windows when done. Both launchers also accept `status`, `log` and `restart`.
+
+### Updating an existing installation
+
+1. Finish any recording, stop HoyoVoice and run `git pull --ff-only` from the project folder on each computer using `main`.
+2. For this update, rerun `./setup.sh` on Mac to rebuild the OCR daemon or `powershell -ExecutionPolicy Bypass -File .\setup.ps1` on Windows to refresh the OCR dependencies. Your existing `voices.json` and `voices_custom/` stay local.
+3. For pronunciation and roster updates, run the command below on **each** machine while stopped. It fetches community rosters and merges the bundled corrections. The shipped spellings win on matching keys. Back up `voices.json` first if you have edited those entries. Append `--offline` to skip the roster fetch.
+4. Start HoyoVoice again and reload the dashboard.
+
+| Platform | Merge pronunciation and roster updates |
+|---|---|
+| macOS | `.venv/bin/python tools/pronounce_names.py --write` |
+| Windows | `.\.venv\Scripts\python.exe tools\pronounce_names.py --write` |
+
+Setup copies the [starter file](voices.example.json) only when `voices.json` is missing. Pulling new code leaves your existing settings in place. The [pronunciation guide](docs/README.md#pronunciations) covers checking a line and updating offline.
 
 ## The dashboard
 
-![The dashboard mid-session: live analytics, per-character casting with the default voice slots pinned on top, the capture preview reading Star Rail, recordings, and the decision log](docs/dashboard.png)
+![Paused dashboard with a sample cast, recording controls, the link to the voice studio and a log of spoken and skipped lines](docs/dashboard.png)
 
-- **Status & controls** — Pause/Resume observation (feed preview blanks while paused), live analytics (VAD health, spoken/skipped/yielded counts, synth/OCR timings, lines per minute).
-- **Device pickers** — choose any connected video/audio device; Apply hot-swaps capture and persists the choice. **speaks to** picks which output device HoyoVoice talks through (Windows), so its reads can go to your headset while the game keeps the desktop speakers, or the other way round — leave it on **System default** to follow whatever Windows is set to. It applies to the next line, without restarting capture, so it's safe to change mid-session or mid-recording. (macOS plays on the system default; route per-app from Sound settings.)
-- **Casting** — every speaker the OCR meets appears here, and each new character is **auto-cast** with a distinct voice from a gender-guessed pool (marked "(auto)" until you choose). The gender comes from the roster and NPC tables when they list the name; otherwise from a title or role word on the nameplate — "Aunt", "Mr.", "Granny", "Lady", "Old Man", "Fisherwoman", "Boatman" — and only failing both from how the name ends. Titles either gender can hold ("Master", "Elder", "Captain") are not cues. Assign a voice (instantly re-reads their last line so you can audition), tick **muted** for characters whose real VO the detector can't hear (creature voices), tick **always** for characters the game never voices but the detector keeps hearing VO for anyway (the two boxes are exclusive — ticking one clears the other), ✕ deletes bogus entries. **Add cast** pre-assigns a voice to a character before they first appear. The **narrator** and the **female**/**male** auto-cast seeds are pinned above the cast list with the same dropdowns (no mute, no delete — a default can only be re-cast): changing the narrator auditions its last line like any character, and the seeds, which have no lines of their own, speak a smoke-test line instead.
-- **Test box** — type anything, pick a voice, hear it.
-- **[Voice designer & audition studio](#designing-and-auditioning-voices)** — under the Test box. Blend voices, shape their tone and delivery, and compare four takes on one line before saving a voice. The Library tab also imports Kokoro packs and controls which custom voices can be auto-cast.
-- **Recording** — ⏺ captures game video + game audio, tracks every TTS clip with wall-clock timestamps, and on ⏹ muxes everything into one MP4 (TTS boosted +8dB over the game bed, clips trimmed where real VO interrupted them). The MP4 has three audio tracks: **mix** (the default — what you heard), **game** (the game alone) and **tts** (HoyoVoice's reads alone). Players that play one track play the mix; VLC and mpv can switch. The separate tracks are for diagnosis: replay judges the gate on the game track, so it no longer hears the original session's reads as voiceover. Files land in the configurable save folder; raw capture is crash-safe MKV until the mux succeeds.
-- **Screenshot** — 📷 saves the current frame to the same folder as `shot_<time>.jpg`, for when a still answers the question and a whole recording would be overkill ("why didn't this screen read?"). It is the exact frame the OCR engine reads — copied, not re-encoded — with that read's OCR blocks beside it as `shot_<time>.json`.
-- **Log** — every decision with the voice used and what kind of screen it came from (`chat`, `lore card`, `loading screen`, `narration`…), a 📷 screenshot hover-preview per event, replay buttons, Hide/Clear controls, and **⤓ Download log** — one text file with the environment, analytics, casting, the full decision log and the console log. That file is what to attach when reporting a problem.
+*Example session with fictional speakers and lines. The preview goes blank on Pause.*
 
-## What it recognizes
-
-| Screen | Behavior |
+| To… | Use… |
 |---|---|
-| Standard dialogue (nameplate + centered line) | Spoken in the character's cast voice; VAD-gated against real VO |
-| Choice options | Detected, not spoken |
-| Full-screen black narration | Narrator voice (requires the ✕ Continue hint) |
-| Loading screens (version string + UID) | Lore blurb read by narrator |
-| Lore cards (centered title + prose, no UI chrome) | Title + blurb read by narrator |
-| System screens (version string, no UID — e.g. epilepsy warning) | Silent |
-| Quick Read book screens (Star Rail) | Read incrementally as you scroll; Back stops mid-sentence |
-| Readable articles (Genshin — "Investigative Report…") | Title then body by the narrator, incrementally as you scroll; Return stops mid-sentence |
-| Trial guides (Genshin — the paged character-trial panel: "Character Summary", "Elemental Skill"…) | Each page's title then its text by the narrator, as you page through; a long page is read as you scroll it |
-| Message / group-chat panels | Each message in its sender's cast voice, incrementally as you scroll; system notices ("… started sharing location") read by the narrator |
-| Phone Messages app (Star Rail — the regular character chats) | Each message in its sender's cast voice as it arrives, your own replies in yours; the conversation list, the delivery notices and the unsent reply buttons are all silent |
-| Incoming message popup (Star Rail — the "Incoming Message Notification" modal that opens over the world when a contact writes) | Each message in its sender's cast voice as it arrives, your own replies in yours; the contact list and the reply options are silent — the one you pick is read once, as your bubble. A reward popup at the end of the chat doesn't cut off what is still queued |
-| Furbobocom (Star Rail — the furbo event hub: the Clue Investigation thread and its clue clippings, the group-chat popups, the results screen, and the furbo office scenes) | Thread bubbles in their sender's cast voice, yours in yours, the reply options under the player's name; a clue clipping by the narrator; the office scenes' corner nameplate is read as the speaker; the hub's other pages (Press Affairs, the Furbo List cards) are silent |
-| Info screens (Participant Details…) | Read top-to-bottom via the same reader |
-| Floating host bubbles (portrait, no nameplate) | Spoken as `settings.overlay_speaker` |
-| Comms messages (Genshin — left-anchored nameplate over the HUD, e.g. "Eye of Graeae") | Spoken in the sender's cast voice; the anchored-plate geometry stands in for story chrome |
-| Choice prompt, one option | Read as the player character (`Traveler` / `Trailblazer`), after the line it sits above |
-| Choice prompt, two or more options | Logged, never spoken — that's a menu |
-| Menus, boards, HUDs | Ignored (dialogue must be centered; unknown speakers need the Continue hint) |
+| Switch inputs or headphones | Pick the devices and click **Apply**. Windows output changes apply to the next line. **System default** follows Windows. macOS uses the system output. |
+| See why a line was quiet | Check **Log** for the action, speaker and voice. Hover a camera icon for the captured frame or use **↻** to hear a replayable line. |
+| Read a scene again | **Clear** empties the log and recent-line history. Advance or re-enter the scene to present the line again. **Hide** just collapses the log. |
+| Understand performance | **ocr saved** counts skipped OCR calls, **roi crops** counts regional reads, **snapped** counts text matches and **synth saved** counts voice renders avoided on voiced lines. [Metric details](docs/README.md#reading-the-dashboard) |
+| Keep evidence | Use **Screenshot** for one screen, **Record** for timing, or **Download log** for the decisions and environment. [Debugging a session](#debugging-a-session) |
 
-## How it stays out of the way
+The dashboard listens on the local computer by default. It has **no login**. Only change `settings.dashboard_bind` on a trusted network where everyone who can reach it may view the feed, download recordings and change the cast.
 
-- **Change gate** — OCR is the expensive step, and the frame file is rewritten continuously whether or not anything on screen changed. Before each call the pixels under the last read's text are compared against the previous frame; if none of them moved, that read is replayed instead of paying for a new one. `ocr saved` in the dashboard counts the calls skipped, and `settings.change_gate: false` turns it off.
-- **Anchors and ROI cropping** — a small template of each game's own chrome (Star Rail's ✕-Continue glyph, Genshin's auto-play toggle), matched by pixel correlation before OCR runs. The templates aren't shipped: the app cuts them from *your* capture the first time it trusts a dialogue screen, into `captures/anchors/`. When the chrome matches, OCR reads only that screen kind's region — measured ~42% off Windows detector time — and when it doesn't, the whole frame is read exactly as before; anchors gate cost, never speech. `settings.anchors` and `settings.anchor_roi` (both default on) control the two halves, and `roi_crops` on the dashboard shows the crop volume.
-- **Text stabilization** — a line must OCR identically on consecutive frames, with extra patience while text is still growing, and a short tolerance for frames where the detector loses the line entirely. Where the engine reports confidence, a read it vouches for settles sooner and a visibly shaky one has to earn an extra sighting.
-- **Sentence streaming** — a sentence is spoken as soon as it finishes typing, not when the line does. The typewriter pauses at sentence boundaries, and even when it doesn't, a line that is still growing past a closed sentence is read up to that boundary; the remainder follows once it renders, after the first part finishes. Ellipses and abbreviations ("Mr.") are not boundaries, and a line that has stopped changing is always spoken whole.
-- **Two-tier VAD gate** — a strong speech spike *or* ~¼s of sustained moderate speech marks a line as voiced; short soft lines ("Which king?") are caught.
-- **Center-energy detector** — game VO is mixed to the stereo center; a mid-channel burst with flat sides (plus a minimum speechiness) catches robot/vocoder voices the speech model can't recognize.
-- **Per-speaker voiced prior** — once a character has consistently turned out to be voiced, much weaker audio evidence is enough to stay quiet for them. Some voiceover is quiet enough to sit below any threshold that could be used safely, and for a character with a real voice, silence is the better error. Self-correcting: lines HoyoVoice does speak for them count against the prior.
-- **Named gate priors** — the prior above is built out of the VAD's own verdicts, which puts it out of reach of a character the VAD cannot hear. Paimon and Sparxie are processed high-register voices that a speech model trained on human speech scores at or near zero, so their voiced lines get talked over, each talk-over is filed as another unvoiced observation, and the record that would have softened the gate never arrives. Both are named in the app as **model-deaf**: the center-energy detector, which measures a real center-channel burst rather than speechiness, is allowed to call their lines voiced on its own, and at a lower bar — 6dB of center-over-side rather than 8. That number comes from one line read four times over the game's own delivery of it, at 7.1, 6.4, 6.7 and 9.8dB; only the last crossed the usual cut, so three of the four were talked over. The lower bar applies only while something in the scene has been heard to be voiced in the last ten minutes, whoever was speaking — in a quest with no voice acting at all it would silence lines nothing else is reading. Their VAD thresholds are untouched, for the same reason: Paimon spends hundreds of lines unvoiced. `settings.gate_prior` extends the list and adds two stronger declarations, `"voiced"` (always voiced: soft gate from the first line) and `"unvoiced"` (never voiced: hold the firm gate so a blip can't cut their lines short).
-- **Late-VO yield** — if voiceover starts while HoyoVoice is talking, it shuts up instantly, judging the evidence at the same sensitivity that decided to speak: for a character the game has voiced before, the faintest hint is enough. `settings.late_yield: false` turns it off, for a quest with no voice acting in it where every yield is by definition a false one.
-- **Sliding dedupe window** — a line counts as a repeat only against the line spoken immediately before it, and only when the same character said both (fuzzy-matched, so OCR jitter like "l"/"I" can't re-trigger it). Anyone else speaking in between makes it a fresh line, so a character can say the same words twice in a scene, and two characters can echo each other word for word, and both get read. Replaying a quest re-voices everything. The window survives a restart for 10 minutes, so a crash mid-scene doesn't re-read the line still on screen — and **Clear** in the dashboard empties it along with the log, for when you restart *into* the same content and want it read as new. The line already on screen is never re-read by that: it has already fired, and Clear can't make the app start talking at you.
-- **OCR repair** — the game font's I/l confusion, dropped apostrophes ("youre" → "you're") and decorative glyphs are all fixed before synthesis.
-  - *macOS:* Apple Vision is fed a custom vocabulary built from your casting and `settings.custom_words`.
-  - *Windows:* RapidOCR reads with an English-trained recognition model (`models\rec_en.onnx`, downloaded by `setup.ps1`). Without it RapidOCR falls back to its bundled Chinese-trained model, which drops spaces — so punctuation spacing is still restored and fused word pairs are still split ("mercyis" → "mercy is"), with capitalised tokens protected so game proper nouns survive. Where several reads of one line disagree, the one that scans as the most real words is the one spoken.
-- **Snapping to the game's text** — `settings.textmap` names a file of the game's own dialogue strings, per game (`{"genshin": "…/TextMapEN.json", "hsr": "…/TextMapEN.json"}`; a bare string is taken as the current game's). A settled line is matched back to the line it came from before anything else sees it, which repairs the everyday damage at the source: `Ves.` becomes `Yes.`, `Choosel"harbor repairs"` becomes `Choose "harbor repairs"`, a dropped full stop comes back (sentence streaming reads punctuation), and the repaired line then *matches the next read of itself*, so the jitter that makes a line read twice stops before dedupe ever sees it. A match has to score 0.90, beat the runner-up by 0.05, and keep every real word the read contained, or the read is kept exactly as it was. Refusals are the point: a garbled line read aloud sounds worse, but a confident wrong sentence *is* worse — and on a real 315k-line dump that was not a hypothetical. The first thresholds were calibrated against a 377-line map, where they repaired 113 of 164 real misreads and got none wrong; against a map 800 times larger there is a plausible near-neighbour for almost every short line, and 23 of the 30 word-changing snaps in the logs were the wrong line ("We're a legitimate organization." → "We are a flat organization"). Raising the score and requiring the read's own words to survive the match — OCR damage lands on non-words, so a match that drops `legitimate` or a name is a different sentence rather than a repair — leaves 1 wrong line in those 30 instead of 23.
+## Adding your own voice actors
 
-  Sentence streaming means the text handed to the matcher is often only the *first sentence* of the line, which cannot match its own entry on length: 31 characters against that line's 59. So each entry's opening sentence is indexed as a form of the entry in its own right, and a streamed partial repairs to its own first sentence and stops there, never running ahead of the typewriter. Measured on both current dumps, that is 327k entries becoming 448k on Star Rail 4.5.0 and 398k becoming 549k on Genshin 7.0.0 — about 1.38× either way — for +0.05 and +0.07 GB resident and a few seconds more to index, because first sentences are short and contribute few postings. Widening the length bound instead does not work and was measured: scored whole-string, a half-typed read rates 0.53–0.65 against the line it came from and *loses* to the wrong neighbour of its own length at 0.76–0.82, so no threshold admits the right line without preferring the wrong one.
+In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
 
-  Set `settings.player_name` to your character's in-game name. Thousands of entries carry a `{NICKNAME}` placeholder the game substitutes at runtime, and without it every one of those lines is unmatchable. The rest of a dump's markup is unwrapped the way the game draws it — the `#` sentinel, `{F#…}{M#…}` gender pairs (both indexed, since the game picks one), `{RUBY#…}` glosses (drawn above the word, not in the line), `<color>`/`<unbreak>`/`<i>` spans, escaped newlines — and an entry still holding a runtime placeholder is dropped rather than indexed subtly wrong. A map loads on first use of its game, so the other game's map is never built for a session that doesn't read it. Measured on the current dumps: Star Rail 4.5.0 is 466k raw entries → 448k usable lines, 10.4 s to index and 0.76 GB resident; Genshin 7.0.0 is 586k → 549k, 15.2 s and 0.71 GB. A lookup is ~7 ms, paid once per spoken line. **Take the dump from the repository's default branch** — one of these repos keeps a long-stale `master` alongside its real `main`, and the stale one looks perfectly valid: it parses, it is less than half the size, and it scores 1 line in 200 instead of 132.
+- **(auto)** marks a voice chosen for a new speaker. The reader checks known names first, then titles and roles such as *Aunt*, *Mr.*, *Old Man* or *Fisherman*, then the name ending. *Fisherman Akira* now gets the role cue before the final *a*. *Captain* alone gives no cue.
+- **muted** keeps HoyoVoice quiet for a character whose game voice it keeps talking over. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
+- **narrator**, **female** and **male** are pinned defaults. The narrator handles text with no speaker. The other two seed automatic casting. Changing a seed plays a test line. Existing characters keep their assignments.
 
-  **Check a dump before trusting it:** `python tools/textmap.py <map.json> --nickname <name>` scores it against the lines this install has actually read. A dump built for the patch you are playing scores most of them 0.95+; a stale one leaves them under 0.60, because those lines are simply not in it and snapping will do nothing at all. Plain text (one line per entry), a JSON array, or a JSON object of id → line. **No such file ships with HoyoVoice, and this project does not help you obtain one** — the games' text is HoYoverse's. If you have such a file, the setting will use it; leave it empty and nothing changes.
+## Designing and auditioning voices
 
-- **Pronunciations** — `settings.pronunciations` substitutes spoken forms at synthesis only ("Wishpower" → "Wish power"); logs, dedupe and casting keep the real spelling. Ships with ~80 character names Kokoro reads wrong (`python tools/pronounce_names.py --check` reports the exact count), because it applies English spelling rules to pinyin and romaji: x becomes /z/ ("Xiao" → "ZY-ah-oh"), q becomes /k/ ("Qiqi" → "KIH-kee"), zh becomes /ʒ/, and a final -e disappears ("Shenhe" → "shenh"). Lore terms live in the same map but a separate table (`TERMS`), since no roster lists them and the coverage report can't check them — an invented word is exactly what English spelling rules mangle, so they ship for the same reason, and `--custom-words` feeds them to OCR too. `python tools/pronounce_names.py` prints what the synthesizer says for every entry with and without its respelling, checked against the same phonemizer Kokoro uses; `--check` reports what your own `voices.json` would actually say and what it's missing; `--write` merges the table in — and the rosters' documented genders into `settings.genders`, which auto-casting trusts over the name-shape guess — and `--custom-words` also feeds both games' full rosters to the OCR vocabulary. Matching is case-insensitive so OCR case jitter can't miss a name — for a name that is *also* an ordinary word ("Gaming", and any entry you add for Jade, Sunday, Hook, Blade, Archer, Robin), list it in `settings.pronunciations_exact` and only the capitalised spelling is respelled.
+Open **Voice designer & audition studio** under **Test TTS**, or visit [the studio](http://127.0.0.1:8470/voices) while HoyoVoice runs. Pausing is a good time to experiment because new previews and live dialogue share the local speech engine.
 
-  **Find the next one before you hear it:** every entry in that table arrived after somebody heard the app say a name wrong, mid-scene. If you have a TextMap dump (same file `settings.textmap` wants), `python tools/textmap_words.py` reads both games' whole vocabulary out of it and reports what the synthesizer will get wrong, commonest first — words the phonemizer's lexicon misses and has to guess at from English spelling rules, with the rule that bit named (a pinyin x read as /z/, a dropped final -e, the flat /æ/ of "fat", a doubled r, a flapped t), and words the lexicon *has* whose espeak reading disagrees, which are right on macOS and wrong on Windows. `--names-only` keeps the ones seen capitalised mid-sentence, `--class split` the Windows-only ones. What comes out is candidates with both engines' readings side by side, not respellings: choosing one means reading `pronounce_names.py`'s header and checking by ear.
-- **Startup health warning** — the ~150-word epilepsy notice both games open on is skipped, and appears in the log as `skipped (legal notice)` so it's clear it was seen rather than missed. It has to be recognised by what it says: it renders as a chrome-free title + prose card, structurally identical to a real lore card. The markers are all medical (`epilep`, `consult your physician`, `seek medical attention`, `immediately stop playing`) and none are from the title — `before playing` would catch it too, but also catches "Read the notice before playing", and silently eating a real line is the worse failure. Several markers rather than one, so a single OCR slip inside a word can't hand you the whole wall of text.
-- **Sentence-by-sentence synthesis** — Kokoro predicts prosody for a whole utterance in one pass, and a long line degrades its own opening: `Huh!? You… You're Pell, sailing companion of the great captain Ebby!` (the measured line was a real one of identical shape) hisses through the interjection and into the word after it, while `Huh!?` and the rest of the line each come out clean synthesized alone. So a settled line is split at sentence ends, each sentence is synthesized on its own, and the pieces are spliced with an 80 ms pause (`SENTENCE_GAP`). Found by bisection against the failing line, which also ruled out the `!?`, the ellipsis and the name's respelling — all three A/B'd identical. A single-sentence line is one call and one piece exactly as before, so the common case costs nothing; the extra call on a two-sentence line is invocation overhead, not synthesis, and measured at ~50 ms. `…` is not a boundary here, same as in sentence streaming.
-- **Stage directions** — `*cough*` is a noise rather than a word, so `settings.sound_effects` maps the inside of a stage direction to an audio file, spliced into the line where the direction sat (Kokoro can't cough; the only convincing cough is a recording), or to a respelling to speak in its place: `{"cough": "sounds/cough.wav", "sigh": "Ahem."}`. Relative paths are from the project directory, any sample rate and channel count is accepted, and a direction with no entry is read as the bare word exactly as before — which for `*sigh*` is what you want anyway. Map one to `""` to cut it silently.
-- **Interjections and stammers** — a noise written out is not a word, and the phonemizer treats it as one. `Shh` spells itself ("S-H-H"), `Uhm` is `ˈum` ("oom"), `Aaah` is `ˈææə`; they read as `shush`, `um` and `ah`. Stammers are worse, and these games write them constantly: a lone initial is read as the **letter's name** — `W-what` was "DOUBLE-YOU-what", `N-no` "EN-no", `A-aah` "AY-ah". Spelling the stammer as a syllable fixes it (`Wuh-what`, `Nuh-no`, `Ah-ah`), and the repair only fires when the initial matches the word after it, so `X-ray`, `T-shirt` and `e-mail` are untouched. `E`/`I`/`O` are left alone — they already read as sounds (`I-I'm` → `ˌIˌIm`). All of it runs in the same synthesis-only pass as the name respellings, so the log keeps `Shh` and `W-what` as written and the `↳ synth heard:` line shows what was said instead.
-- **Sentiment pacing** — positive/exclamatory lines read slightly faster, somber ones slower (±~10%). Scored on the line as the game wrote it, before the respellings turn names into nonsense words.
-- **Choice prompts** — one or two options are read aloud (a lone option is the game putting words in the player character's mouth; a pair reads as the player weighing their answer — the two texts joined by an ellipsis, the beat between alternatives), always after the line they sit above and only into a gap in the talking. They're cast under the player character's name for the current game — `Traveler` in Genshin, `Trailblazer` in Star Rail — so the prompt appears in Casting like anyone else and you can give it whatever voice you want; `settings.choice_speaker` overrides the name. Three or more options are a menu, so they are logged and left unspoken. Either way the prompt appears in the dashboard log, including when it went unread.
+![General in the designer with the original take and Velvet, Spark and Gravel ready to compare on one line](docs/voice-studio.png)
 
-## Casting — `voices.json`
+1. **Start with a voice.** Choose **Natural** for one plain source, or try Matriarch, General, Scholar, Merchant, Imp, Oracle, Veteran or Automaton. **+ Blend voice** mixes up to eight sources. General uses three parts Onyx to one part Lewis, a 75/25 mix.
+2. **Listen to one change at a time.** Choose a sample, type up to 240 characters or pick from the last 12 replayable lines. **Play original** plays the raw blend. **Preview design** plays it with your controls. **Reset controls** keeps the blend.
+3. **Compare takes.** **Keep current** stores a snapshot in one of four slots. **Generate 3 variations** replaces the comparison with your current design in A and Velvet, Spark and Gravel in B–D. Click **Play all**, then switch from **Dialogue** to **Quiet** and play the same takes again. Replays use recent renders cached in this tab.
+4. **Load the winner** into the designer. Give it a name, leave **Manual only** selected for a single role and click **Save voice**. HoyoVoice tests it with a real synthesis before adding it to the menus. Reusing a name creates a numbered copy. Unsaved takes disappear on reload.
+5. **Cast it** from the dashboard. To let new speakers use the voice automatically, choose **Female pool** or **Male pool** when saving or later in **Library**. Unused opt-in voices go first, then unused built-ins. Once the pool is full, the least-used voice gets the next role.
 
-```jsonc
-{
-  "characters": {"Rin Tohsaka": {"voice": "af_heart", "speed": 1.0}},
-  "defaults":   {"female": "af_nova", "male": "am_michael", "narrator": "bm_george"},
-  "always_voiced": ["Reporting Furb"],      // the dashboard "muted" checkboxes
-  "always_read": ["Wagner"],                // the dashboard "always" checkboxes
-  "settings": {
-    "game": "auto",                         // auto | hsr | genshin
-    "recordings_dir": "~/Videos",
-    "overlay_speaker": "Rin Tohsaka",       // voice for floating host bubbles
-    "choice_speaker": "Aether",             // rename the player character
-                                            // (default: Traveler/Trailblazer)
-    "video_device": "ShadowCast 3",
-    "audio_device": "ShadowCast 3",
-    "output_device": "",                    // where WE speak; "" = whatever
-                                            // the OS default output is
-    "ocr_engine": "auto",                   // Windows only: auto | rapid |
-                                            // windows (see Troubleshooting)
-    "text_fixes": {"lason": "Iason"},       // proper nouns OCR keeps mangling
-    "pronunciations": {"Wishpower": "Wish power"},  // spoken form only
-    "genders": {"Paimon": "female"},        // auto-cast pool hints; seeded
-                                            // by pronounce_names --write
-                                            // from the games' rosters
-    "sound_effects": {"cough": "sounds/cough.wav",  // *stage directions* — a
-                      "sigh": "Ahem."},             // file, or words to say
-    "custom_words": ["Wishpower", "Planarcadia"],   // OCR vocabulary hints
-    "textmap": {"genshin": "", "hsr": ""},  // the games' own dialogue strings;
-                                            // "" = off (see below)
-    "player_name": "",                      // your character's in-game name,
-                                            // for the map's {NICKNAME} entries
-    "change_gate": true,                    // skip OCR while the text is static
-    "change_gate_frac": 0.01,               // gate sensitivity: share of a
-                                            // box's text pixels that may move
-    "anchors": true,                        // match game-chrome templates,
-                                            // self-calibrated into
-                                            // captures/anchors/ from your
-                                            // own feed on first dialogue
-    "anchor_roi": true,                     // crop OCR to the matched screen's
-                                            // ROI (measured ~42% off Windows
-                                            // ocr_ms; false = full frames)
-    "late_yield": true,                     // stop talking if game VO starts
-    "gate_prior": {                         // override the learned voiced
-      "Sparxie": "model_deaf",              // prior by name: model_deaf lets
-      "Furina": "voiced",                   // the center-energy detector
-      "Reporting Furb": "unvoiced"          // decide alone, voiced/unvoiced
-    },                                      // declare it outright
-    "dashboard_bind": "127.0.0.1"           // "0.0.0.0" to reach the dashboard
-  }                                         // from other machines you trust —
-                                            // it has no authentication
-}
-```
+| Control | What to listen for |
+|---|---|
+| Pitch and Formants | Pitch moves the note. Formants change the apparent size of the speaker. Both use semitones. Try raising only Formants for a smaller voice that keeps the same pitch. |
+| Speed | Multiplies the character's pace and the delivery adjustment for the line. Try a long sentence as well as a greeting. |
+| Tone, Resonance and Grit | Tone moves from warm to bright, Resonance adjusts the midrange and Grit adds roughness. |
+| Effect and Effect mix | Ethereal adds a double, Mechanical a metallic ring and Phantom a pulsing reflection. Raise the mix gradually and check whether consonants stay clear. |
 
-Everything above is editable live from the dashboard. The packaged model ships ~54 voices across eight languages (see [Adding your own voice actors](#adding-your-own-voice-actors)); `af_nicole` is broken in the packaged model. OCR misreads within ~80% similarity of a known name snap to it; names in quotes are distinct characters from the narrator.
+**Playback.** Studio previews play in the browser you are using, even on another computer. They stay out of the recording, decision log and live timing statistics. To check the output the game reader uses, choose **Library → Test on HoyoVoice** or **Test TTS** on the dashboard.
 
-### Adding your own voice actors
+**Editing a saved voice.** **Load** uses the saved blend, so you can keep working after a source is removed. **Remix** reopens the original weights while the sources are available. Each source supplies its raw voice. One set of controls shapes the blend, so effects do not stack. Recorded stage directions and sentence gaps pass through unchanged.
 
-Casting is per character, and every character is one entry in `voices.json`. There are three levels to this: assigning one of the voices you have (the everyday case), adding a voice you don't have yet, and replacing the TTS engine entirely.
+## Moving a cast between machines
 
-**From the dashboard (do it this way).** A character appears in **Casting** the moment OCR reads their nameplate, already auto-cast with a distinct voice from a gender-guessed pool and marked `(auto)`. Pick a different voice from their dropdown and they are re-cast immediately — HoyoVoice re-reads their last line in the new voice so you can audition it in context. To cast someone before they first speak, type their **exact** nameplate spelling into **Add cast**, choose a voice, and hit Add; matching is fuzzy to ~80%, so near-misses still land, but a wrong name silently creates a second character. The **muted** checkbox means *never speak for this character* — use it for characters whose real VO the detector can't hear. The **always** checkbox is its opposite: *speak every line of theirs*, with no voiced/unvoiced check and no cutting off mid-line when the game seems to start talking. Use it for a character the game never voices whose lines keep being skipped or cut short because music or ambience reads as speech. A character can't have both, so ticking one clears the other. ✕ deletes an entry, including bogus ones OCR invented. The **Test TTS** box speaks any text in any voice, which is the fastest way to compare candidates before assigning one.
+Move the voices first and the cast last. If you only use the 53 built-in voices, export the cast and start at step 2.
 
-**Moving a cast between machines.** Under **Casting**, **Export cast** downloads the whole list as `hoyovoice-cast.json`, even when the search box filters the table. It includes voice assignments, speeds, auto-cast labels, muted and always-read names, and the three defaults. Device settings, pronunciations and voice packs stay on this machine.
+| What you need | What to take with you |
+|---|---|
+| An imported voice | The original [Kokoro pack](#importing-voice-packs). Install the same voice under the same ID on the destination. |
+| A design | **Library → Recipe ↓** saves a JSON file with the design name, controls, source IDs and weights. It contains no voice files. |
+| A cast | **Casting → Export cast** downloads `hoyovoice-cast.json` with every assignment, speed, auto label, muted and always choices, and all three defaults, even when search filters the table. |
 
-On the other machine, choose **Import cast…** and select the JSON file. **Merge** keeps local-only characters. **Replace all** removes local-only assignments and checkbox choices. In either mode, **Resolve cast conflicts** appears when a character or default differs. Pick **Keep local** or **Use file** for each row. A character’s voice, speed, auto-cast label and checkbox choices stay together. **Apply import** saves the whole list once every conflict has a choice. **Cancel** leaves even the new names out. Export a backup first if you want to switch back. Both modes ask for confirmation and apply immediately without auditioning each character.
+1. On the destination, install any custom sources, then use **Library → Open recipe…**, preview and **Save voice** for each design. If a design depends on another design, save the source first. Match the IDs on both computers. For example, *General* becomes `cu_general`, while a second copy becomes `cu_general2`.
+2. Export the destination's current cast as a backup. Select **Merge** to keep local-only characters and checkbox choices, or **Replace all** to remove them. Click **Import cast…**, select the source cast file and confirm.
+3. If **Resolve cast conflicts** opens, pick **Keep local** or **Use file** for each differing default or character. A character's voice, speed, auto label and checkboxes move together. **Apply import** saves the result. **Cancel** leaves the whole cast alone, including new names. With no conflicts, confirming the import applies it immediately.
 
-Install any custom voices under the same IDs first. A missing voice, conflicting checkboxes or an invalid file leaves the whole cast unchanged. Imports accept files up to 2 MiB and speeds from 0.5 to 2.
+![The import review keeps the local narrator and Captain Arden while taking Aunt Mira's voice and speed from the file](docs/cast-conflicts.png)
 
-**By hand, in `voices.json`.** Same thing, plus `speed` (1.0 is normal; ~0.85–1.15 is the useful range before it sounds processed):
+Only the voices you choose to import need to be installed. A missing ID or invalid file leaves the cast unchanged. Cast files can be up to 2 MiB, with speeds from 0.5 to 2. If the conflicts change while you review them, the dashboard asks you to review again.
 
-```jsonc
-"characters": {
-  "Rin Tohsaka": {"voice": "af_heart", "speed": 1.05},
-  "Reporting Furb": {"voice": "am_puck", "speed": 1.0}
-}
-```
+Devices, pronunciations, recording paths and auto-casting pool preferences stay local. Opt designs into a pool separately on each machine.
 
-`defaults` sets the fallback voices — `narrator` is used for true narration, lore cards, loading-screen blurbs and system notices, and `female`/`male` seed auto-casting. `always_voiced` is the muted list (named for the game always voicing them); `always_read` is the always list, the opposite. `settings.gate_prior` is the softer version of both: `"voiced"` for a character the detector *usually* misses rather than always, `"unvoiced"` to make cutting one of their lines short need sustained speech rather than a blip — still able to skip a line, which `always_read` never does. `settings.overlay_speaker` and `settings.choice_speaker` name the character that floating host bubbles and spoken choice prompts are cast as, so those get voices the same way everyone else does.
+### Importing voice packs
 
-> Edit the file with the app **stopped** (`./hoyovoice.sh stop` / `python hoyovoice.py stop`). It is read once at startup and written back on every casting change, so hand-edits made while it's running are overwritten.
+The **Add voice file** form in **Library** accepts Kokoro-82M packs in `.pt`, `.pth`, `.safetensors`, `.npy`, `.npz` and `.bin`. The designer works with synthetic voices and cannot clone a speaker from a recording.
 
-#### Designing and auditioning voices
+1. Pick a file, optionally give it a name and set **Key** for a multi-voice pack. You can upload from any connected dashboard browser. Only a browser on the HoyoVoice computer can leave the picker empty and supply a local path.
+2. Click **Add & verify**. HoyoVoice checks the voice data, synthesizes a test line and checks for audible output. A successful import plays the line on the HoyoVoice computer. A failed verification rolls back the install.
+3. Use the new voice in **Casting** or the designer. The installed copy lives in `voices_custom/`. Removing it with **×** resets defaults that used it and returns affected characters to automatic casting on their next line.
 
-Open **Voice designer & audition studio** under the dashboard's Test box, or go to [the studio](http://127.0.0.1:8470/voices) while HoyoVoice is running. Try it while paused. Auditions share the local speech engine with live dialogue, so rendering a new take during play can delay the next read.
-
-![The General and three variations in the studio. The second take is playing while the designer still shows the original blend.](docs/voice-studio.png)
-
-1. **Pick a starting point.** Natural starts with a plain voice. Matriarch, General, Scholar, Merchant, Imp, Oracle, Veteran and Automaton are editable recipes using built-in voices. To use your own, select a source or choose **Load** in **Library**.
-2. **Shape the voice.** Pitch moves the musical note. Formants move the vowel resonances that give a voice its apparent size. Both read in semitones (st). Try moving formants alone before raising pitch on a smaller character. Speed multiplies the character's pace and the usual sentiment adjustment. Tone goes from warm to bright, Resonance changes the midrange, and Grit adds saturation. Ethereal doubles the voice, Mechanical gives it a metallic ring and Phantom adds a pulsing reflection. **Reset controls** keeps the source mix.
-3. **Listen in context.** Type up to 240 characters, pick a sample, or choose from the last 12 replayable lines. **Play original** plays the same source mix with all controls neutral. **Preview design** uses the current settings. Both play in this browser, even on a second machine, without stopping the game reader or entering its recording, decision log or timing statistics. To check the actual game output, use **Test on HoyoVoice** in the Library.
-4. **Compare.** **Keep current** takes a snapshot of the controls and mix. **Generate 3 variations** puts your current design in A with three alternatives in B–D. **Play all** reads the current line on each take. Change the line to hear the whole set on different material. The browser caches recent renders, so replaying a take lets you hear the same performance. **Load** the one you want before saving. Unsaved takes live only in this tab and clear on reload.
-5. **Name and save.** HoyoVoice verifies a new copy with a real synthesis before adding it to all the casting menus. Reusing a name adds a numeric suffix. **Manual only** is the default. **Female pool** and **Male pool** let new characters claim the voice, with unused approved voices tried first. Change that choice in the Library at any time. Existing assignments stay put.
-
-**Blending.** Use **+ Blend voice** for up to eight sources. Weights are relative, so 3 and 1 give a 75/25 mix. Kokoro uses a style tensor for each speaker. Normalizing the weights keeps a loud mix from overdriving the delivery and a quiet one from mumbling. Each source contributes its underlying tensor. One set of controls shapes the result, so blending two processed voices never stacks their effects. Recorded stage directions and sentence gaps pass through unchanged.
-
-**Editing and moving designs.** A saved voice owns its own tensor in `voices_custom/` and its controls in `voices.json`. **Load** works even if you remove a source. **Remix** restores a saved blend's weights when its sources are still present. On a second machine, install any custom sources under the same IDs, download **Recipe ↓** from the first Library, then **Open recipe…**, preview and save on the second. The JSON contains the design name, controls, source IDs and weights. Voice files, auto-casting preferences and character assignments stay local. Save the same voice IDs before importing a [cast](#adding-your-own-voice-actors).
-
-#### Importing voice packs
-
-**Add voice file** in **Library** takes a Kokoro voice pack. Choose the file, optionally give it a name, and hit **Add & verify**. From then on it is in every voice dropdown, shown as `Rin (CU)`, and castable to anyone exactly like a packaged voice. Pick a file to upload it from any dashboard browser. Leave the picker empty to type a path on the HoyoVoice machine. Only a browser on that machine can do this, since the dashboard has no login and a remote path would let anyone who can reach it point the app at any file on the disk.
-
-Where those files come from: any Kokoro-82M voice repo (`hexgrad/Kokoro-82M` is the upstream one). The packaged model's own ~54 voices are all in the menu already (minus the broken `af_nicole`) — the English ones (`af_`/`am_` American, `bf_`/`bm_` British) plus Spanish (`ef_`/`em_`), French (`ff_`), Hindi (`hf_`/`hm_`), Italian (`if_`/`im_`), Japanese (`jf_`/`jm_`), Portuguese (`pf_`/`pm_`) and Mandarin (`zf_`/`zm_`). The non-English ones speak English text through the American English phonemizer, so what you get is a different-sounding *speaker*, not a language switch — audition before casting, since their English varies from a pleasant accent to barely intelligible.
-
-`.pt`, `.safetensors`, `.npy`, `.npz` and `.bin` are all read (`tools/voicepack.py`), no torch required. **Verified means synthesized**, not parsed: a file that reads as a correctly shaped tensor can still be noise or a style vector from another model, so the voice is installed, run through the real engine on a test line, and checked for audible output before it is written into `voices.json` — anything short of that is rolled back, and the reason appears next to the button. A voice that passes is auditioned immediately so you can hear what you just added.
-
-Installed voices are copied into `voices_custom/` and listed in the Library. Removing one with × sends its characters back to auto-casting and resets any defaults that used it. They survive restarts, and they're the reason casting keeps working after you delete the download. A `.pt` is a pickle — i.e. arbitrary code, in the general case — so the reader for it is a restricted unpickler that will build tensors and nothing else; `tools/test_voicepack.py` includes a hostile file that tries to run a command and pins that it can't.
-
-The designer cannot clone a voice from a recording. That needs a different model, and its latency matters because the pipeline aims to speak within about a second of a line settling.
-
-**A different TTS engine** is still a code change: synthesis is one class per platform, `Tts` in `hv_platform/darwin.py` (MLX) and `hv_platform/win32.py` (ONNX). Both expose `synth(text, voice, speed)` returning mono float32 at 24 kHz, plus `register_voice`/`forget_voice` for installed packs; everything upstream only ever passes a voice ID through from `voices.json`, so an engine that honors that contract needs no changes anywhere else.
+The catalog includes American and British English voices, plus voices from Spanish, French, Hindi, Italian, Japanese, Portuguese and Mandarin. All use English pronunciation rules. Audition a few lines for clarity before assigning a role. The catalog omits `af_nicole` because it fails in the packaged model.
 
 ## Games
 
-Reading a screen means knowing where that game draws its nameplate, its dialogue, its choice list, and the chrome that says "this is story, not a menu". Those bands live in `tools/profiles/`, one profile per game; everything else in the pipeline is game-agnostic.
+**Auto-detect** starts on Honkai: Star Rail and switches after repeated visual cues unique to the other game. The dashboard shows the active profile beside **game**. Select **Genshin Impact** or **Honkai: Star Rail** there to lock it. In Genshin, casting Paimon and your Traveler early helps on screens where an unknown name needs a visible story prompt to be trusted.
 
-| Game | Status |
+## What it recognizes
+
+| Screen | What you hear |
 |---|---|
-| Honkai: Star Rail | Complete — dialogue, narration, lore cards, loading screens, overlays, Quick Read, info screens, chat panels (the in-story "Answer" panel, the phone's Messages app, the incoming-message popup, and the Furbobocom event hub's threads and popups) |
-| Genshin Impact | **All screens** — dialogue, choice prompts, full-screen narration, loading-screen tips, readable articles and books opened from the inventory archive, character-trial guides, and the Snezhnaya update's comms messages (left-anchored sender over the live HUD); all calibrated against real sessions. The archive books turned out to be the same reading panel the articles use — a 2026-08-09 session read a 60-page play script from it end to end |
+| Dialogue | The speaker's cast voice when the game leaves the line silent. |
+| Story choices with one or two options | The player's voice after the preceding line, when there is a gap in speech. Two options have a pause between them. The defaults are `Traveler` and `Trailblazer`. |
+| Three or more options | Logged as a menu and left silent. The reader can also reject a list without a speaker, such as map destinations. |
+| Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
+| Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
+| Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
+| Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
+| Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
+| Star Rail story chats and group messages | Each message in its sender's voice, with system notices read by the narrator. |
+| Star Rail phone Messages and incoming popups | Messages as they arrive, including your reply once it appears as a sent bubble. Contact lists, delivery notices and unsent reply buttons stay quiet. A reward overlay lets queued messages finish. |
+| Star Rail Furbobocom | Clue Investigation threads, group-chat popups and results, narrator-read clue clippings, player choices and office dialogue with corner nameplates. Press Affairs and Furbo List cards stay quiet. |
+| Floating host bubbles | The character selected by `settings.overlay_speaker`. |
+| Ordinary menus, boards and HUD labels | Ignored. |
 
-`settings.game` picks a profile: `hsr`, `genshin`, or `auto` (the default), which starts on Star Rail and switches when a sustained run of frames carries chrome unique to the other game — Star Rail's `✕ Continue` hint, Genshin's bottom-right UID. The dashboard has the same control, and shows which profile is actually being read in auto mode.
+## How it stays out of the way
 
-For Genshin, cast **Paimon** and your Traveler by name early: a line from an unknown speaker is only read when the game's story chrome is on screen, and a cast character is trusted without it.
+HoyoVoice samples the feed at six frames per second. It reuses a stable screen read, waits for text to settle and can start a complete sentence while the rest types out. A changing nameplate alone cannot replay the same line left on screen.
 
-Calibrating a screen type takes captures, not guesswork: every logged event saves the raw OCR blocks to `captures/shots/<id>.json`, and `python tools/replay.py <recording> --game genshin` runs a whole session back through the real classifier.
+The voice activity detector (VAD) listens to stereo game audio before the reader speaks. It learns which speakers the game usually voices, holds back synthesis for them and stops playback if voiceover starts late. Once the reader starts a line, a sound effect in the center of the stereo mix can no longer silence the remaining sentences on its own.
 
-## Project layout
+The [technical guide](docs/README.md) explains how the reader makes these decisions, what the dashboard counts and which measurements led to the current thresholds.
 
-| Path | Purpose |
+## Casting — `voices.json`
+
+Use the dashboard for live casting, devices, game selection and the recording folder. For other settings, **stop HoyoVoice before editing** `voices.json`. The running app holds a copy and writes it back on cast changes.
+
+This example shows the structure. Merge the entries you want into your existing file so you keep your cast, saved designs and pronunciation table.
+
+```json
+{
+  "characters": {
+    "Aunt Mira": {"voice": "af_bella", "speed": 1.05},
+    "Captain Arden": {"voice": "am_fenrir", "speed": 0.95}
+  },
+  "defaults": {"female": "af_nova", "male": "am_michael", "narrator": "bm_george"},
+  "always_voiced": ["Clockwork Herald"],
+  "always_read": ["Captain Arden"],
+  "settings": {
+    "game": "auto",
+    "recordings_dir": "~/Videos",
+    "choice_speaker": "Traveler",
+    "overlay_speaker": "Aunt Mira",
+    "text_fixes": {"lason": "Iason"},
+    "pronunciations": {"Wishpower": "Wish power"},
+    "sound_effects": {"cough": "sounds/cough.wav", "sigh": "Ahem."}
+  }
+}
+```
+
+`speed` is a multiplier with `1.0` as normal. `always_voiced` stores the **muted** names, and `always_read` stores the **always** names. Leave `choice_speaker` at `null` for the game-specific player name. `text_fixes` corrects an OCR mistake. `pronunciations` changes only what gets spoken. A sound file path is relative to the project folder.
+
+See [all shipped defaults](voices.example.json) and the [settings reference](docs/README.md#settings-reference) for device names, OCR, text matching, stage directions and voiceover detection.
+
+## Recording and screenshots
+
+Choose the folder under the preview and click **Set**. It defaults to `~/Videos`. The dashboard lists recent screenshots and recordings together.
+
+- **Screenshot** copies the current full-size frame to `shot_<time>.jpg`. If OCR data is available, a matching `.json` file in the folder holds the active game and latest text blocks. Use this pair for a missed panel or a misread name.
+- **Record** starts a video. Click **Stop recording** and wait for the finished MP4 before quitting. HoyoVoice keeps the raw MKV until the final file is assembled. Use video for repeats, interruptions and missed voiceover.
+
+When HoyoVoice speaks, the MP4 has three synchronized audio tracks. Choose one in a player such as VLC.
+
+| Track | What it contains |
 |---|---|
-| `live.py` | Orchestrator: capture, classify, gate, synthesize, play, record, serve |
-| `hv_platform/` | Platform backends (capture, audio, OCR daemon, TTS, playback) — `darwin.py` / `win32.py` behind `base.py` |
-| `tools/ocrd.swift` | Apple Vision OCR daemon (compiled to `tools/ocrd` by setup) |
-| `tools/ocrd_win.py` | Windows OCR daemon (RapidOCR / Windows.Media.Ocr, same protocol) |
-| `tools/classify.py` | Game-agnostic entry point to classification |
-| `tools/profiles/` | Per-game screen layouts — `hsr.py` / `genshin.py` behind `base.py` |
-| `tools/change_gate.py` | Pixel gate that skips OCR while on-screen text is static |
-| `tools/anchors.py` | Game-chrome template matching + ROI cropping (`tools/profiles/anchors/`) |
-| `tools/textmap.py` | Snap a read line back to the game's own text (`settings.textmap`); also the dump checker CLI |
-| `tools/ocr_bench.py` | Measure the OCR: frame corpora (`extract`/`capture`) scored for stability, accuracy and stabilization policy |
-| `tools/vad.py` | Silero VAD onnx wrapper (torch-free), with its memory capped at 8s |
-| `tools/webui.py` | Dashboard (Flask, single page) + `VERSION` |
-| `tools/replay.py` | Replay a recording through the real pipeline (see below) |
-| `tools/pronounce_names.py` | Character-name spoken forms + roster fetch; audits them against Kokoro's phonemizer |
-| `tools/textmap_words.py` | Scan a TextMap dump for words the synthesizer will mispronounce, ranked by how often the games say them |
-| `tools/voice_design.py` | Shared pitch, formant, tone and effects processing for studio and live reads |
-| `tools/voice_studio.py`, `tools/studio/` | Studio endpoints, designer, comparison player and voice library |
-| `tools/voicepack.py` | Reads/verifies an imported voice pack (`.pt`, `.safetensors`, `.npy`, `.npz`, `.bin`) |
-| `voices.json` | Casting + settings |
-| `voices_custom/` | Voice packs added from the dashboard, in canonical form |
-| `setup.sh` / `setup.ps1` | One-time install (macOS / Windows) |
-| `hoyovoice.sh` / `hoyovoice.py` | start / stop / status / log / restart (macOS shell / cross-platform) |
-| `plans/` | Release process, pre-merge checklist, Windows first-run checklist, OCR roadmap, anchor/ROI design, OCR engine research |
+| `mix` (default) | Game audio with reads boosted by 8 dB and trimmed where playback was interrupted. |
+| `game` | Just the capture. Listen here to tell whether the game voiced a line. |
+| `tts` | Just HoyoVoice, with silence between reads so the timing matches the video. |
+
+A recording with no reads has **only the game track**. macOS records H.264 through VideoToolbox. Windows probes NVIDIA, Intel and AMD H.264 encoders on the first recording and falls back to `libx264` if none works or the selected encoder fails to start. Look for `[recording] encoder:` in the log.
 
 ## Debugging a session
 
-Two things make problems reproducible without re-playing the game:
+1. **Download log** before clearing the log or restarting. It includes the build, environment, analytics, cast, decisions and console output. Look for `↳ synth heard:` to see how a name or stammer was pronounced.
+2. For a screen problem, save a [screenshot](#recording-and-screenshots). For events with a camera icon, the log's shot number also points to `captures/shots/<id>.jpg` and, when available, `captures/shots/<id>.json`. Copy these while the session is fresh. The app rotates old shots and reuses IDs.
+3. For a timing problem, note the timestamp and replay a short section of the recording. Replace `recording.mp4` with your own path. The examples start 68 seconds in and run for 30 seconds.
 
-1. **⤓ Download log** in the dashboard — environment, analytics, casting, every decision, and the console log in one file. A line the TTS path changed carries a second `↳ synth heard:` line with what the synthesizer was actually handed; respellings and delivery fixes are invisible everywhere else by design, which otherwise leaves "is that fix even running on this machine?" unanswerable from a log.
-2. **Record the session** (⏺), then replay it through the real pipeline:
+**macOS**
 
 ```sh
-python tools/replay.py ~/Videos/rec_20260803_112929.mp4 --start 68 --duration 30
+.venv/bin/python tools/replay.py "recording.mp4" --start 68 --duration 30 --game genshin
 ```
 
-That runs the actual OCR daemon, classifier, stabilization, dedupe, VAD gate and yield against the recording — only capture, TTS and playback are simulated — in a throwaway state directory, so it can't touch your casting or caches. On a recording with a **game** track it replays the game audio alone; older single-track recordings still carry the original reads in their audio, and replay says which it used. Most behaviour questions ("why did it read that twice?") are answerable this way in about a minute. Runs on either platform.
+**Windows PowerShell**
+
+```powershell
+.\.venv\Scripts\python.exe tools\replay.py "recording.mp4" --start 68 --duration 30 --game hsr
+```
+
+Both commands accept `--game hsr` or `--game genshin`. Omit the flag to use the configured profile, which defaults to automatic detection. Replay uses the real OCR, screen detection, stabilization, repeat checks and audio decisions. It simulates capture, synthesis and playback in temporary state. Add `--voices voices.json` to seed it with a copy of your settings and cast.
+
+Replay runs in real time and waits another 12 seconds for the last lines to finish. A `capture stalled` message just before `[replay complete]` can appear during that wait. The clip runs once.
+
+Replay selects `game` when available and reports which track it used. On older, mixed-only recordings, the original HoyoVoice reads can sound like game speech to the detector.
+
+**Before sharing a report**, check logs and captures for private details such as paths, player names, chats and account IDs. Include the relevant time and what you expected to hear.
 
 ## Troubleshooting
 
-- **Black preview:** HDCP is on (console setting), or the wrong video device is selected.
-- **Your capture card isn't in the dropdowns:** it's off the USB bus — replug it; capture auto-recovers within ~10s.
-- **Recording sounds fast or crackly:** you've rerouted audio through ffmpeg — don't; sox only (see warning above).
-- **A character talks over their own VO:** tick their **muted** box; some processed voices are invisible to speech detection.
-- **An unvoiced character keeps getting skipped as "voiced", or cut off mid-line:** tick their **always** box. The log shows `always-read` on each line read that way.
-- **You hear VO but the VAD never sees speech (max stays 0.00 at a healthy dB):** your console negotiated surround over the passthrough chain, and game dialogue lives in the center channel — the card's 2-channel USB audio only gets front L/R. Set the console's audio output to stereo (PS5: Settings → Sound → Audio Output → Linear PCM, Number of Channels 2.0).
-- **A menu/board screen gets narrated:** file an issue with the log tail and a screenshot — screen detectors are cheap to add. Every logged event also saves the raw OCR blocks to `captures/shots/<id>.json`, which is what a fix needs.
-- **Capture device busy:** close OBS/QuickTime; the card allows one client.
-- **Nothing comes out of the device you picked in "speaks to":** the console log says which output it resolved (`[audio] output → …`) and lists what it can see when a saved name no longer matches — a device that's off or asleep drops off that list, and HoyoVoice keeps talking on the system default until it's back.
-- **Windows: lines are slow to appear or misread.** Check the startup log for the OCR engine: `engine: rapid (directml, …)` is the good path — the startup probe reads ~115–194 ms, and real dialogue frames average ~320 ms with the default ROI cropping. Judge health by `ocr_avg_ms` in the dashboard, not the probe; over ~600 ms average will lag the 6 fps loop. If it says `windows`, DirectML didn't install — rerun `setup.ps1`, or `.venv\Scripts\pip install onnxruntime-directml`. The built-in Windows engine is only a fallback and misreads small game fonts. Force a choice with the `HOYOVOICE_OCR_ENGINE` environment variable (`auto`, `rapid`, `windows`).
+| Symptom | First check |
+|---|---|
+| Blank preview | Click **Resume**. If the screen stays black, check the video picker, PS5 HDCP and whether another capture app has the card open. Reconnect the card if missing. |
+| Speech in the studio but none in the game | Try **Test TTS → Speak**. Check the Windows **speaks to** output and `[audio] output` in the console, or the Mac system output. A missing Windows device falls back to the system default. |
+| Game speech is audible but **vad** stays near zero | Select the capture card's audio input. Check for stereo output from the console. A surround setup can put dialogue in a center channel missing from the card's stereo feed. On PS5 try Linear PCM and 2.0 channels. |
+| One character talks over the game or goes silent | Check **muted** and **always** in [Casting](#adding-your-own-voice-actors). A log entry with `always-read` indicates the voiceover check was bypassed. |
+| Windows OCR is slow or drops spaces | Look for `rec model: rec_en.onnx` and `engine: rapid (directml, …)`. Auto mode may choose the native Windows reader if RapidOCR fails or runs too slowly. Rerun setup and check the [Windows OCR tests](plans/WINDOWS-TESTING.md#4-ocr-bake-off). |
+| A line gets stuck, repeats or starts half-typed | Save a short recording and check **ocr saved**. Compare with the [change gate](docs/README.md#capture-and-ocr) disabled to narrow down the cause. |
+| A pronunciation fix did not arrive after pulling | [Merge the updated spellings](#updating-an-existing-installation) on the computer doing the reading. Check `↳ synth heard:` in its log. |
+| The dashboard will not load | Check `status` and `log` with your platform's launcher. Stop any other HoyoVoice checkout using port 8470 before restarting. |
 
-  The line above it should read `[ocrd_win] rec model: rec_en.onnx`. Without it RapidOCR is recognising English with its bundled Chinese-trained model, which fuses words ("fora", "RinTohsaka") — rerun `setup.ps1`, or point `HOYOVOICE_REC_MODEL` and `HOYOVOICE_REC_KEYS` at the model and its dictionary.
+## Project layout
 
-- **Words are being spoken half-typed, or the log looks like it stopped reading.** The change gate skips OCR while the text region is unchanged, so a bug there shows up as either stale text or no savings. `ocr saved` in the dashboard metrics is the count of skipped calls: zero on static dialogue means it is failing open on every frame, and lines cut mid-word mean it is skipping when it shouldn't. `settings.change_gate: false` turns it off, which is the fastest way to tell whether it is involved at all.
-- **A name is still mispronounced after you pulled a fix for it.** `voices.json` is gitignored — it's yours, seeded from `voices.example.json` on first run only — so a pull never updates the spoken forms in it. Stop the app and run `python tools/pronounce_names.py --write`, which merges the shipped table in (and the rosters' documented genders into `settings.genders`) and overwrites any entry that has since changed. The `↳ synth heard:` line in the log tells you which respelling is actually in play, and second machines are the usual culprit: each one has its own `voices.json`, seeded whenever *it* was first run.
-- **Windows: dashboard won't load / app won't start.** An orphaned instance is holding port 8470 — `python hoyovoice.py stop`, then check Task Manager for stray `python.exe` / `ffmpeg.exe`.
+[`live.py`](live.py) runs the reader. [`hv_platform/`](hv_platform/) handles platform devices and synthesis. [`tools/profiles/`](tools/profiles/) holds the game layouts. [`tools/webui.py`](tools/webui.py) serves the dashboard and [`tools/studio/`](tools/studio/) contains the designer. See the [full source map](docs/README.md#project-layout) for the OCR, speech and replay tools.
 
 ## Contributing / releases
 
-Changes go in `CHANGELOG.md` under *Unreleased* (Keep a Changelog, SemVer). Both game profiles are fully calibrated today; the most-wanted contribution is captures of screens that misbehave — every logged event saves its raw OCR blocks to `captures/shots/<id>.json`, and that file plus the log tail is what a new detector or band fix needs (see **Debugging a session**).
+Reports are most useful with a [log and a matching capture](#debugging-a-session). For code changes, run the [hardware-free tests](docs/README.md#testing-a-change) and record the behavior and evidence under **Unreleased** in the [changelog](CHANGELOG.md). See the [pre-merge checklist](plans/PRE-MERGE.md) and [release process](plans/RELEASING.md).
 
 ## Disclaimer
 
-Fan-made accessibility tool. Not affiliated with or endorsed by HoYoverse/miHoYo. It only observes an HDMI feed and plays audio on your computer — it does not modify the game, inject input, or touch game files. Voices are synthetic and are not intended to imitate the games' official voice actors.
+HoyoVoice is a fan-made accessibility tool, unaffiliated with and unendorsed by HoYoverse/miHoYo. It observes an HDMI feed and plays audio on your computer. No game content ships in this repository. The voices are synthetic and are not intended to imitate the games' official voice actors.
 
-That last point is yours to keep once you import a voice: **Add voice file** will load any Kokoro voice pack you point it at, and the licence of a pack you downloaded — and whether it is a clone of a real person's voice — is between you and wherever you got it. Imported packs stay on your machine (`voices_custom/` is gitignored) and this project neither ships nor endorses any of them.
+Imported packs stay on your machine in the Git-ignored `voices_custom/` directory. This project neither ships nor endorses them. Check that you have permission to use any voice you import.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © Wizard Bodega
