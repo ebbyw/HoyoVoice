@@ -177,7 +177,11 @@ function paintSources() {
 function loadDraft(data, title = "", preset = "custom") {
   draft = JSON.parse(JSON.stringify(data));
   $("preset").value = preset;
-  $("name").value = title;
+  // A full-length custom name gains "cu_" on export. A programmatic
+  // assignment can exceed maxlength even when the original input fit.
+  const name = $("name");
+  if (title.length > name.maxLength) title = title.replace(/^cu_/, "");
+  name.value = title.slice(0, name.maxLength).replace(/[\uD800-\uDBFF]$/, "");
   $("pool").value = "manual";
   paintControls();
   paintSources();

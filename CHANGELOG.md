@@ -27,6 +27,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Long voice names round-trip through recipes.** A 48-character name
+  gained a three-character prefix on export, so saving the imported
+  recipe failed its own name limit. The editor now removes that extra
+  prefix when needed and keeps copy and remix names within the limit.
+
 - **Safer setup and restart.** A model file left halfway through a
   download used to pass the next setup just by existing. Both installers
   check the digest again and replace the file only after verification.

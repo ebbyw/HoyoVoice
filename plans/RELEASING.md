@@ -19,7 +19,7 @@ Move everything under `## [Unreleased]` into a dated section, leaving
 ```
 ## [Unreleased]
 
-## [0.12.0] - 2026-09-01
+## [0.12.0] - 2026-08-30
 ```
 
 Fold fixes to features that never shipped into the feature entry they belong
@@ -31,7 +31,7 @@ topic branches merge rather than squash — see Branch hygiene below.)
 Commit and push this directly to `main`:
 
 ```sh
-git commit -am "docs: cut 0.12.0 in the changelog"
+git commit -m "docs: cut 0.12.0 in the changelog" -- CHANGELOG.md
 git push origin main
 ```
 
@@ -43,7 +43,7 @@ second machine is always the one that reports the fix "not working".
 ## 2. Verify before merging the release PR
 
 ```sh
-for t in tools/test_*.py; do .venv/bin/python "$t" || break; done
+(for t in tools/test_*.py; do .venv/bin/python "$t" || exit 1; done)
 ```
 
 ## 3. The release-please PR
@@ -52,7 +52,8 @@ The push in step 1 (or any `fix:`/`feat:` commit before it) triggers
 release-please to open or update a PR titled `chore(main): release X.Y.Z`.
 It bumps `VERSION` in `tools/webui.py` (marked with the
 `# x-release-please-version` comment release-please's `extra-files` config
-looks for) and `version.txt` at the repo root, computing the bump — patch for
+looks for), `version.txt` and `.release-please-manifest.json` at the repo
+root, computing the bump — patch for
 `fix:`, minor for `feat:` — from conventional commit types since the last
 tag. If that doesn't match the version you just wrote into the changelog
 heading, add a `Release-As: 0.12.0` footer to a commit to override it.
@@ -86,8 +87,9 @@ made by hand with `gh release create v0.12.1 --target <merge sha>
 This PR was generated with [Release Please](https://github.com/googleapis/release-please). See [documentation](https://github.com/googleapis/release-please#release-please).
 ```
 
-Merge with a merge commit (not squash) once the PR's diff (`VERSION` and
-`version.txt`, nothing else) and description look right.
+Check that the PR changes only `tools/webui.py`, `version.txt` and
+`.release-please-manifest.json`, and that all three versions agree with the
+dated changelog. Review the description and merge with a merge commit.
 
 ## 4. After merge
 
@@ -95,7 +97,7 @@ Merging the PR is what tags and publishes:
 
 ```sh
 gh release list | head -3      # confirm 0.12.0 shows and reads "Latest"
-git pull origin main            # bring the bumped VERSION locally
+git pull --ff-only origin main  # bring the bumped VERSION locally
 ```
 
 Then verify the running app matches:
@@ -117,14 +119,14 @@ Topic branches merge with `--no-ff` (`Merge <branch>: <one-line summary>`) —
 **never squash**. The measurements that justify each fix live in the commit
 messages, and the collapsed changelog entry deliberately doesn't carry them.
 
-Afterwards, remove the worktree and delete the branch, but confirm the tip is
-an ancestor of `origin/main` first:
+After the push, switch to the main checkout and confirm the worktree
+is clean. Use `git worktree list` to find its path. Set `branch` and
+`worktree` to the topic branch and its actual worktree path. A branch
+cannot be deleted while it is checked out.
 
 ```sh
-git merge-base --is-ancestor <branch> origin/main && git branch -d <branch>
-git worktree remove .claude/worktrees/<name>
+git fetch origin &&
+  git merge-base --is-ancestor "$branch" origin/main &&
+  git worktree remove "$worktree" &&
+  git branch -d "$branch"
 ```
-
-`git worktree remove` warns about "discarded commits" when the branch ref is
-the only thing left pointing at them. That warning is expected once the
-ancestor check above has passed.

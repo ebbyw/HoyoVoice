@@ -185,9 +185,11 @@ After setup, run the plain Python tests from the repository root. No capture dev
 **macOS**
 
 ```sh
-for t in tools/test_*.py; do
-  .venv/bin/python "$t" || break
-done
+(
+  for t in tools/test_*.py; do
+    .venv/bin/python "$t" || exit 1
+  done
+)
 ```
 
 **Windows PowerShell**
@@ -198,7 +200,7 @@ Skip the macOS launcher test, which invokes `zsh`. The other scripts run directl
 $tests = Get-ChildItem .\tools\test_*.py -Exclude test_hoyovoice_wrapper.py
 foreach ($test in $tests) {
     & .\.venv\Scripts\python.exe $test.FullName
-    if ($LASTEXITCODE -ne 0) { break }
+    if ($LASTEXITCODE -ne 0) { throw "Test failed $($test.Name)" }
 }
 ```
 

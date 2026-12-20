@@ -292,16 +292,15 @@ byte-identity was the wrong bar), the Windows `ocr_ms` half passed in the
 
 ### (c) A screen ships as data
 
-The original candidate is gone: the book/inventory reading UI shipped as
-hand-written profile code (`READABLE_*` in `tools/profiles/genshin.py`,
-pinned by `tools/test_genshin_readable.py`) before this stage got to it —
-the second time a screen has outrun the anchors path. 4c now waits for the
-next screen either game adds: when one appears, build it as an anchor pack
-+ ROI + bands in the spec file, from captures, with no new detector code in
-the profile. That remains the success criterion for the phase — a new
-screen becomes a capture session and a JSON edit, not a release. If the
-games stop adding screens first, 4c retires with nothing lost: (a) and (b)
-carry the ROI cost win on their own.
+The book reader, character trials, field tutorials and Star Rail chat
+variants already have tested profile rules. Leave them in place. A
+field tutorial shares Confirm with dialogue, so that label alone cannot
+select a region. An anchor needs distinctive, stable chrome.
+
+Phase 4c is waiting for a suitable new screen. Its success criterion is a
+self-calibrating anchor, region and bands described by data in the spec,
+with the existing full-frame fallback. Avoid committing template crops.
+The measured OCR savings from phases 4a and 4b stand independently.
 
 ## Rejected along the way
 

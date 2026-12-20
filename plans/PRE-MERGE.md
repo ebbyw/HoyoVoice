@@ -30,10 +30,10 @@ them from the changelog is acceptable, losing them entirely is not.
 
 ## 2. Version + release section
 
-See **[RELEASING.md](RELEASING.md)** for the sequence. In short: `VERSION` in
-`tools/webui.py` is the single source of truth, bump it and date the changelog
-section, then publish a GitHub release with `gh release create` — pushing the
-tag alone leaves the repo page advertising the previous version.
+Follow [RELEASING.md](RELEASING.md) when cutting a release. Date the
+handwritten changelog section and copy its notes into the release PR.
+Release Please updates the version files, creates the tag and publishes
+the GitHub release. Check all three after merging.
 
 ## 3. Re-verify both platforms after the final rebase
 
@@ -49,7 +49,7 @@ tag alone leaves the repo page advertising the previous version.
 ## 4. Run the tests, then replay
 
 ```bash
-for t in tools/test_*.py; do .venv/bin/python "$t" || break; done
+(for t in tools/test_*.py; do .venv/bin/python "$t" || exit 1; done)
 ```
 
 Then replay a recording that exercises the area you changed
@@ -84,8 +84,9 @@ Recorded so they aren't mistaken for oversights.
   with rejections.
 - **Word-level OCR fusions survive on Windows, at a much lower rate.** The
   English recognition model (0.7.3) took fusion-class defects from 333 to 144
-  over an 81-shot corpus. Run-on repair only splits into two known words, so
-  three-way fusions still get through. The shipped mitigation is canonical-text
+  over an 81-shot corpus. Run-on repair can split two or
+  three words. It still leaves uncertain splits alone to avoid changing
+  a correct word or a proper name. The shipped mitigation is canonical-text
   snapping (`settings.textmap`, phase 5 of
   [OCR-INTEGRATION-PLAN.md](OCR-INTEGRATION-PLAN.md)) — user-seeded, local-only,
   so a box without a map still sees the raw fusions.
