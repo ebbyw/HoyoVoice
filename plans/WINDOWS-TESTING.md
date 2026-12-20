@@ -2,115 +2,188 @@
 
 ## Status
 
-Windows is a supported platform, not an experiment: many clean end-to-end
-sessions on real hardware since 2026-07-28. Verified there: setup, device
-enumeration, DirectShow video capture, WASAPI audio capture (48k stereo
-contract holds), OCR → classify → speaker detection → auto-casting, Kokoro TTS
-(~0.9–1.1s synth), playback, dedupe, recording + mux, the output-device picker,
-and both games' profiles.
+For ordinary installation, start with the [Windows quick start](../README.md#windows).
+Use this checklist to isolate a device, recognition or playback problem.
 
-**Use RapidOCR on DirectML** (~115–194ms/frame on simple frames; a busy
-dialogue frame averages ~554ms full-frame, ~321ms with the default ROI
-cropping — see §4 on which number to judge by). The built-in Windows
-engine mangles this font
-("rabbit-head Nt bad or clown"), reports no confidence — so the
-`MIN_CONF` junk filter (`tools/profiles/base.py`) does nothing — and is only
-a fallback.
+On real hardware, sessions since July 2026 have exercised DirectShow video,
+48 kHz stereo WASAPI capture, OCR, both game profiles, casting, Kokoro
+playback, output switching and recording. Synthesis took roughly 0.9–1.1
+seconds in those runs.
 
-The checklist below is still the way to bring up a *new* Windows box, or to
-isolate a subsystem when one misbehaves: each step exercises one file.
+**Use RapidOCR on DirectML** when available. The startup probe took
+115–194 ms on the test machine. A busy dialogue frame averaged 554 ms,
+or 321 ms with regional reads enabled. [Step 4](#4-ocr-bake-off) explains
+how to compare the two readers. The built-in Windows engine is the fallback.
+It struggled with the game font and supplies no confidence scores.
 
-The work reaches that machine through git only. Fix in the repo, push, pull
-there — never hand-edit files on it.
+For an existing checkout, [pull the update and refresh setup](../README.md#updating-an-existing-installation)
+on the Windows machine. Keep code fixes in Git. The cast, designs and device
+choices stay local to that machine.
 
-Gotchas found the hard way (all fixed in code — listed so they aren't
-re-diagnosed):
+## Common symptoms
 
 | Symptom | Cause |
 |---|---|
-| `setup.ps1` parse errors | PS 5.1 reads BOM-less scripts as ANSI; UTF-8 em-dashes decoded into a smart quote that terminated strings. Keep the script ASCII-only. |
-| ffmpeg "not found" after winget installed it | The launching shell predates the PATH edit; that stale PATH follows into subprocesses. Backend re-reads PATH from the registry. |
+| `setup.ps1` parse errors | PowerShell 5.1 read a BOM-less script as ANSI. A UTF-8 dash became a quote that ended a string. Keep the script ASCII-only. |
+| ffmpeg "not found" after winget installed it | A terminal opened before installation can pass a stale PATH to subprocesses. The backend refreshes PATH from the registry. |
 | Process dies on the first spoken line | cp1252 stdout can't encode `→`. UTF-8 is forced now. |
 | PortAudio -9984 | WASAPI settings passed to a non-WASAPI device entry. |
 | Flood of "The image is unrecognized" | Reading `live_frame.jpg` while ffmpeg rewrites it — **99/120 naive reads are torn**. Frames are read as validated bytes and decoded from memory. |
-| VAD says 0.00 during real VO | The tail-reader fell behind under load and judged "now" using stale audio. Backlogs >1s are dropped; the dashboard shows `LAG Xs`. |
+| VAD says 0.00 during real VO | The tail-reader fell behind under load and judged "now" using stale audio. The dashboard shows `LAG` and drops backlogs over one second. |
 | Loading screens read as dialogue | The build/UID strip is one block in Vision, split (and underscore-less) in Windows OCR. Matched on the joined strip now. |
 | Extra console windows | `DETACHED_PROCESS` + `CREATE_NO_WINDOW` are mutually exclusive. |
-| A line takes tens of seconds to speak | The detector loses light subtitles over bright backgrounds — 12/37 frames on a measured capture — and every miss reset stabilization. Fixed by background flattening in the daemon (30/37) plus `MISS_TOLERANCE` in the orchestrator. Note: encoder load during recording was ruled out; the recordings kept up with wall clock (177s captured of 180s). |
-| Words fused together ("RinTohsaka", "fora") | RapidOCR's bundled recognition model is Chinese-trained and Chinese has no spaces. `setup.ps1` now downloads `models\rec_en.onnx`; the startup log must read `[ocrd_win] rec model: rec_en.onnx`. |
-| The dashboard preview 500s | ffmpeg replaces `live_frame.jpg` by rename, and opening it mid-rename raises `PermissionError` on Windows rather than returning stale bytes. One retry, then a 503 the dashboard refreshes past. |
-| A pronunciation fix "didn't land" after a pull | `voices.json` is gitignored and per-machine. Stop the app and run `python tools/pronounce_names.py --write`. |
-| Speech comes out of the wrong speakers | `settings.output_device`; the console log says which output it resolved (`[audio] output → …`) and lists what it can see when a saved name no longer matches. |
-| Dashboard won't load / app won't start | An orphaned instance is holding port 8470 — `python hoyovoice.py stop`, then check Task Manager for stray `python.exe` / `ffmpeg.exe`. |
+| A line takes tens of seconds to speak | The original detector found light subtitles on bright backgrounds in 12 of 37 frames. Background flattening raised that to 30 of 37. `MISS_TOLERANCE` also prevents a single miss from resetting the reader. Encoder load was ruled out because the recording captured 177 of 180 seconds. |
+| Words fused together ("RinTohsaka", "fora") | RapidOCR's bundled model can omit English word boundaries. Setup downloads `models\rec_en.onnx`. Check for `[ocrd_win] rec model: rec_en.onnx` in the log. |
+| The dashboard preview 500s | Opening `live_frame.jpg` during a rename can raise `PermissionError`. The server retries once and can return 503 until the next refresh. |
+| A pronunciation fix "didn't land" after a pull | `voices.json` is gitignored and per-machine. Stop the app and run `.\.venv\Scripts\python.exe tools\pronounce_names.py --write`. |
+| Speech comes out of the wrong speakers | Check `settings.output_device` and the device resolved in `[audio] output → …`. When a saved name no longer matches, the log lists available devices. |
+| Dashboard won't load / app won't start | Another instance can hold port 8470. Check `python hoyovoice.py status`, the console log and Task Manager for the previous session before starting a second one. |
 
-Work through the list below in order on a fresh box — each step isolates one
-subsystem, so a failure points at exactly one file. It was written when the
-backend (`hv_platform/win32.py`, `tools/ocrd_win.py`, `setup.ps1`,
-`hoyovoice.py`) had been verified only off-Windows, against the golden frame
-(`captures/frame_001.png`) and a stub-backend smoke test; those references are
-still the fastest way to tell "this machine is wrong" from "this code is
-wrong".
+After setup, run the remaining checks from the project root in PowerShell. Stop
+HoyoVoice and close other capture apps before steps 1–5. The capture tests
+use their own files in `captures/` and need the device to be free.
 
 ## 0. Setup
 
 ```powershell
-git clone <repo> ; cd HoyoVoice
-powershell -ExecutionPolicy Bypass -File setup.ps1
+git clone https://github.com/ebbyw/HoyoVoice.git
+cd HoyoVoice
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-- If ffmpeg/Python were just installed by winget, open a **new** terminal and re-run `setup.ps1` (PATH refresh).
-- Expected downloads: Silero VAD (~2 MB), Kokoro ONNX model + voices (~340 MB).
-- Also verify on the Mac after pulling: `./hoyovoice.sh start` still works — the refactor is supposed to be behavior-neutral there. Do this FIRST if the Mac is handy.
+If winget just installed Python, open a new PowerShell window in `HoyoVoice`
+and rerun the setup command. Expect Silero VAD, Kokoro and its voices,
+and the English recognition model and dictionary (`models\rec_en.onnx`
+and `models\rec_en_dict.txt`). Look for `DirectML active: True` on a
+GPU setup. The installer removes the CPU ONNX Runtime wheel before
+installing DirectML because the packages share import paths. For a new install,
+[merge the bundled pronunciations](../README.md#windows) before first launch.
 
 ## 1. Device enumeration
 
 ```powershell
-.venv\Scripts\python.exe -c "from hv_platform import get_backend; v,a = get_backend().list_devices(); print('video:', v); print('audio:', a)"
+@'
+from hv_platform import get_backend
+video, audio, output = get_backend().list_devices()
+print('video:', video)
+print('audio:', audio)
+print('output:', output)
+'@ | .\.venv\Scripts\python.exe -
 ```
 
-- ShadowCast should appear in the video list (dshow names) and its mic input in the audio list (sounddevice/WASAPI names — these are intentionally different enumerators).
-- If the video list is empty: check Windows Settings → Privacy → Camera (dshow can be silently blocked), and that OBS isn't holding the device.
+- Find your capture card in the DirectShow video list and its input in the WASAPI audio list. The names can differ. Check the output list for your headset or speakers.
+- If the video list is empty, check Windows camera privacy settings and close any other app using the card.
 - If parsing misses devices, run `ffmpeg -f dshow -list_devices true -i dummy` and compare against `_list_dshow_video()` — ffmpeg's stderr format varies by version and the parser handles two known layouts.
 
 ## 2. Video capture alone
 
+Leave a dialogue line on screen. When prompted, enter the DirectShow video name from step 1.
+
 ```powershell
-.venv\Scripts\python.exe -c "from pathlib import Path; import time; from hv_platform import get_backend; b = get_backend(); v = b.create_video_capture({'video':'<EXACT NAME>','audio':''}, Path('captures/live_frame.jpg'), 6); v.restart(); time.sleep(5); print('alive:', v.alive); v.kill()"
+$video = Read-Host 'Video input name'
+@'
+from pathlib import Path
+import sys, time
+from hv_platform import get_backend
+
+capture = get_backend().create_video_capture(
+    {'video': sys.argv[1]}, Path('captures/check_frame.jpg'), 6
+)
+try:
+    capture.restart()
+    time.sleep(5)
+    print('alive:', capture.alive)
+finally:
+    capture.kill()
+'@ | .\.venv\Scripts\python.exe - "$video"
 ```
 
-- `captures/live_frame.jpg` should exist and refresh (~6 fps). Open it — you should see the console feed (remember: PS5 HDCP off).
-- If ffmpeg exits instantly: the card may not accept `-video_size 1920x1080 -framerate 30` via dshow — check its modes with `ffmpeg -f dshow -list_options true -i video="<NAME>"` and adjust `win32.py` if needed.
+- Expect `alive: True` and a new `captures/check_frame.jpg` showing the console feed. The capture samples at six frames per second. Keep that frame for step 4.
+- If ffmpeg exits, check the card's modes with `ffmpeg -f dshow -list_options true -i video="$video"`. The backend requests 1920×1080 at 30 fps.
 
 ## 3. Audio capture alone
 
-Same pattern with `create_audio_capture`, then check `captures/game_audio_48k.pcm` grows at **exactly 192,000 bytes/sec** (contract: 48 kHz stereo s16). Sanity-listen: `ffplay -f s16le -ar 48000 -ch_layout stereo captures\game_audio_48k.pcm`.
+When prompted, enter the card's audio input name from step 1.
 
-- Wrong growth rate → WASAPI auto-convert didn't engage (old sounddevice/PortAudio) or the device opened mono; both paths exist in `AudioCapture` — instrument with prints.
-- Crackles/gaps here will show up later as VAD misses — fix before moving on.
+```powershell
+$audio = Read-Host 'Audio input name'
+@'
+from pathlib import Path
+import sys, time
+from hv_platform import get_backend
+
+capture = get_backend().create_audio_capture(
+    {'audio': sys.argv[1]}, Path('captures/check_audio.pcm')
+)
+try:
+    capture.restart()
+    time.sleep(5)
+    print('alive:', capture.alive)
+finally:
+    capture.kill()
+'@ | .\.venv\Scripts\python.exe - "$audio"
+ffplay -f s16le -ar 48000 -ch_layout stereo captures\check_audio.pcm
+```
+
+The audio stream should grow at 192,000 bytes per second once capture
+starts (48 kHz stereo, signed 16-bit). Listen for missing dialogue,
+crackles or gaps. The backend can convert a mono or non-48 kHz input.
+A stereo feed with the dialogue already missing cannot be repaired by
+resampling.
 
 ## 4. OCR bake-off
 
-With the game showing a dialogue box (or using saved 1920px frames):
+Compare both readers on the same frame from step 2. A fresh checkout has no
+game screenshots. You can also substitute a full-size JPG from the dashboard's
+[Screenshot button](../README.md#recording-and-screenshots).
 
 ```powershell
-echo captures/frame_001.png | .venv\Scripts\python.exe tools\ocrd_win.py
-$env:HOYOVOICE_OCR_ENGINE="windows"; echo captures/frame_001.png | .venv\Scripts\python.exe tools\ocrd_win.py
+$frame = 'captures/check_frame.jpg'
+$previous = $env:HOYOVOICE_OCR_ENGINE
+try {
+    foreach ($engine in 'rapid', 'windows') {
+        $env:HOYOVOICE_OCR_ENGINE = $engine
+        $frame | .\.venv\Scripts\python.exe tools\ocrd_win.py
+    }
+} finally {
+    $env:HOYOVOICE_OCR_ENGINE = $previous
+}
 ```
 
-- Compare both against `captures/frame_001.ocr.json` (Vision's golden output) — feed each through `python tools\classify.py` and diff the speaker/dialogue.
-- **Resolved (rapid):** the space-dropping ("RinTohsaka") was the Chinese-trained recognition model, not resolution. `setup.ps1` downloads an English-trained one to `models\rec_en.onnx`; `HOYOVOICE_REC_MODEL` / `HOYOVOICE_REC_KEYS` override the path, and deleting the files falls back to the bundled model. Fusion-class defects over an 81-shot corpus: 333 → 144.
-- **Still true (windows engine):** Windows.Media.Ocr reports no confidence (hardcoded 1.0), so the `MIN_CONF` junk filter (`tools/profiles/base.py`) does nothing and confidence-aware stabilization degrades to yesterday's behaviour — watch for HUD noise classified as dialogue.
-- Timing — two different numbers, both real: the startup probe and simple frames run **~115–194 ms** on DirectML, while a busy full dialogue frame averages **~554 ms** (the anchor-ROI baseline; live sessions with default cropping average ~321). Judge health by the session's `ocr_avg_ms`, not the probe: over ~600 ms *average* will lag the 6 fps loop. The change gate removes most calls on static text anyway (`ocr saved` in the dashboard).
-- The 2-D gray-input trial's verdict prints here at startup: `gray input verified …` (stack copy dropped) or `gray input differs` (kept). It re-runs every session and decides per machine.
-- Force an engine with `HOYOVOICE_OCR_ENGINE` (`auto`, `rapid`, `windows`).
+- Compare the speaker, spaces and line endings against the frame. `null` means the image could not be read. `[]` means it was readable but no text was detected.
+- For a replayable OCR test, use `.\.venv\Scripts\python.exe tools\ocr_bench.py --help`. The benchmark uses the Windows backend and reports per-frame timing.
+- RapidOCR detects light subtitles on a flattened image and recognizes crops from the clean frame. Try a pale message panel too. Full-frame pale panels use the original for detection. The default detector long-edge limit is 1280 pixels. Older engine versions can fall back to a combined call.
+- **RapidOCR** should report `[ocrd_win] rec model: rec_en.onnx`. The English model reduced joined words from 333 to 144 over 81 shots. `HOYOVOICE_REC_MODEL` and `HOYOVOICE_REC_KEYS` override the model and dictionary. Without the pair, the bundled model can merge words.
+- **Windows.Media.Ocr** returns no confidence. The adapter supplies 1.0, so `MIN_CONF` in `tools/profiles/base.py` cannot filter weak HUD text.
+- For sustained performance, watch **ocr avg** (`ocr_avg_ms` in a downloaded log). The startup probe uses simpler frames. A session averaging over 600 ms per actual OCR call can lag noticeably. **ocr saved** should increase on static dialogue.
+- The gray-input trial applies on the combined recognition path. A session using separate detection and recognition can skip that message.
+- `auto` uses the startup probe to choose an engine. A failed RapidOCR load or a probe slower than 1,200 ms can select `windows`. Check the startup log for `engine: rapid (directml, …)` under normal use. Forcing `rapid` bypasses the speed check.
 
 ## 5. TTS + playback
 
 ```powershell
-.venv\Scripts\python.exe -c "from hv_platform import get_backend; import time; b = get_backend(); t = b.create_tts(); p = b.create_player(); a = t.synth('Testing, one two three.', 'af_nova', 1.0); print(len(a)/24000, 'sec'); import soundfile as sf; sf.write('tts_out/win_test.wav', a, 24000); p.play('tts_out/win_test.wav', a); time.sleep(1); print('playing:', p.playing); print('interrupted:', p.stop())"
+@'
+import time
+import soundfile as sf
+from hv_platform import get_backend
+
+backend = get_backend()
+tts = backend.create_tts()
+player = backend.create_player()
+start = time.monotonic()
+audio = tts.synth('Wait for the second bell before we cross the river.',
+                  'af_nova', 1.0)
+print('synthesis seconds:', round(time.monotonic() - start, 3))
+path = 'tts_out/win_test.wav'
+sf.write(path, audio, 24000)
+player.play(path, audio)
+time.sleep(1)
+print('playing:', player.playing)
+print('interrupted:', player.stop())
+'@ | .\.venv\Scripts\python.exe -
 ```
 
-- Measure synth time for a ~10-word line; budget expectation on CPU is 0.5–1.5 s.
+- The test prints the synthesis time for ten words. The expected CPU range is 0.5–1.5 seconds.
 - `p.stop()` must cut audio near-instantly (this is the late-VO yield path).
 
 ## 6. Full app
@@ -120,25 +193,28 @@ python hoyovoice.py start
 python hoyovoice.py log
 ```
 
-- Dashboard at http://127.0.0.1:8470: device pickers populated, Resume, preview updates, VAD metric shows channel activity (not "NO AUDIO").
-- Play an unvoiced quest: lines spoken ~1–2 s after text settles; voiced lines skipped; late-VO yield works.
-- Hot-swap devices from the dashboard; unplug/replug the card (watchdog recovery within ~10 s).
-- `python hoyovoice.py stop` — verify no orphaned `ffmpeg.exe`/`python.exe` in Task Manager (taskkill /T should get the tree).
+1. Open the [dashboard](http://127.0.0.1:8470/) while paused. Pick the capture inputs and an output, then **Apply**. **Test TTS → Speak** should use that output.
+2. Open the [voice designer](../README.md#designing-and-auditioning-voices). Try **General**, compare **Play original** with **Preview design**, then **Generate 3 variations → Play all**. Change the sample and replay the set. Previews play in the browser. The **Library → Test on HoyoVoice** check uses the configured output.
+3. For a [cast transfer](../README.md#moving-a-cast-between-machines), install the custom sources, open each recipe and save the design before importing the cast. Export a local backup first. On a conflicting import, **Cancel** should leave the whole list unchanged.
+4. Click **Resume**. Confirm the preview updates and the VAD meter shows audio activity. On an unvoiced quest, expect speech about one to two seconds after the line settles. Verify voiced skips and late interruptions. A **muted** character should stay quiet and **always** should keep reading through game voiceover. Check that the two choices clear each other.
+5. Switch output devices. The next line should use the new output. Reconnecting the capture card should recover the feed within about ten seconds.
+6. Try the recording checks below, then run `python hoyovoice.py stop` and verify that the session's capture processes exit.
 
 ## 7. Recording
 
-- ⏺ then ⏹ after ~30 s with a few TTS lines. The MP4 must have: video, game audio, TTS at correct offsets, +8 dB TTS over bed.
-- This exercises the Windows-specific `finalize()` ('q' on stdin instead of SIGINT) — a corrupt/truncated MKV means that path failed.
-- The recording encoder is probed on the first ⏺ of the session: `h264_nvenc`, `h264_qsv`, `h264_amf` in that order, each tried once against the real hardware (eight synthetic frames to `-f null`), else libx264 veryfast. The console says which: `[recording] encoder: h264_nvenc`. If that encoder then fails on the real stream, `[recording] h264_nvenc failed on the live stream — falling back to libx264` follows within two seconds and the recording continues on CPU; the frame feed must not stall through it (that was the 2026-10-30 bug). A GPU encoder is about a core of CPU given back for the length of the recording; if the line says libx264 on a box with a GPU, the driver is the first suspect.
+- Use **Screenshot** while reading a stable panel. Check the configured folder for `shot_<time>.jpg` and, if OCR blocks are available, the matching JSON with `game` and `blocks`.
+- Record about 30 seconds with a few reads. Stop the recording and wait for the MP4. Check **mix** (default, reads boosted 8 dB), **game** (capture alone) and **tts** (reads alone, aligned to the video). A clip without reads should have only **game**. [Replay](../README.md#debugging-a-session) should report the game track.
+- If the raw MKV is truncated, check `finalize()`. On Windows it asks ffmpeg to close the recording by writing `q` to its input.
+- Check the log for `[recording] encoder:`. The first recording tries `h264_nvenc`, `h264_qsv` and `h264_amf` in that order. Each probe encodes eight 1080p frames in `yuv420p`. A thumbnail probe once passed on a GPU that rejected the actual recording.
+- If no probe succeeds, or the selected encoder exits in the first 1.5 seconds, expect a CPU fallback to `libx264`. The preview and spoken dialogue should continue. An encoder failure on 2026-10-30 stopped both, because the recording and live JPEGs shared an ffmpeg process. Hardware encoding freed about one CPU core on the test box.
 
 ## Known open items
 
-- Auto-pick GPU (DirectML) for TTS — deliberately out of scope; synthesis on
-  CPU is inside the latency budget.
+- Automatic DirectML selection for TTS remains out of scope. CPU synthesis
+  met the timing target in the measured sessions.
 - Same-PC window capture (no capture card) — future idea, separate backend.
 - Windows OCR remains noisier than Apple Vision even with the English
-  model — accepted, with the textmap mitigation; the authoritative
-  write-up is [PRE-MERGE.md](PRE-MERGE.md) §6 ("Known, and deliberately
+  model. For the optional TextMap mitigation, see [PRE-MERGE.md](PRE-MERGE.md) §6 ("Known, and deliberately
   not fixed").
 - **Open bug: book-page rows misread as `hum`/`Ium` on Windows.** Best
   lead (2026-08-13): RapidOCR's per-row angle classifier on DirectML was
@@ -167,6 +243,5 @@ python hoyovoice.py log
 - **2-D gray trial — verified 2026-08-13** (same session,
   hoyovoice-20260813-095613.log): `gray input verified identical on 3
   frames — dropping the RGB stack copy`, on DirectML with `rec_en.onnx`.
-  The trial re-runs every session by design, so a rapidocr upgrade that
-  changes the answer reverts itself; the verdict lands in the startup log
-  either way (see §4).
+  The combined path reruns the comparison each session. If an upgrade
+  changes the result, the reader keeps the RGB copy and logs that choice.
