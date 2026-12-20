@@ -27,6 +27,19 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Keep the whole recording through Stop.** Two two-second segments in
+  a folder with an apostrophe produced two seconds of video and four of
+  audio. An empty audio slice also appeared to save successfully. Both
+  paths used to delete the originals. The join now uses filenames relative
+  to its list. A failed take keeps its raw parts and separate work folder.
+  On the same test the video, mix, game and speech all ended at four
+  seconds, including a read that crossed Stop.
+- **Long takes and paused sessions.** A 186-clip test exceeded the
+  Windows command-line limit. Speech now mixes in batches, with the same
+  timing and gain. A 55-clip comparison checked the decoded speech on
+  both sides of a batch boundary. The audio stream also rotates during
+  Pause, once no recording or finishing take needs it.
+
 - **Keep personal files out of the dashboard.** The recordings folder
   often contains other videos. The index and download route now agree
   on the screenshot and take names they accept. Both leave out symbolic

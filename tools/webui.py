@@ -422,7 +422,8 @@ async function tick(){
       s.game.setting==='auto'?'· reading as '+s.game.active:'';
     recOn=s.recording;
     const rb=document.getElementById('recordBtn');
-    rb.textContent=recOn?'⏹ Stop recording':'⏺ Record';
+    rb.disabled=s.finalizing;
+    rb.textContent=s.finalizing?'Finishing recording…':recOn?'⏹ Stop recording':'⏺ Record';
     rb.style.borderColor=recOn?'#e0605e':'';
     const rd=document.getElementById('recDir');
     if(document.activeElement!==rd) rd.value=s.rec_dir;
@@ -787,6 +788,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "metrics": shared["metrics_fn"](),
             "observing": shared["observing"]["on"],
             "recording": shared["recording"]["on"],
+            "finalizing": shared["recording"].get("finalizing", False),
             "game": {
                 "setting": "auto" if shared["game"].auto
                            else shared["game"].profile.name,

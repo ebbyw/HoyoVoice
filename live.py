@@ -56,7 +56,6 @@ FRAME = STATE / "captures" / "live_frame.jpg"
 # AVFoundation input drops ~12% of samples.
 AUDIO_PCM = STATE / "captures" / "game_audio_48k.pcm"
 AUDIO_BYTES_PER_SEC = 48000 * 2 * 2   # 48k, stereo, s16
-GAME_SLICE = STATE / "captures" / "game_slice.pcm"
 SHOTS = STATE / "captures" / "shots"
 SHOTS_KEEP = 300
 WAV = STATE / "tts_out" / "live.wav"
@@ -448,7 +447,7 @@ event_seq = {"n": 0}
 # a new one (see respawn_capture) — each stamped with the wall-clock offset
 # it started at, which is what lets the mux measure the gaps between them.
 recording = {"on": False, "t0": None, "clips": [], "raw": None,
-             "parts": []}
+             "parts": [], "finalizing": False}
 record_request = {"want": None}
 device_request = {"want": None}
 # set by casting edits (assign/delete): the OCR lexicon file is stale.
@@ -2400,9 +2399,8 @@ class Speech:
             self.player.play(WAV, audio, 24000)
             self.t_play = time.monotonic()
             if recording["on"]:
-                CLIPS.mkdir(parents=True, exist_ok=True)
                 offset = self.t_play - recording["t0"]
-                clip = CLIPS / f"{len(recording['clips']):04d}.wav"
+                clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
                 import shutil
                 shutil.copy(WAV, clip)
                 recording["clips"].append(
@@ -2446,7 +2444,7 @@ def probe_duration(path):
     return None
 
 
-def measure_gaps(parts, s0):
+def measure_gaps(parts, s0, durations=None):
     """Where the capture was down, measured rather than assumed.
 
     Each part records the wall-clock offset it STARTED at. How much video
@@ -2457,8 +2455,8 @@ def measure_gaps(parts, s0):
     of everything after it). The gap before part i is therefore the wall
     time between the end of part i-1's video and the start of part i."""
     gaps, prev_end = [], None
-    for p in parts:
-        dur = probe_duration(p["file"])
+    for i, p in enumerate(parts):
+        dur = durations[i] if durations is not None else probe_duration(p["file"])
         if prev_end is not None:
             g = max(0.0, p["t"] - prev_end)
             if g > 0.05:
@@ -2490,32 +2488,44 @@ def audio_keep_ranges(s0, s1, gaps):
     return keep
 
 
-def concat_parts(parts):
-    """One video file out of the recording's segments, or None.
+def new_take(folder, stamp):
+    """Reserve separate work files for each take, including failed ones."""
+    folder.mkdir(parents=True, exist_ok=True)
+    CLIPS.mkdir(parents=True, exist_ok=True)
+    n = 1
+    while True:
+        stem = f"rec_{stamp}" + (f"_{n}" if n > 1 else "")
+        if not (any(folder.glob(f"{stem}*.mp4")) or
+                any(folder.glob(f"{stem}_raw*.mkv"))):
+            break
+        n += 1
+    scratch = Path(tempfile.mkdtemp(dir=CLIPS, prefix=stem + "-"))
+    return folder / f"{stem}_raw.mkv", scratch
 
-    Segments come from separate ffmpeg runs with identical encoder
-    settings, so they stream-copy together; if that ever fails, the caller
-    keeps the longest single part rather than losing the take."""
-    parts = [p for p in parts if Path(p).exists() and Path(p).stat().st_size]
-    if not parts:
-        return None
-    if len(parts) == 1:
-        return Path(parts[0])
-    listing = Path(parts[0]).with_suffix(".parts.txt")
-    listing.write_text("".join(
-        f"file '{Path(p).as_posix()}'\n" for p in parts), encoding="utf-8")
-    joined = Path(str(parts[0]).replace("_raw", "_joined"))
-    ok = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "concat",
-         "-safe", "0", "-i", str(listing), "-c", "copy", "-y", str(joined)],
-        capture_output=True).returncode == 0
-    listing.unlink(missing_ok=True)
-    if ok:
-        return joined
-    joined.unlink(missing_ok=True)
-    print(f"[recording] concat of {len(parts)} segments FAILED — keeping the "
-          f"longest one", flush=True)
-    return Path(max(parts, key=lambda p: Path(p).stat().st_size))
+
+def concat_parts(parts):
+    """The complete video, or an error. Never substitute a single segment."""
+    paths = [Path(p) for p in parts]
+    if not paths or any(not p.stat().st_size for p in paths):
+        raise OSError("empty or missing video segment")
+    if len(paths) == 1:
+        return paths[0]
+    first = paths[0]
+    listing = first.with_suffix(".parts.txt")
+    joined = first.with_suffix(".joined.mkv")
+    # ffmpeg resolves these generated leaf names against the list's folder.
+    # A quote in the user's home or video path must not break its syntax.
+    with listing.open("x", encoding="utf-8") as fh:
+        for path in paths:
+            fh.write(f"file '{path.name}'\n")
+    try:
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror",
+             "-f", "concat", "-i", str(listing), "-c", "copy", "-n", str(joined)],
+            capture_output=True, check=True)
+    finally:
+        listing.unlink(missing_ok=True)
+    return joined
 
 
 # Audio tracks of a saved recording, in order. The mix is first and the
@@ -2528,6 +2538,58 @@ def concat_parts(parts):
 RECORDING_TRACKS = ("mix", "game", "tts")
 
 
+def clip_mix(cmd, clips, first, base_ms=0):
+    """Return the speech filter graph and append its inputs to cmd."""
+    filters, labels = [], []
+    for i, c in enumerate(clips, first):
+        cmd += ["-i", c["file"]]
+        if "mixed_ms" in c:
+            ms, prep = c["mixed_ms"], ""
+        else:
+            ms = int(c["start"] * 1000)
+            trim = (f"atrim=0:{max(c['end'] - c['start'], 0.05):.3f},"
+                    if c.get("end") is not None else "")
+            prep = (f"{trim}aresample=48000,aformat=channel_layouts=stereo,"
+                    "volume=2.5,alimiter=limit=0.95,")  # Kokoro is quiet
+        ms -= base_ms
+        filters.append(f"[{i}:a]{prep}adelay={ms}|{ms}[a{i}]")
+        labels.append(f"[a{i}]")
+    filters.append("".join(labels) + f"amix=inputs={len(clips)}:normalize=0")
+    return ";".join(filters)
+
+
+def batch_clips(clips, work):
+    """Bound both open inputs and the Windows command line.
+
+    186 ordinary clip paths already filled CreateProcess's 32,767 chars.
+    A 48-input batch leaves room for 260-character paths and the graph.
+    Each temporary mix starts at its first clip, so later batches need
+    no hours of leading silence. Preserve float precision and apply the
+    voice gain and limiter only once, before combining the batches.
+    """
+    level = 0
+    while len(clips) > 48:
+        mixed = []
+        for i in range(0, len(clips), 48):
+            group = clips[i:i + 48]
+            start = min(c["mixed_ms"] if "mixed_ms" in c
+                        else int(c["start"] * 1000) for c in group)
+            path = Path(work) / f"mix-{level}-{i}.wav"
+            cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-xerror"]
+            graph = clip_mix(cmd, group, 0, start)
+            subprocess.run(cmd + ["-filter_complex", graph + "[batch]",
+                                  "-map", "[batch]", "-c:a", "pcm_f32le",
+                                  "-rf64", "auto", str(path)],
+                           check=True, capture_output=True)
+            mixed.append({"file": str(path), "mixed_ms": start})
+            for c in group:
+                if "mixed_ms" in c:
+                    Path(c["file"]).unlink()
+        clips = mixed
+        level += 1
+    return clips
+
+
 def mux_command(raw, game_slice, clips, out, game_s):
     """The ffmpeg call that writes a recording: video, then mix / game / tts.
 
@@ -2537,33 +2599,19 @@ def mux_command(raw, game_slice, clips, out, game_s):
     tools/test_recording_tracks.py can pin the layout.
     """
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-           "-i", str(raw),
+           "-xerror", "-abort_on", "empty_output_stream", "-i", str(raw),
            "-f", "s16le", "-ar", "48000", "-ac", "2", "-i", str(game_slice)]
     if not clips:
         return cmd + ["-map", "0:v", "-map", "1:a",
                       "-metadata:s:a:0", "title=game",
                       "-metadata:s:a:0", "handler_name=game",
                       "-c:v", "copy", "-c:a", "aac", "-y", str(out)]
-    for c in clips:
-        cmd += ["-i", c["file"]]
-    filters, labels = [], []
-    for i, c in enumerate(clips, 2):        # clip inputs start at index 2
-        trim = (f"atrim=0:{max(c['end'] - c['start'], 0.05):.3f},"
-                if c.get("end") is not None else "")
-        ms = int(c["start"] * 1000)
-        filters.append(f"[{i}:a]{trim}aresample=48000,"
-                       f"aformat=channel_layouts=stereo,"
-                       f"volume=2.5,alimiter=limit=0.95,"  # Kokoro is quiet
-                       f"adelay={ms}|{ms}[a{i}]")
-        labels.append(f"[a{i}]")
-    # the tts track runs the length of the game audio, so the three tracks
-    # line up end to end instead of the last one stopping at the final clip
-    filters.append("".join(labels)
-                   + f"amix=inputs={len(clips)}:normalize=0,"
-                   + f"apad=whole_dur={game_s:.3f},asplit[tts_mix][tts]")
-    filters.append("[1:a][tts_mix]amix=inputs=2:normalize=0:duration=first"
-                   "[mix]")
-    cmd += ["-filter_complex", ";".join(filters),
+    graph = clip_mix(cmd, clips, 2)
+    # Pad silence after the last read, but also trim speech crossing Stop.
+    graph += (f",apad=whole_dur={game_s:.6f},atrim=end={game_s:.6f},"
+              "asplit[tts_mix][tts];"
+              "[1:a][tts_mix]amix=inputs=2:normalize=0:duration=first[mix]")
+    cmd += ["-filter_complex", graph,
             "-map", "0:v", "-map", "[mix]", "-map", "1:a", "-map", "[tts]"]
     for k, title in enumerate(RECORDING_TRACKS):
         cmd += [f"-metadata:s:a:{k}", f"title={title}",
@@ -2572,51 +2620,122 @@ def mux_command(raw, game_slice, clips, out, game_s):
     return cmd + ["-c:v", "copy", "-c:a", "aac", "-y", str(out)]
 
 
-def mux_recording(parts, clips, out, s0, s1):
-    """Combine: video (ffmpeg mkv segments) + game audio (byte-slices of the
-    PCM stream between recording start/stop, minus any capture gaps) + TTS
-    clips at their offsets on that same timeline."""
-    gaps = measure_gaps(parts, s0)
-    raw = concat_parts([p["file"] for p in parts])
-    if raw is None:
-        add_event("recording FAILED (no video)", "yield", None, Path(out).name)
-        print(f"[recording] no usable video segment for {out}", flush=True)
-        return
-    keep = audio_keep_ranges(s0, s1, gaps)
+def copy_game_audio(dst_path, keep):
+    """A partial read can still produce a playable MP4 with a missing track."""
     n = 0
-    with open(AUDIO_PCM, "rb") as src, open(GAME_SLICE, "wb") as dst:
+    with open(AUDIO_PCM, "rb") as src, open(dst_path, "xb") as dst:
         for a0, a1 in keep:
             src.seek(a0)
-            remaining = max(a1 - a0, 0)
+            remaining = a1 - a0
             while remaining > 0:
                 b = src.read(min(1 << 20, remaining))
                 if not b:
-                    break
+                    raise OSError("incomplete game audio")
                 dst.write(b)
                 n += len(b)
                 remaining -= len(b)
-    clips = [dict(c, start=shift_offset(c["start"], gaps),
-                  end=(None if c.get("end") is None
-                       else shift_offset(c["start"], gaps)
-                       + max(c["end"] - c["start"], 0.05)))
-             for c in clips]
-    dropped = (s1 - s0 - n) / AUDIO_BYTES_PER_SEC
-    print(f"[recording] game audio slice: {n / AUDIO_BYTES_PER_SEC:.1f}s"
-          + (f" ({dropped:.1f}s cut across {len(gaps)} capture gap(s))"
-             if gaps else "")
-          + f"; muxing {len(clips)} TTS clips into {out}", flush=True)
-    cmd = mux_command(raw, GAME_SLICE, clips, out, n / AUDIO_BYTES_PER_SEC)
-    ok = subprocess.run(cmd, capture_output=True).returncode == 0
-    if ok:
-        for p in {str(raw), *(p["file"] for p in parts)}:
-            Path(p).unlink(missing_ok=True)
-        GAME_SLICE.unlink(missing_ok=True)
+    if not n or n % 4:
+        raise OSError("empty or incomplete game audio")
+    return n
+
+
+def mux_recording(parts, clips, out, s0, s1, scratch=None):
+    """Publish only a finished take. Keep the sources on every failure."""
+    out = Path(out)
+    staged = out.with_suffix(".partial.mp4")
+    try:
+        if scratch is None:
+            CLIPS.mkdir(parents=True, exist_ok=True)
+            scratch = Path(tempfile.mkdtemp(dir=CLIPS, prefix=out.stem + "-"))
+        game_slice = scratch / "game.pcm"
+        durations = [probe_duration(p["file"]) for p in parts]
+        gaps = measure_gaps(parts, s0, durations)
+        n = copy_game_audio(game_slice, audio_keep_ranges(s0, s1, gaps))
+        raw = concat_parts([p["file"] for p in parts])
+        shifted = [dict(c, start=shift_offset(c["start"], gaps),
+                        end=(None if c.get("end") is None
+                             else shift_offset(c["start"], gaps)
+                             + max(c["end"] - c["start"], 0.05)))
+                   for c in clips]
+        game_s = n / AUDIO_BYTES_PER_SEC
+        dropped = (s1 - s0 - n) / AUDIO_BYTES_PER_SEC
+        print(f"[recording] game audio slice: {game_s:.1f}s"
+              + (f" ({dropped:.1f}s cut across {len(gaps)} capture gap(s))"
+                 if gaps else "")
+              + f"; muxing {len(clips)} TTS clips into {out}", flush=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as work:
+            mixed = batch_clips(shifted, work)
+            cmd = mux_command(raw, game_slice, mixed, staged, game_s)
+            subprocess.run(cmd, capture_output=True, check=True)
+        if len(parts) > 1 and all(durations):
+            video_s = probe_duration(staged)
+            # Allow several frames of container time-base rounding.
+            if video_s is None or video_s + 0.1 < sum(durations):
+                raise OSError("joined video is missing footage")
+        if out.exists() or not staged.stat().st_size:
+            raise OSError("output exists or mux produced an empty file")
+        staged.rename(out)
+    except (OSError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            exc = (exc.stderr or b"").decode("utf-8", errors="replace").strip()[-500:]
+        add_event("recording FAILED (raw kept)", "yield", None, out.name)
+        print(f"[recording] FAILED: {exc}. Kept sources in {out.parent} "
+              f"and {scratch}", flush=True)
+        return False
+    add_event("recording saved", "spoken", None, out.name)
+    print(f"[recording] mux ok: {out}", flush=True)
+    try:
+        for path in {raw, *(Path(p["file"]) for p in parts)}:
+            path.unlink(missing_ok=True)
         for c in clips:
             Path(c["file"]).unlink(missing_ok=True)
-        add_event("recording saved", "spoken", None, Path(out).name)
-    else:
-        add_event("recording mux FAILED (raw kept)", "yield", None, Path(raw).name)
-    print(f"[recording] mux {'ok' if ok else 'FAILED'}: {out}", flush=True)
+        game_slice.unlink(missing_ok=True)
+        scratch.rmdir()
+    except OSError as exc:
+        print(f"[recording] saved, but cleanup failed: {exc}", flush=True)
+    return True
+
+
+def finish_recording(video):
+    # The device picker and the size watchdog both restart audio capture
+    # by truncating its file. Reserve it BEFORE the video worker starts.
+    recording.update(finalizing=True, on=False)
+    raw = Path(recording["raw"])
+    out = raw.with_name(raw.name.removesuffix("_raw.mkv") + ".mp4")
+    parts = list(recording["parts"])
+    clips = [dict(c) for c in recording["clips"]]
+    s0 = recording["s0"]
+    scratch = recording["scratch"]
+
+    def finish():
+        try:
+            mux_recording(parts, clips, out, s0, s1, scratch)
+        finally:
+            recording["finalizing"] = False
+
+    try:
+        s1 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
+        # The handoff only starts the worker once the encoder releases the
+        # last segment. Neither closing the MKV nor muxing blocks the reader.
+        worker = threading.Thread(target=finish, daemon=True)
+        swap_video_async(video, finalize_first=True, on_finalized=worker.start)
+    except OSError as exc:
+        recording["finalizing"] = False
+        add_event("recording FAILED (raw kept)", "yield", None, str(exc))
+        swap_video_async(video, finalize_first=True)
+
+
+def maintain_audio(audio_cap):
+    if recording["on"] or recording["finalizing"]:
+        return
+    if not audio_cap.alive:
+        if observing["on"]:
+            print("[audio capture died — respawning]", flush=True)
+            audio_cap.restart()
+    elif AUDIO_PCM.exists() and AUDIO_PCM.stat().st_size > 1_500_000_000:
+        # Audio capture continues during Pause, growing by ~690 MB/hour.
+        print("[truncating audio stream]", flush=True)
+        audio_cap.restart()
 
 
 # One owner of the capture process at a time. A single ffmpeg holds BOTH the
@@ -2649,8 +2768,8 @@ def respawn_capture(video):
     if not recording["on"]:
         video.restart()
         return
-    part = Path(recording["raw"].replace(
-        "_raw.mkv", f"_raw.p{len(recording['parts']) + 1}.mkv"))
+    part = Path(recording["raw"]).with_suffix(
+        f".p{len(recording['parts']) + 1}.mkv")
     video.restart(record_path=part)
     recording["parts"].append(
         {"file": str(part), "t": time.monotonic() - recording["t0"]})
@@ -2677,10 +2796,15 @@ def swap_video_async(video, finalize_first=False, on_finalized=None):
     """
     def run():
         with video_lock:
-            if finalize_first:
-                video.finalize(timeout=8)
-            if on_finalized is not None:
-                on_finalized()
+            try:
+                if finalize_first:
+                    video.finalize(timeout=8)
+                if on_finalized is not None:
+                    on_finalized()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                recording["finalizing"] = False
+                add_event("recording FAILED (raw kept)", "yield", None, str(exc))
+                print(f"[recording] failed to close take: {exc}", flush=True)
             # normally the recording is already off here (this IS the stop
             # path); respawn_capture keeps one alive if it isn't
             respawn_capture(video)
@@ -3226,7 +3350,7 @@ def main():
                 capture = {k: v for k, v in want.items() if v and v != DEVICES[k]}
                 if not capture:
                     device_request["want"] = None
-                elif not recording["on"]:
+                elif not recording["on"] and not recording["finalizing"]:
                     device_request["want"] = None
                     DEVICES.update(capture)
                     VOICES.setdefault("settings", {}).update(
@@ -3242,11 +3366,15 @@ def main():
 
             if record_request["want"] is not None:
                 want, record_request["want"] = record_request["want"], None
-                if want and not recording["on"]:
-                    REC_DIR["path"].mkdir(parents=True, exist_ok=True)
-                    CLIPS.mkdir(parents=True, exist_ok=True)
+                if want and recording["finalizing"]:
+                    add_event("wait for recording to finish", "yield")
+                elif want and not recording["on"]:
                     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    raw = REC_DIR["path"] / f"rec_{ts}_raw.mkv"  # mkv: crash-safe
+                    try:
+                        raw, scratch = new_take(REC_DIR["path"], ts)
+                    except OSError as exc:
+                        add_event("cannot start recording", "yield", None, str(exc))
+                        continue
                     # stays INLINE: t0/s0 must be sampled at the moment the
                     # video starts, or every TTS clip is muxed at the wrong
                     # offset. The lock waits out a swap from a just-stopped
@@ -3259,34 +3387,19 @@ def main():
                             time.sleep(0.1)
                     s0 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
                     recording.update(on=True, t0=time.monotonic(), clips=[],
-                                     raw=str(raw), s0=s0,
+                                     raw=str(raw), s0=s0, scratch=scratch,
                                      parts=[{"file": str(raw), "t": 0.0}])
                     last_frame_change = time.monotonic()
                     print("[recording started]", flush=True)
                 elif not want and recording["on"]:
-                    recording["on"] = False
-                    s1 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
-                    raw, clips = recording["raw"], recording["clips"]
-                    parts = (list(recording["parts"])
-                             or [{"file": raw, "t": 0.0}])
-                    s0 = recording.get("s0", 0)
-                    out = raw.replace("_raw.mkv", ".mp4")
-                    # clean mkv close, then mux, then respawn — all off the
-                    # loop, so reading keeps running through it. The mux is
-                    # handed to the swap worker so it starts only once the
-                    # MKV is actually closed (see swap_video_async).
-                    swap_video_async(
-                        video, finalize_first=True,
-                        on_finalized=lambda: threading.Thread(
-                            target=mux_recording,
-                            args=(parts, clips, out, s0, s1),
-                            daemon=True).start())
+                    finish_recording(video)
                     last_frame_change = time.monotonic()
                     print("[recording stopped — finalizing]", flush=True)
 
             # Mid-play yield (also polled every 50ms by yield_watcher so slow
             # Windows OCR calls cannot delay cutting over late game VO).
             check_late_yield()
+            maintain_audio(audio_cap)
 
             if not observing["on"]:
                 candidate, candidate_count = None, 0
@@ -3298,17 +3411,6 @@ def main():
             # Watchdog: capture keeps writing frames even on static screens,
             # so a stalled frame file means capture broke (e.g. the device
             # changed resolution mid-stream). Respawn to re-negotiate.
-            # audio watchdog: respawn if it died, or truncate the ever-growing
-            # stream (~690 MB/hour) when safely between recordings
-            if not audio_cap.alive and not recording["on"]:
-                print("[audio capture died — respawning]", flush=True)
-                audio_cap.restart()
-            elif (AUDIO_PCM.exists()
-                    and AUDIO_PCM.stat().st_size > 1_500_000_000
-                    and not recording["on"]):
-                print("[truncating audio stream]", flush=True)
-                audio_cap.restart()
-
             if video_swapping():
                 # capture is being respawned off-loop: the frame file goes
                 # briefly stale between the old process exiting and the new

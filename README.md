@@ -225,7 +225,7 @@ See [all shipped defaults](voices.example.json) and the [settings reference](doc
 On the HoyoVoice computer, choose a dedicated folder under the preview and click **Set**. The starter configuration uses `~/Videos`. The dashboard lists and serves files matching HoyoVoice’s screenshot and recording names. Keep other media in a different folder.
 
 - **Screenshot** copies the current full-size frame to `shot_<time>.jpg`. If OCR data is available, a matching `.json` file in the folder holds the active game and latest text blocks. Use this pair for a missed panel or a misread name.
-- **Record** starts a video. Click **Stop recording** and wait for the finished MP4 before quitting. HoyoVoice keeps the raw MKV until the final file is assembled. Use video for repeats, interruptions and missed voiceover.
+- **Record** starts a video. Click **Stop recording** and wait for **Finishing recording…** to clear before quitting or starting another take. On failure, keep all raw MKV segments and the matching folder under `captures/rec_clips/` for recovery. The session log gives both locations. Use video for repeats, interruptions and missed voiceover.
 
 When HoyoVoice speaks, the MP4 has three synchronized audio tracks. Choose one in a player such as VLC.
 

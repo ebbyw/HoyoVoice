@@ -73,6 +73,8 @@ class VideoCapture:
                 self.proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                self.proc.wait()
+                raise  # a forced close must keep the raw take
         self.proc = None
 
     @property
