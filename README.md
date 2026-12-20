@@ -204,7 +204,7 @@ Casting is per character, and every character is one entry in `voices.json`. The
 
 **Moving a cast between machines.** Under **Casting**, **Export cast** downloads the whole list as `hoyovoice-cast.json`, even when the search box filters the table. It includes voice assignments, speeds, auto-cast labels, muted and always-read names, and the three defaults. Device settings, pronunciations and voice packs stay on this machine.
 
-On the other machine, choose **Import cast…** and select the JSON file. **Merge** keeps local-only characters. Imported assignments and checkbox choices win for matching names, and the three defaults come from the file. **Replace all** restores the exported list exactly, removing local-only assignments and checkbox choices. Export a backup first if you want to switch back. Both modes ask for confirmation and apply immediately without auditioning each character.
+On the other machine, choose **Import cast…** and select the JSON file. **Merge** keeps local-only characters. **Replace all** removes local-only assignments and checkbox choices. In either mode, **Resolve cast conflicts** appears when a character or default differs. Pick **Keep local** or **Use file** for each row. A character’s voice, speed, auto-cast label and checkbox choices stay together. **Apply import** saves the whole list once every conflict has a choice. **Cancel** leaves even the new names out. Export a backup first if you want to switch back. Both modes ask for confirmation and apply immediately without auditioning each character.
 
 Install any custom voices under the same IDs first. A missing voice, conflicting checkboxes or an invalid file leaves the whole cast unchanged. Imports accept files up to 2 MiB and speeds from 0.5 to 2.
 
