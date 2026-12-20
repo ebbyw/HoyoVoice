@@ -102,8 +102,8 @@ The dashboard listens on the local computer by default. It has **no login**. Onl
 In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
 
 - **(auto)** marks a voice chosen for a new speaker. The reader checks known names first, then titles and roles such as *Aunt*, *Mr.*, *Old Man* or *Fisherman*, then the name ending. *Fisherman Akira* now gets the role cue before the final *a*. *Captain* alone gives no cue.
-- **muted** keeps HoyoVoice quiet for a character whose game voice it keeps talking over. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
-- **narrator**, **female** and **male** are pinned defaults. The narrator handles text with no speaker. The other two seed automatic casting. Changing a seed plays a test line. Existing characters keep their assignments.
+- **muted** silences automatic dialogue, chat and choice readings for that character. Manual auditions and replays still work. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
+- **narrator**, **female** and **male** are pinned defaults. The narrator handles text with no speaker. Auto-casting treats the other two as already in use while there are unused voices to choose from. Changing either plays a test line. Existing characters keep their assignments.
 
 ## Designing and auditioning voices
 

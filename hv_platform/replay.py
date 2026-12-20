@@ -13,10 +13,11 @@ Timing is wall-clock (a 2-minute clip replays in 2 minutes) so every
 production code path behaves exactly as it does live. When both streams are
 exhausted the process prints '[replay complete]' and exits.
 
-Caveat: recordings mux OUR TTS into the audio bed (+8dB), so the gate
-"hears" any TTS the original session spoke. Interpret gate decisions in
-windows right after an original spoken line accordingly.
+On older recordings with only a mixed track, replay hears HoyoVoice's
+original reads as part of the game audio. Newer recordings carry a
+separate game track, which the driver selects automatically.
 """
+import io
 import os
 import sys
 import threading
@@ -121,18 +122,19 @@ class AudioCapture:
         src = REPLAY_DIR / "audio.pcm"
 
         def run():
-            data = src.read_bytes() if src.exists() else b""
             chunk = BYTES_PER_SEC // 20            # 50ms
             t0 = time.monotonic()
             pos = 0
-            with open(self.pcm, "wb", buffering=0) as out:
-                while pos < len(data) and not self.stop_flag.is_set():
-                    target = t0 + pos / BYTES_PER_SEC
-                    delay = target - time.monotonic()
-                    if delay > 0:
-                        time.sleep(delay)
-                    out.write(data[pos:pos + chunk])
-                    pos += chunk
+            # A one-hour bed is 691 MB. Only one 50 ms block needs to
+            # be resident at a time.
+            with (src.open("rb") if src.exists() else io.BytesIO()) as bed, \
+                    open(self.pcm, "wb", buffering=0) as out:
+                while not self.stop_flag.is_set() and (data := bed.read(chunk)):
+                    delay = t0 + pos / BYTES_PER_SEC - time.monotonic()
+                    if delay > 0 and self.stop_flag.wait(delay):
+                        return
+                    out.write(data)
+                    pos += len(data)
             _done["audio"] = True
             _maybe_finish()
         self.thread = threading.Thread(target=run, daemon=True)

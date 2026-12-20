@@ -27,6 +27,22 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Recover on the next frame after an OCR failure.** A changed picture
+  could acquire the previous line’s text for 12 more frames. The reader
+  now discards the failed comparison. Cropped and skipped frames also
+  share one limit. A static test with both enabled now forces a full
+  read on frames 13, 26 and 39. The two limits used to compound to 169.
+- **Honor the cast in chats and choices.** Muting a character used to
+  silence their dialogue while their messages and choice prompts still
+  played. The reader now checks both queues, including text synthesized
+  ahead. A manually cast name such as The Herta also beats the rule
+  that sends organization labels to the narrator.
+- **Keep replay state private.** A copied cast could carry over the real
+  recordings folder and dashboard network settings. Replay keeps both
+  local, writes its OCR vocabulary into its own folder and streams game
+  audio 50 ms at a time. Failed replays now return an error and clear
+  temporary frames unless you selected `--keep`.
+
 - **Keep the whole recording through Stop.** Two two-second segments in
   a folder with an apostrophe produced two seconds of video and four of
   audio. An empty audio slice also appeared to save successfully. Both

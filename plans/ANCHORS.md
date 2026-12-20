@@ -264,8 +264,10 @@ byte-identity was the wrong bar), the Windows `ocr_ms` half passed in the
   circuits the frame like an empty full read always has.
 - `ANCHOR_MAX_CROP_RUN = 12` (~2s at 6fps), same number and same reason
   as the change gate's `MAX_SKIP_RUN`: a wrong "crop here" must be
-  bounded, not latched. `roi_crops` on the dashboard metrics carries
-  the skip volume.
+  bounded. A replayed frame spends the same allowance as a crop.
+  Counting only fresh crops allowed 169 frames between full reads on
+  a static line. The combined limit is 12 deferred frames, then a
+  full read. `roi_crops` counts actual regional OCR requests.
 - Replay trust gate (this Mac): **"byte-identical" turned out to be the
   wrong bar for this harness, and the honest gate passed instead.**
   Wall-clock replay is not deterministic: two runs with the setting OFF

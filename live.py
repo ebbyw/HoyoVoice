@@ -36,7 +36,7 @@ STATE = Path(os.environ.get("HOYOVOICE_STATE_DIR", str(ROOT)))
 sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
-from change_gate import ChangeGate  # noqa: E402
+from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
@@ -486,10 +486,10 @@ stats = {"spoken": 0, "skipped_voiced": 0, "yielded": 0, "always_voiced": 0,
 anchor_packs = {}
 anchor_state = {"enabled": True, "roi": True, "matched": (),
                 "crop_run": 0, "crops": 0}
-# Consecutive cropped reads before one full-frame read re-arms the set
-# (~2s at 6fps) — the same medicine, and the same number, as the change
-# gate's MAX_SKIP_RUN, and for the same reason.
-ANCHOR_MAX_CROP_RUN = 12
+# Count every frame without a full read. Counting only fresh crops
+# multiplied the two limits and could leave text outside the region
+# invisible for 169 frames at 6 fps.
+ANCHOR_MAX_CROP_RUN = MAX_SKIP_RUN
 # Raw reads kept for the best-variant vote (~10s at 6fps): a line left on
 # screen keeps appending after it fires, and the vote only wants the line
 # as currently drawn. One constant, two construction sites.
@@ -709,10 +709,10 @@ def metrics():
     ocr = stats["ocr_ms"]
     mins = max(up / 60, 1e-6)
     now = time.monotonic()
-    recent = [p for t, p in vad_history if t >= now - 3.0]
+    recent = [p for t, p in list(vad_history) if t >= now - 3.0]
     # signal level (mid-channel dB) separates "no speech" from true
     # silence: ~-60dB = digital silence (wrong input?), higher = audio
-    recent_db = [m for t, m, s in energy_history if t >= now - 3.0]
+    recent_db = [m for t, m, s in list(energy_history) if t >= now - 3.0]
     lvl = f" {max(recent_db):.0f}dB" if recent_db else ""
     lag = f" LAG {vad_lag['s']:.1f}s" if vad_lag["s"] > 0.5 else ""
     return {
@@ -959,6 +959,15 @@ def speculate_synth(speaker):
     unvoiced line is the common case and the synth would have to happen
     anyway."""
     return not usually_voiced(speaker)
+
+
+def skip_muted(speaker, text):
+    """Apply the cast setting to automatic reads. Auditions stay manual."""
+    if not speaker or speaker not in VOICES.get("always_voiced", []):
+        return False
+    stats["always_voiced"] += 1
+    add_event("muted char", "always", speaker, text, shot=True)
+    return True
 
 
 def always_read(speaker):
@@ -1669,9 +1678,12 @@ def center_burst(t_line):
     windows sitting ENERGY_MID_BURST over baseline — overlapping windows,
     so a transient's tail inflates the count by up to ~0.13s, which the
     threshold accounts for."""
-    base_m = [m for t, m, s in energy_history if t_line - 9 <= t < t_line - 1.5]
-    base_s = [s for t, m, s in energy_history if t_line - 9 <= t < t_line - 1.5]
-    cur = [(m, s) for t, m, s in energy_history if t >= t_line - 1.2]
+    # The audio thread appends while we decide. All three windows must
+    # see one snapshot, and a deque iterator cannot survive an append.
+    history = list(energy_history)
+    base_m = [m for t, m, s in history if t_line - 9 <= t < t_line - 1.5]
+    base_s = [s for t, m, s in history if t_line - 9 <= t < t_line - 1.5]
+    cur = [(m, s) for t, m, s in history if t >= t_line - 1.2]
     if len(base_m) < 30 or len(cur) < 8:
         return 0.0, 0.0, 0.0
     base_m.sort()
@@ -2199,13 +2211,16 @@ def pick_voice(speaker):
     # organization/location "speaker" ("The Xianzhou Alliance") → narrator.
     # Sentence fragments (misparsed screens) also go to narrator and are
     # never registered as characters.
-    if (not speaker or speaker.lower() == "narrator"
-            or speaker.startswith("The ")
-            or len(speaker) > 30 or len(speaker.split()) > 4):
+    if not speaker or speaker.lower() == "narrator":
         return VOICES["defaults"]["narrator"], 1.0
     c = VOICES["characters"].get(speaker)
     if c:
         return c["voice"], c.get("speed", 1.0)
+    # "The Herta" is a real nameplate. A cast assignment beats the
+    # organization and sentence heuristics just as it beats junk_speaker.
+    if (speaker.startswith("The ") or len(speaker) > 30
+            or len(speaker.split()) > 4):
+        return VOICES["defaults"]["narrator"], 1.0
     # OCR garbage in the speaker slot (`iii`, `Lv. 90`, `???`) must not
     # earn a permanent casting row and a pooled voice — but the LINE is
     # still spoken, as the narrator. Checked only after the cast lookup,
@@ -2818,6 +2833,20 @@ def video_swapping():
     return t is not None and t.is_alive()
 
 
+def save_spoken_cache(recent_lines):
+    """Keep crash recovery and the latest speaker verdict in the same file."""
+    tmp = SPOKEN_CACHE.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(
+            {"window": [[e["speaker"], e["norm"]] for e in recent_lines],
+             "saved_at": time.time(), "voiced_history": voiced_history,
+             "voiced_recent": {k: "".join(w) for k, w in voiced_recent.items()}}),
+            encoding="utf-8")
+        tmp.replace(SPOKEN_CACHE)
+    except OSError as exc:
+        print(f"[cannot save recent lines: {exc}]", flush=True)
+
+
 def handle_commands(speech, recent_lines):
     """Dashboard actions: assign voice (+re-read), replay event, test speech."""
     while not commands.empty():
@@ -2866,7 +2895,7 @@ def handle_commands(speech, recent_lines):
                 print(f"[cast] default {slot} → {voice}", flush=True)
                 # audition like a re-cast character: the narrator re-reads
                 # its last line so the voice is heard in context; the
-                # female/male seeds have no lines of their own, so they
+                # other defaults have no lines of their own, so they
                 # speak the smoke line
                 last = next((e for e in reversed(events)
                              if not e["speaker"] and e["can_replay"]),
@@ -3021,12 +3050,7 @@ def handle_commands(speech, recent_lines):
             events.clear()
             n = len(recent_lines)
             recent_lines.clear()
-            SPOKEN_CACHE.write_text(json.dumps(
-                {"window": [], "saved_at": time.time(),
-                 "voiced_history": voiced_history,
-                 "voiced_recent": {k: "".join(w)
-                                   for k, w in voiced_recent.items()}}),
-                encoding="utf-8")
+            save_spoken_cache(recent_lines)
             print(f"[log cleared — dedupe window of {n} cleared too]",
                   flush=True)
         elif cmd[0] == "game":
@@ -3039,6 +3063,85 @@ def handle_commands(speech, recent_lines):
             if not cmd[1]:
                 speech.stop()
             print(f"[observation {'resumed' if cmd[1] else 'paused'}]", flush=True)
+
+
+def read_frame(ocr):
+    """Return blocks, whether OCR ran, and any gray image for calibration."""
+    # cheap pixel gate first: while the text region is identical to
+    # the previous frame, REPLAY the previous blocks through the
+    # normal path instead of paying for OCR. Replaying (not
+    # skipping) keeps stabilization counting, chat settle checks
+    # and panel-close detection ticking exactly as before.
+    # Gate ONLY while a line is on screen, watching that line's own
+    # blocks. Falling back to every block when there was no line
+    # looked like the safe direction — more boxes, more ways to
+    # notice a change — but the gate can only see where text ALREADY
+    # was, so a line appearing on a screen that had none lands
+    # outside every box it is watching and reads as unchanged.
+    # Measured over 1650 frames of a Genshin conversation: that
+    # fallback accounted for 10 of the 17 stale verdicts, and
+    # dropping it costs 11% of the skips to remove 76% of them.
+    due = anchor_state["crop_run"] >= ANCHOR_MAX_CROP_RUN
+    if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due):
+        anchor_state["crop_run"] += 1
+        return latest_ocr["blocks"], False, None
+
+    # Anchors are matched BEFORE OCR so a match can pay for its
+    # cost: with settings.anchor_roi on, matched chrome implies
+    # a screen kind and OCR reads only that kind's ROI. The
+    # pack is the STICKY game's — pre-OCR there is no fresh
+    # classify — which is right: during a game switch the old
+    # game's chrome stops matching, so the frames the switch
+    # decision needs are read whole.
+    # One decode, shared by the gate, the anchors and the
+    # bootstrap: when the gate decoded, its gray is used; when
+    # it didn't (disabled, skip-run break), the file is decoded
+    # ONCE here so they still judge the same frame. The daemon
+    # reads the file itself for the OCR, a few ms later; with
+    # ffmpeg's atomic rename that is a whole frame, at worst
+    # the next one, never a torn one.
+    frame_gray = gate.last_gray
+    if frame_gray is None and anchor_state["enabled"]:
+        try:
+            frame_gray = decode_half(FRAME)
+        except Exception:
+            frame_gray = None
+    roi = (match_anchors(game.profile.name, frame_gray)
+           if anchor_state["enabled"] else None)
+    # The region rides on the request line and the daemon
+    # reads only that part of the frame, remapping its boxes
+    # to the whole frame before answering — so nothing
+    # downstream ever sees region-relative coordinates, and
+    # the frame is decoded once, in one process. This used to
+    # be a full decode + grayscale PNG write here (~10ms and
+    # 1.3MB of disk per fresh frame at 1080p) and a PNG
+    # decode in the daemon, for the same Vision/RapidOCR
+    # call on the same pixels.
+    if due or not (roi is not None and anchor_state["roi"]
+                   and ocr.supports_regions()):
+        roi = None
+    t0 = time.monotonic()
+    blocks = ocr.recognize(FRAME, roi)
+    latest_ocr.update(blocks=blocks, text_blocks=None)  # classify sets the boxes
+    if blocks is None:
+        # The gate just stored the NEW pixels. Pairing them with the
+        # previous read after a lost frame would replay the wrong line.
+        gate.reset()
+        lost_frames["n"] += 1
+    else:
+        stats["ocr_ms"].append(int((time.monotonic() - t0) * 1000))
+        if roi is not None:
+            anchor_state["crops"] += 1
+        elif not blocks:
+            # An empty crop is a valid observation. A blank full read
+            # can be a torn frame and must not close a reader panel.
+            lost_frames["n"] += 1
+    if blocks and roi is None:
+        anchor_state["crop_run"] = 0
+    else:
+        anchor_state["crop_run"] = min(anchor_state["crop_run"] + 1,
+                                       ANCHOR_MAX_CROP_RUN)
+    return blocks, True, frame_gray
 
 
 def main():
@@ -3095,8 +3198,7 @@ def main():
                         "commands": commands, "observing": observing,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
                         "rec_dir": REC_DIR,
-                        # written by the launcher (repo root), not STATE
-                        "log_path": str(ROOT / "live.log"),
+                        "log_path": str(STATE / "live.log"),
                         "recording": recording, "game": game,
                         "devices": DEVICES, "list_devices_fn": list_devices})
     print(f"dashboard: http://127.0.0.1:{port}", flush=True)
@@ -3113,7 +3215,7 @@ def main():
             words.update(name.strip('"“”').split())
         words.update(VOICES.get("settings", {}).get("text_fixes", {}).values())
         words.update(VOICES.get("settings", {}).get("custom_words", []))
-        cw = ROOT / "captures" / "custom_words.txt"
+        cw = STATE / "captures" / "custom_words.txt"
         cw.parent.mkdir(exist_ok=True)
         cw.write_text("\n".join(sorted(w for w in words if w)),
                       encoding="utf-8")
@@ -3145,9 +3247,8 @@ def main():
     global LATE_YIELD
     LATE_YIELD = bool(VOICES.get("settings", {}).get("late_yield", True))
 
-    # The game's own dialogue strings, if the player extracted them. Off
-    # unless settings.textmap names a readable file — nothing here ships
-    # HoYoverse's text. See tools/textmap.py for what a match has to clear.
+    # Optional local text supplied with permission. No source database
+    # ships with the application. See tools/textmap.py for match rules.
     #
     # Per game, and built on a BACKGROUND thread on first use of that game.
     # Not at startup, because the auto-detect profile means the other game's
@@ -3165,7 +3266,8 @@ def main():
     nickname = VOICES.get("settings", {}).get("player_name", "")
 
     def load_textmap(name, path):
-        tm = TextMap.load(path, nickname=nickname)
+        tm = TextMap.load(path, nickname=nickname,
+                          cache=os.environ.get("HOYOVOICE_BACKEND") != "replay")
         print(f"textmap[{name}]: {len(tm)} lines from {path}" if tm
               else f"textmap[{name}]: {path} unreadable — snapping off "
                    f"for {name}", flush=True)
@@ -3438,99 +3540,8 @@ def main():
             last_mtime = mtime
             last_frame_change = now
 
-            # cheap pixel gate first: while the text region is identical to
-            # the previous frame, REPLAY the previous blocks through the
-            # normal path instead of paying for OCR. Replaying (not
-            # skipping) keeps stabilization counting, chat settle checks
-            # and panel-close detection ticking exactly as before.
-            # Gate ONLY while a line is on screen, watching that line's own
-            # blocks. Falling back to every block when there was no line
-            # looked like the safe direction — more boxes, more ways to
-            # notice a change — but the gate can only see where text ALREADY
-            # was, so a line appearing on a screen that had none lands
-            # outside every box it is watching and reads as unchanged.
-            # Measured over 1650 frames of a Genshin conversation: that
-            # fallback accounted for 10 of the 17 stale verdicts, and
-            # dropping it costs 11% of the skips to remove 76% of them.
-            if gate.unchanged(FRAME, latest_ocr["text_blocks"]):
-                blocks = latest_ocr["blocks"]
-                fresh_read = False
-                was_crop = False
-            else:
-                # Anchors are matched BEFORE OCR so a match can pay for its
-                # cost: with settings.anchor_roi on, matched chrome implies
-                # a screen kind and OCR reads only that kind's ROI. The
-                # pack is the STICKY game's — pre-OCR there is no fresh
-                # classify — which is right: during a game switch the old
-                # game's chrome stops matching, so the frames the switch
-                # decision needs are read whole.
-                # One decode, shared by the gate, the anchors and the
-                # bootstrap: when the gate decoded, its gray is used; when
-                # it didn't (disabled, skip-run break), the file is decoded
-                # ONCE here so they still judge the same frame. The daemon
-                # reads the file itself for the OCR, a few ms later; with
-                # ffmpeg's atomic rename that is a whole frame, at worst
-                # the next one, never a torn one.
-                frame_gray = gate.last_gray
-                if frame_gray is None and anchor_state["enabled"]:
-                    try:
-                        frame_gray = decode_half(FRAME)
-                    except Exception:
-                        frame_gray = None
-                roi = (match_anchors(game.profile.name, frame_gray)
-                       if anchor_state["enabled"] else None)
-                # The region rides on the request line and the daemon
-                # reads only that part of the frame, remapping its boxes
-                # to the whole frame before answering — so nothing
-                # downstream ever sees region-relative coordinates, and
-                # the frame is decoded once, in one process. This used to
-                # be a full decode + grayscale PNG write here (~10ms and
-                # 1.3MB of disk per fresh frame at 1080p) and a PNG
-                # decode in the daemon, for the same Vision/RapidOCR
-                # call on the same pixels.
-                if (roi is not None and anchor_state["roi"]
-                        and ocr.supports_regions()):
-                    if anchor_state["crop_run"] >= ANCHOR_MAX_CROP_RUN:
-                        # deferred long enough — read the whole frame so
-                        # text outside the region can't stay invisible,
-                        # and re-arm (the change gate's MAX_SKIP_RUN
-                        # medicine)
-                        anchor_state["crop_run"] = 0
-                        roi = None
-                else:
-                    roi = None
-                t0 = time.time()
-                blocks = ocr.recognize(FRAME, roi)
-                if blocks is None:
-                    # nothing was read: the file was not a complete image
-                    # (torn mid-rewrite — the daemon says so now, region
-                    # or not), or the daemon died and respawned itself.
-                    # A lost frame either way, and the one case a region
-                    # read must NOT pass off as an empty region below.
-                    lost_frames["n"] += 1
-                    continue
-                stats["ocr_ms"].append(int((time.time() - t0) * 1000))
-                was_crop = roi is not None
-                if was_crop:
-                    anchor_state["crop_run"] += 1
-                    anchor_state["crops"] += 1
-                else:
-                    anchor_state["crop_run"] = 0
-                latest_ocr["blocks"] = blocks
-                latest_ocr["text_blocks"] = None    # until classify sets it
-                fresh_read = True
+            blocks, fresh_read, frame_gray = read_frame(ocr)
             if not blocks:
-                # NO blocks at all means we failed to read the frame (a torn
-                # JPEG mid-rewrite, common under recording load), not that
-                # the screen is empty. Counting it as evidence made reader
-                # panels look closed while they were plainly on screen —
-                # which stopped the read and dropped its queue.
-                # A REGION read is the exception: an unreadable frame
-                # came back as None above, so [] here is a genuinely
-                # empty ROI (a fade, dialogue chrome up before text) — not
-                # a lost frame, but still no evidence to act on.
-                if not was_crop:
-                    lost_frames["n"] += 1
                 continue
 
             # which game's layout to read this frame with (sticky; only
@@ -3750,13 +3761,22 @@ def main():
             # background thread while the current one is still sounding —
             # keeping the main loop (OCR, panel-close, commands) responsive
             # on Windows where CPU Kokoro takes ~1s per chunk.
+            if read_active and skip_muted(read_active["spk"], read_active["text"]):
+                # A chat may already have a sentence playing and another
+                # rendered ahead when the user checks Mute.
+                read_gen += 1
+                read_active = read_next = read_synth = None
+                if speech.qr_playing:
+                    speech.stop()
             if read_synth is not None and not read_synth["thread"].is_alive():
                 res = read_synth["result"]
                 if read_synth["gen"] == read_gen and res is not None:
                     read_next = res
                 read_synth = None
-            if read_queue and read_active is None:
+            while read_queue and read_active is None:
                 spk, text = read_queue.popleft()
+                if skip_muted(spk, text):
+                    continue
                 voice, base_speed = pick_voice(spk)
                 read_active = {
                     "chunks": deque(reader_chunks(text)), "spk": spk,
@@ -3968,9 +3988,11 @@ def main():
                 spk = normalize_speaker(
                     VOICES.get("settings", {}).get("choice_speaker")
                     or screens.PLAYER_NAME)
-                voice, base_speed = pick_voice(spk)
-                audio, speed, _ = speech.try_synth(
-                    spk, text, voice, base_speed)
+                audio = None
+                if not skip_muted(spk, text):
+                    voice, base_speed = pick_voice(spk)
+                    audio, speed, _ = speech.try_synth(
+                        spk, text, voice, base_speed)
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -3985,7 +4007,7 @@ def main():
                                   normalize_text(opt),
                                   stack=True)
                 pending_choice = None
-                if audio is not None:       # else try_synth logged it
+                if audio is not None:
                     with speech._play_lock:
                         speech.play(audio)  # not qr: a late VO should cut it
                         stats["spoken"] += 1
@@ -4283,18 +4305,9 @@ def main():
                         break
             else:
                 remember_line(recent_lines, state["speaker"], new_norm)
-            SPOKEN_CACHE.write_text(json.dumps(
-                {"window": [[e["speaker"], e["norm"]] for e in recent_lines],
-                 "saved_at": time.time(),
-                 "voiced_history": voiced_history,
-                 "voiced_recent": {k: "".join(w)
-                                   for k, w in voiced_recent.items()}}),
-                encoding="utf-8")
+            save_spoken_cache(recent_lines)
 
-            if state["speaker"] in VOICES.get("always_voiced", []):
-                stats["always_voiced"] += 1
-                add_event("muted char", "always", state["speaker"],
-                          state["dialogue"], shot=True)
+            if skip_muted(state["speaker"], state["dialogue"]):
                 continue
 
             # Speculative synthesis: render audio while the VAD gate listens;
@@ -4411,6 +4424,9 @@ def main():
                 # a forced read says nothing about whether the game voiced
                 # the line, so it must not move the speaker's record
                 record_voiced(state["speaker"], voiced)
+                # The first save protected the line during synthesis. A
+                # stop before the next line must also keep this verdict.
+                save_spoken_cache(recent_lines)
             if voiced:
                 stats["skipped_voiced"] += 1
                 skip_label = ("skipped (voiced — soft gate)" if soft

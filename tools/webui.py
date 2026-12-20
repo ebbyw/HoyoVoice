@@ -453,12 +453,10 @@ async function tick(){
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
         '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
-    // the default slots, pinned above the cast: who speaks when no
-    // character owns the line (narrator), and the seeds auto-casting
-    // hands a newly met character (female / male)
+    // Defaults count as used during the first pass through each pool.
     const slotTitle={narrator:'narration, lore cards, loading tips and any line with no speaker',
-      female:'fallback voice for unnamed female speakers; seeds auto-casting',
-      male:'fallback voice for unnamed male speakers; seeds auto-casting'};
+      female:'reserved until the pool runs out of unused voices',
+      male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
       '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+

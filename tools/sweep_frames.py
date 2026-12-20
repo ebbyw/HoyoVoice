@@ -114,12 +114,12 @@ def cmd_ocr(args):
     out.mkdir(parents=True, exist_ok=True)
     src = Path(args.source)
     if src.is_dir():
-        jpgs = sorted(src.glob("*.jpg"))
-    else:
+        return ocr_frames(src, out)
+    with tempfile.TemporaryDirectory(prefix="sweep_frames_") as tmp_dir:
         cut = ["-ss", str(args.start)]
         if args.duration:
             cut += ["-t", str(args.duration)]
-        tmp = Path(tempfile.mkdtemp(prefix="sweep_frames_"))
+        tmp = Path(tmp_dir)
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error",
                         *cut, "-i", str(src),
                         # full range explicitly: ffmpeg 9 refuses
@@ -127,7 +127,11 @@ def cmd_ocr(args):
                         "-vf", f"fps={args.fps},scale=1920:-2:out_range=pc",
                         "-color_range", "pc", "-q:v", "3",
                         str(tmp / f"{src.stem}_%05d.jpg"), "-y"], check=True)
-        jpgs = sorted(tmp.glob("*.jpg"))
+        ocr_frames(tmp, out)
+
+
+def ocr_frames(src, out):
+    jpgs = sorted(src.glob("*.jpg"))
     todo = [j for j in jpgs if not (out / f"{j.stem}.json").exists()]
     print(f"{len(jpgs)} frames, {len(todo)} to OCR")
     if not todo:
@@ -136,33 +140,41 @@ def cmd_ocr(args):
         daemon = [sys.executable, str(ROOT / "tools" / "ocrd_win.py")]
     else:
         daemon = [str(ROOT / "tools" / "ocrd")]
-    proc = subprocess.Popen(daemon, stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.DEVNULL, text=True, bufsize=1)
-    done = 0
-    for j in todo:
-        if proc.poll() is not None:
-            print(f"OCR daemon exited with {proc.returncode} after {done} "
-                  "frames", file=sys.stderr)
-            break
-        proc.stdin.write(str(j) + "\n")
-        proc.stdin.flush()
-        line = proc.stdout.readline()     # EOF (empty) once the daemon dies
-        if not line:
-            print(f"OCR daemon closed its pipe after {done} frames",
-                  file=sys.stderr)
-            break
+    with subprocess.Popen(daemon, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, encoding="utf-8", bufsize=1) as proc:
         try:
-            json.loads(line)
-        except Exception:
-            print(f"[skip] {j.name}: daemon returned no blocks",
-                  file=sys.stderr)
-            continue
-        (out / f"{j.stem}.json").write_text(line, encoding="utf-8")
-        done += 1
-        if done % 100 == 0:
-            print(f"  {done}/{len(todo)}")
-    proc.stdin.close()
+            done = 0
+            for j in todo:
+                if proc.poll() is not None:
+                    print(f"OCR daemon exited with {proc.returncode} after {done} "
+                          "frames", file=sys.stderr)
+                    raise SystemExit(1)
+                proc.stdin.write(str(j) + "\n")
+                proc.stdin.flush()
+                line = proc.stdout.readline()     # EOF (empty) once the daemon dies
+                if not line:
+                    print(f"OCR daemon closed its pipe after {done} frames",
+                          file=sys.stderr)
+                    raise SystemExit(1)
+                try:
+                    json.loads(line)
+                except Exception:
+                    print(f"[skip] {j.name}: daemon returned no blocks",
+                          file=sys.stderr)
+                    continue
+                (out / f"{j.stem}.json").write_text(line, encoding="utf-8")
+                done += 1
+                if done % 100 == 0:
+                    print(f"  {done}/{len(todo)}")
+        finally:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        if proc.returncode:
+            raise SystemExit(proc.returncode)
     print(f"{done} frames -> {out}")
 
 
