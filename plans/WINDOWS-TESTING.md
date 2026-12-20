@@ -56,7 +56,11 @@ and rerun the setup command. Expect Silero VAD, Kokoro and its voices,
 and the English recognition model and dictionary (`models\rec_en.onnx`
 and `models\rec_en_dict.txt`). Look for `DirectML active: True` on a
 GPU setup. The installer removes the CPU ONNX Runtime wheel before
-installing DirectML because the packages share import paths. For a new install,
+installing DirectML because the packages share import paths. On a second
+setup, confirm that the provider still loads. A missing native Windows OCR
+wheel is optional. If the native engine cannot initialize, automatic selection
+keeps a working RapidOCR engine even when the timing probe is slow.
+For a new install,
 [merge the bundled pronunciations](../README.md#windows) before first launch.
 
 ## 1. Device enumeration

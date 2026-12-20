@@ -17,6 +17,7 @@ import io
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
@@ -317,6 +318,15 @@ def test_crop_for_rec_stretches_low_contrast_only():
     lo[8:22, 20:80] = 250
     c_lo = ocrd_win._crop_for_rec(lo, pts, np)
     assert int(c_lo.min()) == 0 and int(c_lo.max()) == 255
+
+
+def test_slow_rapid_is_better_than_no_engine():
+    rapid = Mock(mode="cpu")
+    with patch.dict(ocrd_win.os.environ, HOYOVOICE_OCR_ENGINE="auto"), \
+            patch.object(ocrd_win, "RapidEngine", return_value=rapid), \
+            patch.object(ocrd_win, "_benchmark", return_value=ocrd_win.AUTO_MAX_MS + 1), \
+            patch.object(ocrd_win, "WindowsEngine", side_effect=ImportError("no winsdk")):
+        assert ocrd_win.make_engine() is rapid
 
 
 if __name__ == "__main__":

@@ -43,6 +43,7 @@ nohup.out
 # built by setup.sh
 tools/ocrd
 tools/silero_vad.onnx
+tools/silero_vad.onnx.part.*
 
 # downloaded by setup.ps1 (Kokoro ONNX model + voices)
 models/

@@ -51,43 +51,68 @@ foreach ($cand in @("python3.13", "python3.12", "python3.11", "python")) {
 }
 if (-not $py) {
     winget install --id Python.Python.3.13 -e --accept-source-agreements --accept-package-agreements
+    if ($LASTEXITCODE -ne 0) { throw "Python installation failed" }
     Write-Host "Python installed - open a NEW terminal and re-run setup.ps1"; exit 1
 }
 Write-Host "using $py"
 
 Write-Host "== creating venv + installing python deps"
-if (-not (Test-Path ".venv")) { & $py -m venv .venv }
-& .venv\Scripts\python.exe -m pip install --upgrade pip -q
-# kokoro-onnx bundles espeak-ng via espeakng-loader - no system install needed
-& .venv\Scripts\python.exe -m pip install -q `
-    kokoro-onnx sounddevice soundfile pillow numpy `
-    flask vaderSentiment rapidocr-onnxruntime winsdk wordfreq
-# DirectML: GPU-accelerated OCR (any modern GPU). onnxruntime and
-# onnxruntime-directml share the same package directory, so uninstall the
-# CPU wheel pulled in by deps before installing DirectML; fall back to CPU
-# only if DirectML fails.
-Write-Host "== installing DirectML (GPU OCR acceleration, optional)"
-& .venv\Scripts\python.exe -m pip uninstall -y -q onnxruntime 2>$null
-& .venv\Scripts\python.exe -m pip install -q onnxruntime-directml
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "   (DirectML unavailable on this machine - installing CPU onnxruntime)"
-    & .venv\Scripts\python.exe -m pip install -q onnxruntime
+if (-not (Test-Path ".venv")) {
+    & $py -m venv .venv
+    if ($LASTEXITCODE -ne 0) { throw "Could not create the Python environment" }
 }
-$global:LASTEXITCODE = 0
-$dml = & .venv\Scripts\python.exe -c "import onnxruntime as ort; print('DmlExecutionProvider' in ort.get_available_providers())" 2>$null
+function Invoke-HoyoPython {
+    # Windows PowerShell does not turn native nonzero exit codes into exceptions.
+    & .venv\Scripts\python.exe @args
+    if ($LASTEXITCODE -ne 0) { throw "Python failed (exit $LASTEXITCODE): $args" }
+}
+Invoke-HoyoPython -m pip install --upgrade pip -q
+# kokoro-onnx bundles espeak-ng via espeakng-loader - no system install needed
+Invoke-HoyoPython -m pip install -q `
+    kokoro-onnx sounddevice soundfile pillow numpy `
+    flask vaderSentiment rapidocr-onnxruntime wordfreq
+
+# The optional native OCR fallback has no winsdk wheel on some Python versions.
+& .venv\Scripts\python.exe -m pip install -q --only-binary=:all: winsdk
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "   (Windows native OCR unavailable - using RapidOCR)"
+}
+
+# The two wheels own the same files. A repeat setup can leave DirectML
+# marked installed but missing its runtime after uninstalling the CPU wheel.
+Write-Host "== installing DirectML (GPU OCR acceleration, optional)"
+Invoke-HoyoPython -m pip uninstall -y -q onnxruntime
+& .venv\Scripts\python.exe -m pip install -q --force-reinstall --no-deps onnxruntime-directml
+$dml = $false
+if ($LASTEXITCODE -eq 0) {
+    & .venv\Scripts\python.exe -c "import onnxruntime as ort, sys; sys.exit(int('DmlExecutionProvider' not in ort.get_available_providers()))"
+    $dml = $LASTEXITCODE -eq 0
+}
+if (-not $dml) {
+    Write-Host "   (DirectML unavailable - installing CPU onnxruntime)"
+    Invoke-HoyoPython -m pip uninstall -y -q onnxruntime-directml
+    Invoke-HoyoPython -m pip install -q onnxruntime
+}
+Invoke-HoyoPython -c "import onnxruntime as ort; assert 'CPUExecutionProvider' in ort.get_available_providers()"
 Write-Host "   DirectML active: $dml"
 
-# Every model below is fetched from a pinned URL and checked against a
-# SHA-256 the maintainer computed from that exact file. These files are
-# executed (ONNX graphs) or fed to the synthesizer on every line, so a
-# replaced file on a mutable URL would run whatever it was replaced with.
+# Verify existing files too. An interrupted download used to pass on the
+# next setup just because the destination existed.
 function Get-Verified($Uri, $OutFile, $Sha256) {
-    if (Test-Path $OutFile) { return }
-    Invoke-WebRequest -Uri $Uri -OutFile $OutFile
-    $got = (Get-FileHash -Algorithm SHA256 $OutFile).Hash.ToLower()
-    if ($got -ne $Sha256) {
-        Remove-Item $OutFile
-        throw "$OutFile checksum mismatch (got $got) - download corrupted or file changed upstream"
+    if ((Test-Path -LiteralPath $OutFile -PathType Leaf) -and
+        ((Get-FileHash -Algorithm SHA256 -LiteralPath $OutFile).Hash -eq $Sha256)) {
+        return
+    }
+    $part = "$OutFile.part.$([Guid]::NewGuid())"
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $part
+        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash
+        if ($got -ne $Sha256) {
+            throw "$OutFile checksum mismatch - download corrupted or file changed upstream"
+        }
+        Move-Item -LiteralPath $part -Destination $OutFile -Force
+    } finally {
+        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part }
     }
 }
 
@@ -130,4 +155,4 @@ if ($devs -match "(?i)shadowcast") {
 
 Write-Host ""
 Write-Host "Setup complete. Start with: python hoyovoice.py start"
-Write-Host "Dashboard: http://127.0.0.1:8470  (allow it through Windows Firewall if prompted)"
+Write-Host "Local dashboard: http://127.0.0.1:8470  (no inbound firewall rule needed)"

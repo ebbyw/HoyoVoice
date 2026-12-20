@@ -27,6 +27,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Safer setup and restart.** A model file left halfway through a
+  download used to pass the next setup just by existing. Both installers
+  check the digest again and replace the file only after verification.
+  Windows setup checks required package installs, verifies the runtime
+  after a reinstall and keeps working RapidOCR if native OCR is missing.
+  Stop now checks which checkout owns the process. An old PID pointing
+  at a different Python job no longer qualifies.
+
 - **Check imported data before using it.** Voice imports now validate a
   tensor’s shape and storage bounds before copying samples, and extract
   only the selected member of a multi-voice NumPy file. A padded voice

@@ -22,7 +22,7 @@ These changes are on `main`. See the [full comparison](https://github.com/ebbyw/
 
 - **Game feed** — a device running either game with English text, a USB HDMI capture card that supplies video and stereo audio, and headphones or speakers. On PS5, disable HDCP under **Settings → System → HDMI** for capture. A Genki ShadowCast 3 was used for development.
 - **Mac** — Apple Silicon, macOS 14 or later recommended, Homebrew, Xcode Command Line Tools (`xcode-select --install`) and Python 3.13 (`brew install python@3.13`).
-- **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
+- **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. It checks downloaded models again on reruns and repairs incomplete files. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
 - **Both** — Git, internet access for installation and model downloads, and about 2 GB free for the environment and models. Allow extra space for recordings.
 
 ## Quick start
