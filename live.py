@@ -41,6 +41,7 @@ from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
 import voicepack  # noqa: E402
+from cast_list import combine_cast  # noqa: E402
 from webui import VOICE_CATALOG, start_webui  # noqa: E402
 from hv_platform import get_backend  # noqa: E402
 
@@ -66,7 +67,7 @@ if not VOICES_PATH.exists():                      # first run: seed from example
 VOICES = json.loads(VOICES_PATH.read_text(encoding="utf-8"))
 
 
-def save_voices():
+def save_voices(candidate=None):
     """Write voices.json, keeping settings added by hand since we loaded it.
 
     The app rewrites this file whenever casting changes — an auto-cast, a
@@ -89,7 +90,8 @@ def save_voices():
             VOICES_PATH.read_text(encoding="utf-8")).get("settings", {})
     except (OSError, ValueError):
         on_disk = {}
-    settings = VOICES.setdefault("settings", {})
+    candidate = VOICES if candidate is None else candidate
+    settings = candidate.setdefault("settings", {})
     for k, v in on_disk.items():
         if k not in settings:
             settings[k] = v
@@ -99,7 +101,7 @@ def save_voices():
     # parse failure.
     tmp = VOICES_PATH.with_name(f".{VOICES_PATH.name}.tmp")
     with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(VOICES, indent=2, ensure_ascii=False))
+        fh.write(json.dumps(candidate, indent=2, ensure_ascii=False))
         fh.flush()
         os.fsync(fh.fileno())
     os.replace(tmp, VOICES_PATH)
@@ -2605,7 +2607,21 @@ def handle_commands(speech, recent_lines):
     """Dashboard actions: assign voice (+re-read), replay event, test speech."""
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] == "assign":
+        if cmd[0] == "importcast":
+            _, incoming, mode, result = cmd
+            if not result.set_running_or_notify_cancel():
+                continue
+            try:
+                cast = combine_cast(VOICES, incoming, mode,
+                                    set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {})))
+                save_voices({**VOICES, **cast})
+            except (ValueError, OSError) as exc:
+                result.set_exception(exc)
+            else:
+                VOICES.update(cast)
+                lexicon_stale["flag"] = True
+                result.set_result(len(cast["characters"]))
+        elif cmd[0] == "assign":
             _, char, voice = cmd
             VOICES["characters"].setdefault(char, {})["voice"] = voice
             VOICES["characters"][char].setdefault("speed", 1.0)
