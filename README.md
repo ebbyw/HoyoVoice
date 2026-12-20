@@ -261,7 +261,7 @@ Replay runs in real time and waits another 12 seconds for the last lines to fini
 
 Replay selects `game` when available and reports which track it used. On older, mixed-only recordings, the original HoyoVoice reads can sound like game speech to the detector.
 
-**Before sharing a report**, check logs and captures for private details such as paths, player names, chats and account IDs. Include the relevant time and what you expected to hear.
+**Issues are public.** Start with the build, timestamp, expected behavior and a short redacted log excerpt. Check paths, device names, cast names, private chats and player IDs in both the image and its OCR file. Crop or replace identifying details before posting. Share only material you have permission to share. Keep raw recordings, casts, text indexes and voice files private.
 
 ## Troubleshooting
 
@@ -282,11 +282,11 @@ Replay selects `game` when available and reports which track it used. On older, 
 
 ## Contributing / releases
 
-Reports are most useful with a [log and a matching capture](#debugging-a-session). For code changes, run the [hardware-free tests](docs/README.md#testing-a-change) and record the behavior and evidence under **Unreleased** in the [changelog](CHANGELOG.md). See the [pre-merge checklist](plans/PRE-MERGE.md) and [release process](plans/RELEASING.md).
+Follow the [redaction guide](#debugging-a-session) before attaching evidence to an issue. For code changes, run the [hardware-free tests](docs/README.md#testing-a-change) and record the behavior and evidence under **Unreleased** in the [changelog](CHANGELOG.md). See the [pre-merge checklist](plans/PRE-MERGE.md) and [release process](plans/RELEASING.md).
 
 ## Disclaimer
 
-HoyoVoice is a fan-made accessibility tool, unaffiliated with and unendorsed by HoYoverse/miHoYo. It observes an HDMI feed and plays audio on your computer. No game content ships in this repository. The voices are synthetic and are not intended to imitate the games' official voice actors.
+HoyoVoice is a fan-made accessibility tool, unaffiliated with and unendorsed by HoYoverse/miHoYo. It observes an HDMI feed and plays audio on your computer. The current source tree includes character names, interface labels and short examples for recognition and testing. It contains no game recordings, voice packs or bundled dialogue database. The voices are synthetic and are not intended to imitate the games' official voice actors.
 
 Imported packs stay on your machine in the Git-ignored `voices_custom/` directory. This project neither ships nor endorses them. Check that you have permission to use any voice you import.
 

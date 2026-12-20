@@ -5,8 +5,7 @@ two ornate rules, with 'Return' alone in the hint strip. Every number here
 is measured off rec_20260808_190712 at 1080p: the rules sit at cy=0.896
 and cy=0.052, the title at cy=0.924, and the body rows share a left edge
 at x=0.266 running from cy=0.859 down at a pitch of 0.033. The geometry
-is the measurement; the prose riding on it is invented — no game text
-ships in this repo.
+comes from the recording. The prose is invented.
 
 Two failures are guarded. Reading a MENU aloud — 'Return' is an ordinary
 hint, and a menu's heading over its first column has the same shape as a

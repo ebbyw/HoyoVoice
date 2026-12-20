@@ -458,7 +458,7 @@ class HSR(Profile):
         #
         # It is necessary but not sufficient. A cutscene hands the player
         # a lone option with no dialogue box under it at all, and nothing
-        # to plate: "I will not back down." (shot #155, 2026-08-30 12:23,
+        # to plate. The choice in shot #155 (2026-08-30 12:23,
         # x=0.710) was dropped with the menus and logged "choice prompt
         # (ignored — no speaker)". The '✕ Continue' hint bottom-right is
         # what the two cases disagree on — it marks a story screen, while

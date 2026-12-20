@@ -6,10 +6,9 @@ the old row-bucket filter caught it — but the ghost from
 rec_20260812_083939 (shot #289) was a double-height re-read of row one
 sitting BETWEEN the two real rows, so LINE_H quantization filed it in the
 second row's bucket, where it overlapped nothing horizontally and sailed
-into the middle of the assembled line. The GEOMETRY below is that shot's,
-verbatim; the prose riding on it is invented — no game text ships in this
-repo. The filter has to judge overlap where the boxes actually are, not
-which bucket they round to. Run directly or under pytest:
+into the middle of the assembled line. The boxes use the measured
+geometry with invented prose. The filter has to judge overlap at the
+actual positions of the boxes. Run directly or under pytest:
 
     python tools/test_ghost_boxes.py
 """

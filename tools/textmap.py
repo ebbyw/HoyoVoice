@@ -8,7 +8,8 @@ can be matched back to the line the game actually wrote.
 
 That needs the game's dialogue strings, which are HoYoverse's and cannot
 ship here. What ships is the matcher: point `settings.textmap` at a file
-you extracted yourself and it is used; leave it unset and nothing changes.
+you have permission to use, such as your own permitted OCR transcript.
+Leave it unset to use OCR alone.
 
     plain text   one line per entry
     JSON array   ["line", ...]

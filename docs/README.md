@@ -87,7 +87,7 @@ The built-in `model_deaf` entries for Paimon and Sparxie let center energy decid
 
 ## Optional text matching
 
-`settings.textmap` defaults to empty paths. HoyoVoice ships no game text. If you have a permitted local file for the patch you play, the matcher accepts a JSON object of IDs to strings, an array of strings or plain text with one entry per line. Set paths separately for `hsr` and `genshin`. A single string applies to the profile active at startup. Set `settings.player_name` to resolve `{NICKNAME}` placeholders.
+`settings.textmap` defaults to empty paths. HoyoVoice includes no dialogue database. Store source text and its index outside the checkout. If you have a permitted local file for the patch you play, the matcher accepts a JSON object of IDs to strings, an array of strings or plain text with one entry per line. Set paths separately for `hsr` and `genshin`. A single string applies to the profile active at startup. Set `settings.player_name` to resolve `{NICKNAME}` placeholders.
 
 **What gets matched.** The reader checks dialogue, choice options, chat messages and reading-panel rows. It normalizes markup, considers both forms of gendered text and omits unresolved substitutions. It indexes each eligible first sentence separately. While a line is still typing, this lets the reader repair just the sentence already visible. In a measured case, the partial scored 0.53–0.65 against its own full line but 0.76–0.82 against an unrelated line of similar length. Widening the length range alone picked the wrong sentence.
 
@@ -98,7 +98,7 @@ The built-in `model_deaf` entries for Paimon and Sparxie let center energy decid
 From the repository root, use the project's Python interpreter for these examples. Replace `python` with `.venv/bin/python` on Mac or `.\.venv\Scripts\python.exe` on Windows. Substitute your local path, profile and player name.
 
 ```sh
-python tools/textmap.py "TextMapEN.json" --game hsr --nickname "Pell"
+python tools/textmap.py "../private/lines.json" --game hsr --nickname "Pell"
 ```
 
 The checker scores against the local session's captured OCR blocks. A matching file scored most lines above 0.95 in testing. A stale one scored just one of 200 lines where the matching file scored 132. Parsing successfully tells you little about coverage.
@@ -116,7 +116,7 @@ Run from the repository root with `.venv/bin/python` on Mac or `.\.venv\Scripts\
 | `python tools/pronounce_names.py --write` | Fetch rosters and merge the shipped spellings, exact-case list and documented genders. Matching shipped values win. The character's chosen voice stays put. |
 | `python tools/pronounce_names.py --write --offline` | Merge the bundled corrections and NPC hints without fetching rosters. |
 | `python tools/pronounce_names.py --write --custom-words` | Also add roster names to the OCR vocabulary. This requires the roster fetch. |
-| `python tools/textmap_words.py "TextMapEN.json" --names-only` | On a machine with Misaki and eSpeak installed, list possible pronunciation problems from a local text file. Use `--class split` to focus on differences between engines. Check candidates by ear. |
+| `python tools/textmap_words.py "../private/lines.json" --names-only` | On a machine with Misaki and eSpeak installed, list possible pronunciation problems from a local text file. Use `--class split` to focus on differences between engines. Check candidates by ear. |
 
 Most replacements ignore case. Put names that double as everyday words in `settings.pronunciations_exact`. The entry for `Gaming` then leaves “the gaming table” alone. Matching the game spelling exactly also helps distinguish a pronunciation problem from OCR damage.
 

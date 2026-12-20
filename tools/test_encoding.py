@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-SKIP = {".venv", ".claude", ".git", "captures"}
+SKIP = {".venv", ".claude", ".Codex", ".codex", ".git", "captures"}
 # Image.open and io.BytesIO take no encoding; a bare open() does.
 TEXT_IO = {"read_text", "write_text", "open"}
 

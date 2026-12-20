@@ -4,8 +4,8 @@ Ordinary boxed dialogue — Auto/Confirm chrome and all — but the whole box
 is left-aligned: the nameplate at cx=0.223 with the rows under it sharing
 its left edge. find_plate's centered band can't take a plate there and
 comms owns cx 0.30-0.45, so the speaker was lost and the line read in the
-narrator's voice (shots #32-#34, 2026-08-23 18:08 — shot #32 is embedded
-verbatim). Run directly or under pytest:
+narrator's voice (shots #32-#34, 2026-08-23 18:08).
+Shot #32 supplies the geometry for an invented line. Run directly or under pytest:
 
     python tools/test_genshin_left_plate.py
 """

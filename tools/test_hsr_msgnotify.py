@@ -3,8 +3,8 @@ modal that opens over the world when a contact writes mid-exploration —
 off rec_20261112_131536 (2026-11-12 13:15, Windows box). Every frame
 here is that recording OCR'd by the Vision daemon at 2 fps; geometry,
 confidences, names and UI chrome are verbatim, the game's prose is
-replaced word-for-word by placeholder words of the same length so the
-fixtures carry no game text, and the player's UID is zeroed.
+replaced word-for-word by placeholder words of the same length.
+The player's UID is zeroed.
 
 Before this the popup had no detector. In ninety seconds of a
 ten-message thread the session log shows one line spoken: the player's

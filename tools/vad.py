@@ -46,9 +46,9 @@ class BoundedVAD:
     unbroken over a game session its state is shaped by every minute of
     music before the line, and on a voice it only half-recognizes that
     history decides the verdict: the Furbo VO in rec_20261112_145744
-    ("By the way, that heartless woman didn't come back…") scores 0.59
-    from a 12s history, anywhere from 0.00 to 0.77 after 3–15 minutes of
-    unrelated game audio, and 0.00 live, 14 minutes into the session —
+    scores 0.59 from a 12s history, anywhere from 0.00 to 0.77 after
+    3–15 minutes of unrelated game audio, and 0.00 live, 14 minutes
+    into the session —
     while the Kokoro read of the same line right after it scores 1.00.
 
     A plain periodic reset trades that for a cold start every period: a

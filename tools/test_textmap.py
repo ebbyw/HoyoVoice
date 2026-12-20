@@ -2,11 +2,9 @@
 
 The corruption SHAPES below are real — the weld, the wrong first letter,
 the dropped full stop and the two-row fusion are exactly what Vision
-returned on the 2026-08-12 sessions — but the prose is invented; no game
-text ships in this repo. The failure that matters is not a missed repair —
-the read is still spoken, exactly as it is today — but a WRONG one, which
-would put a sentence in a character's mouth that was never written. Every
-case here is aimed at that.
+returned on the 2026-08-12 sessions. The prose is invented. A missed
+repair still lets the game line be spoken. A wrong match would put a
+different sentence in the character's mouth. These cases guard against it.
 
 Run directly or under pytest:
 
