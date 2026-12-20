@@ -808,7 +808,7 @@ def main():
         except Exception as e:
             print(f"[ocrd_win] {e}", file=sys.stderr, flush=True)
             try:
-                out([])
+                out(None)  # the engine failed to read this frame
             except BrokenPipeError:
                 return
 

@@ -37,6 +37,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from profiles import PROFILES, get_profile  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from hv_platform.base import ocr_reply  # noqa: E402
 
 
 def classify_frame(blocks):
@@ -64,6 +66,29 @@ def classify_frame(blocks):
     return out
 
 
+def read_blocks(text):
+    # Both daemons distinguish an unreadable frame (null) from a good
+    # frame without text ([]). Only the latter belongs in a comparison.
+    blocks = json.loads(text)
+    if not isinstance(blocks, list) or not all(isinstance(b, dict) for b in blocks):
+        raise ValueError("expected an array of OCR blocks")
+    return blocks
+
+
+def cached_frame(path):
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return False
+    if text.strip() == "null":  # old sweeps cached failed requests as successes
+        return False
+    try:
+        read_blocks(text)
+    except ValueError as exc:
+        raise SystemExit(f"invalid frame cache {path}: {exc}") from exc
+    return True
+
+
 def cmd_snapshot(args):
     frames = []
     for d in args.corpus:
@@ -74,11 +99,13 @@ def cmd_snapshot(args):
     snap = {}
     for f in frames:
         try:
-            blocks = json.loads(f.read_text(encoding="utf-8"))
-        except Exception as e:
-            print(f"[skip] {f}: {e}", file=sys.stderr)
-            continue
-        snap[f"{f.parent.name}/{f.name}"] = classify_frame(blocks)
+            blocks = read_blocks(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"cannot snapshot {f}: {exc}") from exc
+        key = f"{f.parent.name}/{f.name}"
+        if key in snap:
+            raise SystemExit(f"duplicate frame key {key} in the input folders")
+        snap[key] = classify_frame(blocks)
     Path(args.out).write_text(json.dumps(snap, indent=1, sort_keys=True,
                                          ensure_ascii=False), encoding="utf-8")
     print(f"{len(snap)} frames -> {args.out}")
@@ -87,6 +114,8 @@ def cmd_snapshot(args):
 def cmd_diff(args):
     a = json.loads(Path(args.before).read_text(encoding="utf-8"))
     b = json.loads(Path(args.after).read_text(encoding="utf-8"))
+    if not a or not b:
+        raise SystemExit("both snapshots must contain frames")
     changed = 0
     for key in sorted(set(a) | set(b)):
         if key not in a or key not in b:
@@ -132,12 +161,14 @@ def cmd_ocr(args):
 
 def ocr_frames(src, out):
     jpgs = sorted(src.glob("*.jpg"))
-    todo = [j for j in jpgs if not (out / f"{j.stem}.json").exists()]
+    if not jpgs:
+        raise SystemExit("no JPEG frames to OCR")
+    todo = [j for j in jpgs if not cached_frame(out / f"{j.stem}.json")]
     print(f"{len(jpgs)} frames, {len(todo)} to OCR")
     if not todo:
         return
     if sys.platform == "win32":
-        daemon = [sys.executable, str(ROOT / "tools" / "ocrd_win.py")]
+        daemon = [sys.executable, "-X", "utf8", str(ROOT / "tools" / "ocrd_win.py")]
     else:
         daemon = [str(ROOT / "tools" / "ocrd")]
     with subprocess.Popen(daemon, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -149,19 +180,16 @@ def ocr_frames(src, out):
                     print(f"OCR daemon exited with {proc.returncode} after {done} "
                           "frames", file=sys.stderr)
                     raise SystemExit(1)
-                proc.stdin.write(str(j) + "\n")
-                proc.stdin.flush()
-                line = proc.stdout.readline()     # EOF (empty) once the daemon dies
+                line = ocr_reply(proc, str(j) + "\n")
                 if not line:
                     print(f"OCR daemon closed its pipe after {done} frames",
                           file=sys.stderr)
                     raise SystemExit(1)
                 try:
-                    json.loads(line)
-                except Exception:
-                    print(f"[skip] {j.name}: daemon returned no blocks",
-                          file=sys.stderr)
-                    continue
+                    read_blocks(line)
+                except ValueError as exc:
+                    raise SystemExit(f"OCR failed for {j.name}: {exc}. "
+                                     "Rerun to resume.") from exc
                 (out / f"{j.stem}.json").write_text(line, encoding="utf-8")
                 done += 1
                 if done % 100 == 0:

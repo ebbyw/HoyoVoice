@@ -27,6 +27,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Keep reading if the OCR worker stops answering.** A frame sweep
+  stalled after 17 images for over 90 seconds. The live reader now
+  replaces an unresponsive worker and checks for new frames before
+  restarting a healthy capture card. The sweep stops with an error and
+  resumes from good frames on the next run. A run with OCR unavailable
+  marked all 160 failed reads complete. The two 80-frame samples
+  now compare cleanly across both game profiles.
+
 - **Keep voices through a settings restore.** Importing the same name
   after restoring an older cast overwrote a voice that was still on disk.
   Each import now reserves an unused name. Removing a voice saves the

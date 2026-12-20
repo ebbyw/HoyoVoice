@@ -4,13 +4,12 @@ Apple Vision OCR daemon, Kokoro via MLX, afplay playback.
 This is a straight extraction of the platform code that used to live in
 live.py — behavior is intentionally identical.
 """
-import json
 import re
 import signal
 import subprocess
 from pathlib import Path
 
-from hv_platform.base import probe_regions, request_line
+from hv_platform.base import probe_regions, recognize_blocks
 
 
 def list_devices():
@@ -140,23 +139,13 @@ class OcrDaemon:
         self.proc = subprocess.Popen(
             [str(self.root / "tools" / "ocrd"), str(self.custom_words)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            text=True, bufsize=1)
+            encoding="utf-8", bufsize=1)
 
     def recognize(self, image_path, roi=None):
         """Blocks for the image, or for `roi` of it — {"x": (x0, x1),
         "y": (y0, y1)} in Vision-normalized space — with coordinates
         always normalized to the WHOLE image (the daemon remaps)."""
-        try:
-            self.proc.stdin.write(request_line(image_path, roi))
-            raw = self.proc.stdout.readline()
-        except (BrokenPipeError, OSError):
-            raw = ""
-        if not raw:
-            print("OCR daemon died — respawning", flush=True)
-            self.kill()
-            self._spawn()
-            return None
-        return json.loads(raw)      # `null` (unreadable frame) → None
+        return recognize_blocks(self, image_path, roi)
 
     def supports_regions(self):
         return probe_regions(self)

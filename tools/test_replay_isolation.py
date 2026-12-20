@@ -87,7 +87,50 @@ def test_isolation():
         assert sorted(p.name for p in root.iterdir()) == ["result", "voices.json"]
 
 
+def test_sweep():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        src, out = root / "images", root / "blocks"
+        src.mkdir()
+        out.mkdir()
+        args = SimpleNamespace(corpus=[out], out=root / "snapshot.json")
+
+        def rejected(callback, *params):
+            try:
+                callback(*params)
+            except SystemExit as exc:
+                assert exc.code
+            else:
+                raise AssertionError("incomplete sweep reported success")
+
+        rejected(sweep_frames.ocr_frames, src, out)
+        (src / "one.jpg").touch()
+        cached = out / "one.json"
+        proc = MagicMock()
+        proc.__enter__.return_value = proc
+        proc.returncode = 0
+        proc.poll.return_value = None
+        proc.stdout.readline.side_effect = ["null\n", "[]\n"]
+        with patch("subprocess.Popen", return_value=proc) as start:
+            rejected(sweep_frames.ocr_frames, src, out)
+            assert not cached.exists()
+            cached.write_text("null", encoding="utf-8")
+            rejected(sweep_frames.cmd_snapshot, args)
+            assert not args.out.exists()
+            sweep_frames.ocr_frames(src, out)
+            assert json.loads(cached.read_text(encoding="utf-8")) == []
+            sweep_frames.ocr_frames(src, out)
+            assert start.call_count == 2
+            sweep_frames.cmd_snapshot(args)
+            assert len(json.loads(args.out.read_text(encoding="utf-8"))) == 1
+            args.corpus.append(out)
+            rejected(sweep_frames.cmd_snapshot, args)
+            args.out.write_text("{}", encoding="utf-8")
+            rejected(sweep_frames.cmd_diff, SimpleNamespace(before=args.out, after=args.out))
+
+
 if __name__ == "__main__":
     test_playback()
+    test_sweep()
     test_isolation()
     print("ok    private replay paths, failure status, and temp cleanup")

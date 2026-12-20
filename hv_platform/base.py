@@ -78,6 +78,58 @@ Behavioral contracts:
     Player.playing -> bool
 """
 import json
+import sys
+import threading
+
+# The Windows worker loads and times its models before its first reply.
+# Once warm, even the 1.2 s RapidOCR fallback threshold is well below
+# ten seconds. One Vision request in a sweep hung for over 90 seconds.
+OCR_REPLY_SECONDS = 10
+OCR_START_SECONDS = 60 if sys.platform == "win32" else OCR_REPLY_SECONDS
+
+
+def ocr_reply(proc, request):
+    """Bound both pipe operations. Discard the worker after a timeout so
+    its late reply can never be mistaken for a different frame."""
+    timeout = (OCR_REPLY_SECONDS if getattr(proc, "_ocr_ready", False)
+               else OCR_START_SECONDS)
+
+    def expire():
+        print(f"[ocr] no reply in {timeout}s. Stopping the OCR worker.",
+              file=sys.stderr, flush=True)
+        proc.kill()
+
+    timer = threading.Timer(timeout, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        proc.stdin.write(request)
+        proc.stdin.flush()
+        line = proc.stdout.readline()
+        if line:
+            proc._ocr_ready = True
+        return line
+    except (OSError, UnicodeError):
+        return ""
+    finally:
+        timer.cancel()
+        timer.join()
+
+
+def recognize_blocks(daemon, image_path, roi=None):
+    raw = ocr_reply(daemon.proc, request_line(image_path, roi))
+    if raw:
+        try:
+            blocks = json.loads(raw)
+            if blocks is None or (isinstance(blocks, list)
+                                  and all(isinstance(b, dict) for b in blocks)):
+                return blocks
+        except ValueError:
+            pass
+    print("OCR daemon failed — respawning", flush=True)
+    daemon.kill()
+    daemon._spawn()
+    return None
 
 
 def request_line(image_path, roi=None):
@@ -105,19 +157,16 @@ def probe_regions(daemon):
     0 — looks like anchors never matching."""
     if getattr(daemon, "regions", None) is not None:
         return daemon.regions
-    try:
-        daemon.proc.stdin.write("\n")
-        raw = daemon.proc.stdout.readline()
-    except (BrokenPipeError, OSError):
-        raw = ""
+    raw = ocr_reply(daemon.proc, "\n")
     if not raw:
         return False
     try:
         reply = json.loads(raw)
     except ValueError:
         reply = []
-    ok = any(isinstance(b, dict) and b.get("protocol", 0) >= 2
-             for b in (reply or []))
+    ok = isinstance(reply, list) and any(
+        isinstance(b, dict) and isinstance(b.get("protocol"), int)
+        and b["protocol"] >= 2 for b in reply)
     daemon.regions = ok
     if not ok:
         print("[ocr] daemon predates region requests — reading whole "

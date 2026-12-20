@@ -3091,6 +3091,31 @@ def handle_commands(speech, recent_lines):
             print(f"[observation {'resumed' if cmd[1] else 'paused'}]", flush=True)
 
 
+def poll_frame(video, last_mtime, last_change, now, replay):
+    """Return a fresh mtime or None, and the updated stall timer."""
+    # A slow OCR request can hold the loop past the watchdog deadline
+    # while capture continues. Check the file before restarting a healthy
+    # device and splitting a recording in two.
+    try:
+        mtime = FRAME.stat().st_mtime
+    except FileNotFoundError:
+        mtime = None
+    if mtime is not None and mtime != last_mtime:
+        return mtime, now
+    if video_swapping() or replay:
+        # A device handover and the tail of a replay both stop writing
+        # frames on purpose. Neither needs another capture process.
+        return None, now
+    if now - last_change > 10:
+        print(f"[capture stalled {now - last_change:.0f}s — respawning]",
+              flush=True)
+        with video_lock:
+            respawn_capture(video)
+        gate.reset()
+        return None, time.monotonic()
+    return None, last_change
+
+
 def read_frame(ocr):
     """Return blocks, whether OCR ran, and any gray image for calibration."""
     # cheap pixel gate first: while the text region is identical to
@@ -3537,35 +3562,11 @@ def main():
                 last_frame_change = now
                 continue
 
-            # Watchdog: capture keeps writing frames even on static screens,
-            # so a stalled frame file means capture broke (e.g. the device
-            # changed resolution mid-stream). Respawn to re-negotiate.
-            if video_swapping():
-                # capture is being respawned off-loop: the frame file goes
-                # briefly stale between the old process exiting and the new
-                # one writing. That is a handover, not a stall — respawning
-                # on top of it would fight the swap for the device.
-                last_frame_change = now
-            elif now - last_frame_change > 10:
-                stalled = now - last_frame_change
-                print(f"[capture stalled {stalled:.0f}s — respawning]",
-                      flush=True)
-                with video_lock:
-                    # keeps an in-progress recording going into a new
-                    # segment rather than ending it where the stall began
-                    respawn_capture(video)
-                last_frame_change = time.monotonic()
-                gate.reset()          # baseline belongs to the dead capture
-                continue
-
-            try:
-                mtime = FRAME.stat().st_mtime
-            except FileNotFoundError:
-                continue
-            if mtime == last_mtime:
+            mtime, last_frame_change = poll_frame(
+                video, last_mtime, last_frame_change, now, replay)
+            if mtime is None:
                 continue
             last_mtime = mtime
-            last_frame_change = now
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
             if not blocks:
