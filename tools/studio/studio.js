@@ -35,7 +35,7 @@ const labels = {
   mix:["Effect mix", "Dry to wet", "%"]
 };
 const pools = {manual:"Manual only", female:"Female pool", male:"Male pool"};
-let catalog, catalogEffects, controls, installed, draft, takes = [], lastImport;
+let catalog, catalogEffects, controls, installed, draft, takes = [], lastImport, removing;
 const button = (text, title, fn, cls = "") => {
   const el = document.createElement("button");
   el.textContent = text;
@@ -200,23 +200,34 @@ function validate(data) {
 // line or recipe changes. Each browser tab owns its own playback and cache.
 const clips = new Map();
 let context, playing, generation = 0, rendering = false;
+let trace;
 function waveform(buffer, fraction = 0) {
   const canvas = $("wave"), width = canvas.clientWidth, height = 52;
   const ratio = window.devicePixelRatio || 1;
-  canvas.width = width * ratio;
-  canvas.height = height * ratio;
-  const g = canvas.getContext("2d");
-  g.scale(ratio, ratio);
-  const audio = buffer?.getChannelData(0);
-  const step = audio ? audio.length / width * 4 : 0;
-  for (let x = 0, i = 0; x < width; x += 4) {
-    let peak = 0;
-    if (audio) {
-      const end = Math.min(audio.length, i + step);
-      for (; i < end; i += 4) peak = Math.max(peak, Math.abs(audio[i]));
+  if (!width) return;
+  if (!trace || trace.buffer !== buffer || trace.width !== width || trace.ratio !== ratio) {
+    canvas.width = width * ratio;
+    canvas.height = height * ratio;
+    canvas.getContext("2d").scale(ratio, ratio);
+    // Scan the audio once per take, then just recolour the bars on playback.
+    const audio = buffer?.getChannelData(0);
+    const count = Math.ceil(width / 4);
+    const bars = [];
+    for (let i = 0, j = 0; i < count; i++) {
+      let peak = 0;
+      if (audio) {
+        const end = Math.floor(audio.length * (i + 1) / count);
+        for (; j < end; j++) peak = Math.max(peak, Math.abs(audio[j]));
+      }
+      bars.push(Math.max(2, Math.min(height, Math.sqrt(peak) * 77)));
     }
-    const h = Math.max(2, Math.min(height, Math.sqrt(peak) * 77));
-    g.fillStyle = x < fraction * width ? "#73e6cb" : audio ? "#666880" : "#40465a";
+    trace = {buffer, width, ratio, bars};
+  }
+  const g = canvas.getContext("2d");
+  g.clearRect(0, 0, width, height);
+  for (let i = 0; i < trace.bars.length; i++) {
+    const x = i * 4, h = trace.bars[i];
+    g.fillStyle = x < fraction * width ? "#73e6cb" : buffer ? "#83869e" : "#40465a";
     g.fillRect(x, (height-h)/2, 2, h);
   }
 }
@@ -231,7 +242,11 @@ function progress() {
 }
 function stop() {
   generation++;
-  if (playing) playing.node.stop();
+  if (playing) {
+    cancelAnimationFrame(playing.frame);
+    playing.node.stop();
+    playing = null;
+  }
   $("stop").disabled = true;
   $("now").textContent = "Stopped";
   document.querySelector(".take.focus")?.classList.remove("focus");
@@ -366,6 +381,10 @@ function keep(variations) {
         const n = data.design[k] + delta;
         data.design[k] = Number(Math.max(min,Math.min(max,n)).toFixed(2));
       }
+      // At the limits a whole variation can clamp to the original.
+      if (Object.keys(changes).every(k => data.design[k] === draft.design[k])) {
+        data.design.pitch -= Math.sign(changes.pitch) * 1.25;
+      }
       takes.push({title:name, data});
     }
   }
@@ -437,6 +456,7 @@ function paintLibrary() {
       if (!confirm("Remove " + name + "? Assigned characters will be auto-cast on their next line. Defaults using it will reset.")) return;
       try {
         await request("/api/delvoice", {voice:id});
+        removing = id;
         note("libraryNote", "Removing " + name + "…");
       } catch(err) { note("libraryNote", err.message, "error"); }
     }, "plain remove");
@@ -463,6 +483,7 @@ function view() {
   $(library ? "libraryLink" : "designLink").setAttribute("aria-current","page");
   $(library ? "designLink" : "libraryLink").removeAttribute("aria-current");
   if (library && !$("stop").disabled) stop();
+  if (!library && !playing) waveform(trace?.buffer);
   window.scrollTo(0,0);
 }
 function setup(s) {
@@ -522,6 +543,7 @@ function setup(s) {
       submit.disabled = true;
       note("saveNote", "Verifying the voice with Kokoro…");
       const result = await request("/api/studio/save", {...draft,name:$("name").value.trim(),pool:$("pool").value});
+      note("libraryNote", "");
       note("saveNote", "Saved " + voiceName(result.voice) + ". Choose it in Dashboard → Casting.", "success");
       await refresh();
     } catch(err) { note("saveNote", err.message, "error"); }
@@ -555,7 +577,6 @@ function setup(s) {
   starter(0);
   window.onhashchange = view;
   view();
-  waveform();
 }
 async function refresh() {
   const data = await request("/api/studio");
@@ -588,13 +609,16 @@ async function refresh() {
     $("example").value = selected;
     if (!$("example").value) $("example").value = "custom";
   }
+  if (removing && !installed[removing]) {
+    note("libraryNote", "Removed " + voiceName(removing), "success");
+    removing = null;
+  }
   const vi = data.voice_import;
   if (lastImport !== vi.msg) {
     lastImport = vi.msg;
-    if (vi.msg?.startsWith("removed ")) {
-      note("libraryNote", vi.msg, "success");
-      note("importNote", "");
-    } else {
+    // A fresh tab may inherit the previous session action, even if a
+    // voice with the same name has since been reinstalled.
+    if ((!first || vi.state === "busy") && !vi.msg?.startsWith("removed ")) {
       note("importNote", vi.msg || "", vi.state === "error" ? "error" : "");
     }
   }
