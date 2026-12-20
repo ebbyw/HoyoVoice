@@ -8,22 +8,22 @@ const examples = {
 };
 const starters = [
   ["Natural", "Unprocessed voice", [["af_heart", 1]], {}],
-  ["Matriarch", "Warm and measured", [["bf_emma", 3], ["af_kore", 1]],
-    {pitch:-2, formant:-1.25, speed:.9, tone:-2, grit:17}],
+  ["Matriarch", "Warm and measured", [["bf_isabella", 2], ["af_kore", 1]],
+    {pitch:-1.5, formant:-.75, speed:.9, tone:-2, grit:21}],
   ["General", "Low and deliberate", [["am_onyx", 3], ["bm_lewis", 1]],
     {pitch:-2.5, formant:-1.5, speed:.92, resonance:1.5, grit:15}],
   ["Scholar", "Clear and precise", [["bf_alice", 3], ["bm_fable", 1]],
     {pitch:.5, formant:1.25, speed:1.03, resonance:3, tone:1.5}],
-  ["Merchant", "Brisk and bright", [["bm_fable", 2], ["am_puck", 1]],
-    {pitch:1.5, formant:.75, speed:1.1, tone:2.5, resonance:1}],
-  ["Imp", "Small and quick", [["am_puck", 1], ["af_sky", 1]],
-    {pitch:3, formant:2, speed:1.12, tone:2}],
+  ["Merchant", "Brisk and bright", [["bm_fable", 3], ["am_santa", 2]],
+    {pitch:1.25, formant:1, speed:1.12, tone:2.5, resonance:1.5}],
+  ["Imp", "Small and quick", [["jf_tebukuro", 1], ["af_sky", 2]],
+    {pitch:3.5, formant:2.5, speed:1.12, tone:1.5}],
   ["Oracle", "Soft, with a drifting double", [["af_heart", 1]],
     {pitch:1, formant:-.5, speed:.89, tone:1.5, effect:"ethereal", mix:47}],
   ["Veteran", "Rough around the edges", [["am_fenrir", 3], ["am_santa", 2]],
     {pitch:-1, formant:-1.75, speed:.96, grit:40, tone:-2.5, resonance:2}],
   ["Automaton", "Metallic and steady", [["bm_daniel", 1]],
-    {pitch:-1, formant:-.5, speed:.96, effect:"mechanical", mix:55}]
+    {pitch:-1, formant:-.5, speed:.96, effect:"mechanical", mix:82}]
 ];
 const labels = {
   pitch:["Pitch", "Low to high", "st"],
@@ -35,7 +35,7 @@ const labels = {
   mix:["Effect mix", "Dry to wet", "%"]
 };
 const pools = {manual:"Manual only", female:"Female pool", male:"Male pool"};
-let catalog, controls, installed, draft, takes = [], lastImport;
+let catalog, catalogEffects, controls, installed, draft, takes = [], lastImport;
 const button = (text, title, fn, cls = "") => {
   const el = document.createElement("button");
   el.textContent = text;
@@ -271,7 +271,8 @@ async function audition(items) {
       if (run !== generation) return;
       validate(data);
       const payload = {...data, text};
-      const key = JSON.stringify(payload);
+      const key = JSON.stringify([text, data.parts.map(p => [p.voice, p.weight]),
+        data.design.effect, ...Object.keys(controls).map(k => data.design[k])]);
       row?.classList.add("focus");
       if (!clips.has(key)) {
         $("now").textContent = "Rendering " + title + "…";
@@ -371,6 +372,42 @@ function keep(variations) {
   paintTakes();
 }
 
+function downloadRecipe(id, pack) {
+  const recipe = {format:"hoyovoice-design-v1", name:id, parts:pack.parts, design:pack.design};
+  const file = new Blob([JSON.stringify(recipe, null, 2)], {type:"application/json"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(file);
+  link.download = id + ".json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+}
+async function openRecipe(file) {
+  try {
+    if (file.size > 16384) throw new Error("Recipe too large.");
+    const recipe = JSON.parse(await file.text());
+    if (recipe?.format !== "hoyovoice-design-v1" || typeof recipe.name !== "string" ||
+        !Array.isArray(recipe.parts) || !recipe.parts.length || recipe.parts.length > 8 ||
+        !catalogEffects.includes(recipe.design?.effect)) throw new Error("Choose a HoyoVoice recipe.");
+    const parts = recipe.parts.map(p => {
+      if (typeof p?.voice !== "string" || !Number.isFinite(p.weight)) throw new Error("Invalid source.");
+      if (!catalog.includes(p.voice)) throw new Error("Install the missing voice first · " + p.voice);
+      return {voice:p.voice, weight:p.weight};
+    });
+    const design = {effect:recipe.design.effect};
+    for (const [k,[min, ,max]] of Object.entries(controls)) {
+      const n = recipe.design[k];
+      if (!Number.isFinite(n) || n < min || n > max) throw new Error("Invalid " + k + " setting.");
+      design[k] = n;
+    }
+    validate({parts});
+    loadDraft({parts,design}, recipe.name);
+    location.hash = "design";
+    note("saveNote","Recipe loaded. Preview the voice before saving a local copy.");
+    note("libraryNote","");
+  } catch(err) {
+    note("libraryNote", err instanceof SyntaxError ? "Choose a HoyoVoice recipe." : err.message, "error");
+  }
+}
 function paintLibrary() {
   $("count").textContent = Object.keys(installed).length;
   $("installed").replaceChildren();
@@ -404,7 +441,17 @@ function paintLibrary() {
       } catch(err) { note("libraryNote", err.message, "error"); }
     }, "plain remove");
     const used = pack.uses + (pack.uses === 1 ? " character" : " characters");
-    row.append(details(name, used + " · " + pack.source), pool, load, remove);
+    row.append(details(name, used + " · " + pack.source), pool, load);
+    if (pack.parts?.length > 1 && pack.parts.every(p => catalog.includes(p.voice))) {
+      row.append(button("Remix", "Edit the source weights of " + name, () => {
+        loadDraft({parts:pack.parts,design:pack.design}, name.split(" (")[0] + " remix");
+        location.hash = "design";
+      }));
+    }
+    if (pack.parts && pack.design) {
+      row.append(button("Recipe ↓", "Download recipe for " + name, () => downloadRecipe(id, pack), "plain"));
+    }
+    row.append(remove);
     $("installed").append(row);
   }
   if (!$("installed").childElementCount) $("installed").textContent = "No saved voices yet.";
@@ -420,6 +467,13 @@ function view() {
 }
 function setup(s) {
   controls = s.controls;
+  catalogEffects = s.effects;
+  $("openRecipe").onclick = () => $("recipeFile").click();
+  $("recipeFile").onchange = () => {
+    const file = $("recipeFile").files[0];
+    if (file) openRecipe(file);
+    $("recipeFile").value = "";
+  };
   for (const key of Object.keys(labels)) addControl(key);
   for (const effect of s.effects) $("effect").add(new Option(cap(effect),effect));
   poolMenu($("pool"), "manual");
@@ -451,7 +505,7 @@ function setup(s) {
   };
   $("example").onchange = () => {
     if (!$("stop").disabled) stop();
-    $("line").value = examples[$("example").value] || "";
+    $("line").value = $("example").selectedOptions[0].dataset.line || examples[$("example").value] || "";
     if (!$("line").value) $("line").focus();
   };
   $("listen").onclick = () => audition([{data:draft,title:"design"}]);
@@ -514,14 +568,35 @@ async function refresh() {
   if (changed) {
     voiceMenu($("testVoice"), catalog.includes($("testVoice").value) ? $("testVoice").value : "af_heart");
     paintSources();
-    clips.clear();
+    // A removed voice ID may be reused for a different tensor.
+    for (const key of clips.keys()) {
+      if (JSON.parse(key)[1].some(([v]) => !catalog.includes(v))) clips.delete(key);
+    }
   }
   if (updated) paintLibrary();
+  const lines = JSON.stringify(data.recent);
+  if ($("recent").dataset.lines !== lines && document.activeElement !== $("example")) {
+    const selected = $("example").value;
+    $("recent").replaceChildren();
+    for (const line of data.recent) {
+      const option = new Option(line.speaker + " · " + line.text.slice(0, 60), "line-" + line.id);
+      option.dataset.line = line.text;
+      $("recent").append(option);
+    }
+    $("recent").hidden = !data.recent.length;
+    $("recent").dataset.lines = lines;
+    $("example").value = selected;
+    if (!$("example").value) $("example").value = "custom";
+  }
   const vi = data.voice_import;
   if (lastImport !== vi.msg) {
     lastImport = vi.msg;
-    note("importNote", vi.msg || "", vi.state === "error" ? "error" : "");
-    if (vi.msg?.startsWith("removed ")) note("libraryNote", vi.msg, "success");
+    if (vi.msg?.startsWith("removed ")) {
+      note("libraryNote", vi.msg, "success");
+      note("importNote", "");
+    } else {
+      note("importNote", vi.msg || "", vi.state === "error" ? "error" : "");
+    }
   }
   $("connection").hidden = true;
 }

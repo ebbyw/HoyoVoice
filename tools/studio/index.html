@@ -61,6 +61,7 @@
             <option value="quiet">Quiet</option>
             <option value="lore">Narration</option>
             <option value="custom">Custom line</option>
+            <optgroup id="recent" label="Recent dialogue" hidden></optgroup>
           </select>
         </div>
         <div class="section">
@@ -72,7 +73,7 @@
           </div>
           <div class="actions">
             <button class="primary" id="listen">▶ Preview design</button>
-            <button id="dry">Play original</button>
+            <button id="dry" title="Hear this source mix without processing">Play original</button>
             <button id="stop" disabled>■ Stop</button>
           </div>
           <p id="audioNote" class="hint">Previews play in this browser, outside game recordings.</p>
@@ -105,11 +106,16 @@
     <section class="panel" aria-labelledby="libraryTitle">
       <div class="heading">
         <h1 id="libraryTitle">Voice library</h1>
-        <a href="#design">+ Design a voice</a>
+        <div class="actions">
+          <input id="recipeFile" type="file" hidden accept=".json,application/json">
+          <button id="openRecipe">Open recipe…</button>
+          <a href="#design">+ Design a voice</a>
+        </div>
       </div>
       <p class="hint">Load a voice into the designer to audition it or save a variation. Auto-casting applies to new characters only.</p>
-      <div id="installed"></div>
+      <p class="hint">Recipes carry the controls and source names. Install the same source voices before opening a recipe on another machine.</p>
       <p class="hint" id="libraryNote" role="status"></p>
+      <div id="installed"></div>
     </section>
     <section class="panel" aria-labelledby="importTitle">
       <h2 id="importTitle">Add voice file</h2>
