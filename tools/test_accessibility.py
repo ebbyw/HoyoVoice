@@ -30,11 +30,21 @@ class AccessibilityTests(unittest.TestCase):
             loaded["enabled"] = True
             self.assertEqual({k for k in loaded if active(loaded, k)}, {key, "enabled"})
 
+    def test_upgrading_keeps_screen_reading_off(self):
+        old = {"enabled": True, "shortcuts": True, "repeat": True}
+        loaded = normalize(old)
+        self.assertTrue(action_allowed(loaded, "repeat"))
+        self.assertFalse(loaded["read_screen"])
+        self.assertFalse(loaded["shortcut_read_screen"])
+        loaded["read_screen"] = True
+        self.assertTrue(action_allowed(loaded, "read_screen"))
+        self.assertFalse(action_allowed(loaded, "read_screen", shortcut=True))
+
     def test_buttons_and_shortcuts_are_gated_separately(self):
         prefs = dict.fromkeys(normalize(None), True)
         self.assertFalse(action_allowed(prefs, "pause"))
         self.assertFalse(action_allowed(prefs, "status"))
-        for action in ("repeat", "stop", "pause"):
+        for action in ("repeat", "stop", "pause", "read_screen"):
             self.assertTrue(action_allowed(prefs, action, shortcut=True))
             for key in ("enabled", "shortcuts", "shortcut_" + action):
                 off = dict(prefs, **{key: False})

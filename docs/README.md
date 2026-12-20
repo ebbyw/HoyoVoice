@@ -138,7 +138,7 @@ The [example configuration](../voices.example.json) supplies initial values. Sto
 | `characters`, `defaults` (top-level) | Voice IDs and per-character speeds, plus the narrator, female and male defaults. [Casting example](../README.md#casting--voicesjson) |
 | `always_voiced`, `always_read` (top-level) | Muted and always-read names. Keep these lists disjoint. |
 | `custom_voices` (top-level) | Installed voice metadata, sources, processing and pool choices. Manage these in [Library](../README.md#importing-voice-packs). |
-| `accessibility` | [Accessibility controls](../README.md#optional-accessibility-controls). All flags default off. `enabled` gates `speaker_names`, `longer_choices`, `number_choices`, `repeat`, `stop`, `status` and `shortcuts`. Shortcuts also require `shortcut_pause`, `shortcut_repeat` or `shortcut_stop` for each action. |
+| `accessibility` | [Accessibility controls](../README.md#optional-accessibility-controls). All flags default off. `enabled` gates `speaker_names`, `longer_choices`, `number_choices`, `read_screen`, `repeat`, `stop`, `status` and `shortcuts`. Shortcuts also require `shortcut_read_screen`, `shortcut_pause`, `shortcut_repeat` or `shortcut_stop` for each action. |
 | `game` | `auto`, `hsr` or `genshin`. |
 | `video_device`, `audio_device`, `output_device` | Device names selected in the dashboard. An empty output follows the system default. |
 | `dashboard_bind`, `recordings_dir` | Local dashboard address and the folder for captures. The dashboard defaults to loopback with no authentication. |

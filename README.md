@@ -108,17 +108,25 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
   include recognized prompts with three or more choices, or number choices
   from top to bottom. A number tells you the order on screen. It cannot tell
   you which option is highlighted or select it for you.
-- **Playback controls** adds **Repeat last line** and **Stop speaking** to the
-  Accessibility page. Repeat uses the full last reading, even if the log
-  shortened it. Stop cancels the current reading and queued speech. The next
-  new line can still play.
+- **Read screen** adds a button at the top of the Accessibility page. Resume
+  the reader and press it on a stationary screen. The narrator reads the
+  visible English text once, including menu labels and potentially private
+  notifications. Press again for a fresh reading. OCR can miss words or mix
+  columns. Automatic dialogue reading waits until narration finishes, so
+  enable **Stop speaking** too if you want to interrupt a long page.
+- **Repeat last line** repeats the last story reading or choice list, even
+  if the log shortened it. A manual screen reading leaves that history
+  intact. **Stop speaking** cancels the current reading and queued speech.
 - **Keyboard shortcuts** work while the Accessibility page has focus. Enable
-  each binding separately. Use Alt+Shift+P to pause or resume, Alt+Shift+R to
-  repeat and Alt+Shift+S to stop speaking. On Mac, use Option for Alt. Repeat
-  and Stop also need their playback controls enabled.
+  each binding separately, along with its playback button where applicable.
+  Use Alt+Shift+D to read the screen, Alt+Shift+P to pause or resume,
+  Alt+Shift+R to repeat and Alt+Shift+S to stop. On Mac, use Option for Alt.
 - **Announce reader status** lets a screen reader report changes such as
   paused, ready or lost capture on either page. On the dashboard, press Tab
   to reach links that skip directly to capture devices or Test TTS.
+
+Read screen does not save a screenshot or add the recognized text to the
+log. If you are recording, the video and narration still go into the recording.
 
 ## Adding your own voice actors
 

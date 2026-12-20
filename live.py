@@ -42,6 +42,7 @@ from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
+from screen_reader import ScreenReader  # noqa: E402
 import accessibility  # noqa: E402
 import voicepack  # noqa: E402
 from cast_list import Conflicts, combine_cast  # noqa: E402
@@ -462,6 +463,7 @@ if UNKNOWN_LOG.exists():
         n.strip() for n in UNKNOWN_LOG.read_text(encoding="utf-8")
         .splitlines() if n.strip())
 commands = queue.Queue()
+screen_read = ScreenReader()
 # last "Add voice file" outcome, polled by the dashboard: verification runs
 # on the orchestrator thread (it needs the TTS engine), so the upload
 # request can only answer "accepted", not "worked"
@@ -2337,6 +2339,17 @@ class Speech:
         flight?' checks lie."""
         return self._qr and self.player.playing
 
+    @property
+    def screen_playing(self):
+        return "read_screen" in self._features and self.playing
+
+    def screen_audio(self, text):
+        # Menu labels are literal text. Don't interpret them as stage
+        # directions or log a failed chunk through try_synth.
+        voice = VOICES["defaults"]["narrator"]
+        design = VOICES.get("custom_voices", {}).get(voice, {}).get("design")
+        return self._render(text, voice, 1., design, literal=True)[0]
+
     def sentiment_speed(self, text):
         """Map sentiment to delivery pace: excited slightly faster, somber slower."""
         comp = self.sia.polarity_scores(text)["compound"]
@@ -2454,14 +2467,15 @@ class Speech:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
-    def _render(self, text, voice, base_speed, design, *, preview=False):
+    def _render(self, text, voice, base_speed, design, *, preview=False, literal=False):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
         speed = round(base_speed * pace * self.sentiment_speed(text), 3)
         t0 = time.monotonic()
         audible = False
         pieces = []
-        for kind, val in speech_parts(spoken_form(text)):
+        parts = [("say", text)] if literal else speech_parts(spoken_form(text))
+        for kind, val in parts:
             if kind == "play":
                 pieces.append(self.effect(val))
                 continue
@@ -2986,6 +3000,7 @@ def repeat_story(speech):
 def set_observing(speech, on):
     observing["on"] = on
     if not on:
+        screen_read.cancel(speech)
         speech.stop()
     print(f"[observation {'resumed' if on else 'paused'}]", flush=True)
 
@@ -2996,6 +3011,8 @@ def reader_command(speech, cmd):
         settings = {**VOICES.get("settings", {}), "accessibility": prefs}
         save_voices({**VOICES, "settings": settings})
         VOICES["settings"] = settings
+        if not accessibility_on("read_screen"):
+            screen_read.cancel(speech)
         speech.stop_disabled_features()
         return prefs
     _, action, shortcut, _ = cmd
@@ -3005,8 +3022,14 @@ def reader_command(speech, cmd):
     if action == "pause":
         set_observing(speech, not observing["on"])
     elif action == "stop":
+        screen_read.cancel(speech)
         speech.stop()
+    elif action == "read_screen":
+        if not observing["on"]:
+            raise RuntimeError("Reader paused. Resume before reading the screen.")
+        screen_read.request(speech)
     else:
+        screen_read.cancel(speech)
         repeat_story(speech)
     return {"ok": True}
 
@@ -3387,7 +3410,7 @@ def main():
                         "uploads_dir": str(UPLOADS),
                         "unknown": unknown_speakers, "metrics_fn": metrics,
                         "commands": commands, "observing": observing,
-                        "frame": FRAME,
+                        "frame": FRAME, "screen_read": screen_read,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
                         "rec_dir": REC_DIR,
                         "log_path": str(STATE / "live.log"),
@@ -3711,9 +3734,15 @@ def main():
 
             mtime, last_frame_change = poll_frame(
                 video, last_mtime, last_frame_change, now, replay)
+            if mtime is not None:
+                last_mtime = mtime
+            # Manual reads must also run on an unchanged or missing frame.
+            # Give narration the player until it finishes or is cancelled.
+            if screen_read.active:
+                screen_read.advance(speech, ocr, FRAME)
+                continue
             if mtime is None:
                 continue
-            last_mtime = mtime
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
             if not blocks:
@@ -4639,10 +4668,10 @@ def main():
                             stopped_norm = new_norm
                             pending_choice = None
                             break
-                        if not observing["on"]:
+                        if not observing["on"] or screen_read.active:
                             break
                     time.sleep(0.05)
-                if stopped_norm == new_norm or not observing["on"]:
+                if stopped_norm == new_norm or not observing["on"] or screen_read.active:
                     continue
             if not forced:
                 # a forced read says nothing about whether the game voiced
@@ -4699,6 +4728,7 @@ def main():
                   flush=True)
     finally:
         yield_state["stop"].set()
+        screen_read.cancel(speech)
         speech.stop()
         # let an in-flight swap finish first: killing mid-swap leaves the
         # worker to respawn ffmpeg AFTER we quit, and an orphaned capture

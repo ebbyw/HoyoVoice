@@ -855,6 +855,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "observing": shared["observing"]["on"],
             "accessibility": preferences(),
             "reader_status": reader_status(),
+            "screen_read": getattr(shared.get("screen_read"), "status", ""),
             "recording": shared["recording"]["on"],
             "finalizing": shared["recording"].get("finalizing", False),
             "game": {

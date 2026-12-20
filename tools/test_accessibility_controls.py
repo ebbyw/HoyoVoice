@@ -47,6 +47,7 @@ def main():
         defaults = client.get(url).get_json()
         assert defaults == accessibility.normalize(None)
         assert action("repeat").status_code == 403
+        assert action("read_screen").status_code == 403
         assert save({"enabled": True}).status_code == 400
         full = dict.fromkeys(defaults, True)
         before = live.VOICES_PATH.read_bytes()
@@ -56,6 +57,15 @@ def main():
         assert client.get(url).get_json() == defaults
         assert save(full).get_json() == full
         assert json.loads(live.VOICES_PATH.read_text(encoding="utf-8"))["settings"]["accessibility"] == full
+        live.observing["on"] = False
+        assert action("read_screen").status_code == 409
+        assert not live.screen_read.active
+        live.observing["on"] = True
+        assert action("read_screen", True).status_code == 200
+        assert live.screen_read.requested
+        assert save(dict(full, read_screen=False)).status_code == 200
+        assert not live.screen_read.active
+        assert save(full).status_code == 200
         assert action("repeat").status_code == 409
         options = [f"Choose a different destination {i}" for i in range(1, 8)]
         live.remember_story(None, " … ".join(options), options=options)

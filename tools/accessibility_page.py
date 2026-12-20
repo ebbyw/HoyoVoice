@@ -27,9 +27,11 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 <p id="loading" role="status">Loading preferences…</p>
 <p id="error" role="alert"></p>
 <div id="actions" hidden>
+  <button id="read_screen" type="button">Read screen</button>
   <button id="repeat" type="button">Repeat last line</button>
   <button id="stop" type="button">Stop speaking</button>
 </div>
+<p id="screenResult" role="status" aria-atomic="true"></p>
 <p id="reader" aria-live="polite" aria-atomic="true"></p>
 <form id="preferences" hidden autocomplete="off">
   <label><input type="checkbox" name="enabled" aria-describedby="mode">Enable accessibility features</label>
@@ -46,6 +48,8 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
   <section>
     <h2>Playback controls</h2>
     <p>Show these buttons at the top of this page.</p>
+    <label><input type="checkbox" name="read_screen" aria-describedby="readHelp">Read screen</label>
+    <p id="readHelp">Ask the narrator to read visible text once. Press again to replace the reading with a fresh one. Menu text and notifications may be read aloud.</p>
     <label><input type="checkbox" name="repeat">Repeat last line</label>
     <p>Hear the last available story line or choice list again.</p>
     <label><input type="checkbox" name="stop">Stop speaking</label>
@@ -54,8 +58,9 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
   <section>
     <h2>Keyboard shortcuts</h2>
     <label><input type="checkbox" name="shortcuts">Enable keyboard shortcuts</label>
-    <p>Choose individual shortcuts below. They work only on this page. Repeat and Stop also require their playback buttons. On Mac use Option for Alt.</p>
+    <p>Choose individual shortcuts below. They work only on this page. Read screen, Repeat and Stop also require their playback buttons. On Mac use Option for Alt.</p>
     <label><input type="checkbox" name="shortcut_pause">Alt + Shift + P — Pause or resume</label>
+    <label><input type="checkbox" name="shortcut_read_screen">Alt + Shift + D — Read screen</label>
     <label><input type="checkbox" name="shortcut_repeat">Alt + Shift + R — Repeat last line</label>
     <label><input type="checkbox" name="shortcut_stop">Alt + Shift + S — Stop speaking</label>
   </section>
@@ -74,7 +79,8 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 const byId=id=>document.getElementById(id);
 const form=byId('preferences');
 const boxes=Array.from(form.querySelectorAll('input'));
-const bindings={KeyP:'pause',KeyR:'repeat',KeyS:'stop'};
+const buttons=['read_screen','repeat','stop'];
+const bindings={KeyD:'read_screen',KeyP:'pause',KeyR:'repeat',KeyS:'stop'};
 let saved={}, dirty=false, saving=false, revision=0;
 
 function canUse(action){
@@ -97,11 +103,15 @@ async function post(path,data){
   return result;
 }
 async function run(action,shortcut=false){
+  const request=++revision;
   byId('error').textContent='';
+  if(action==='read_screen') byId('screenResult').textContent='';
   try{await post('/action',{action,shortcut});}
-  catch(error){byId('error').textContent=error.message;}
+  catch(error){
+    if(revision===request && canUse(action)) byId('error').textContent=error.message;
+  }
 }
-for(const action of ['repeat','stop']) byId(action).onclick=()=>run(action);
+for(const action of buttons) byId(action).onclick=()=>run(action);
 
 function describe(){
   byId('mode').textContent=form.elements.enabled.checked
@@ -115,8 +125,9 @@ function apply(settings){
     for(const box of boxes) box.checked=saved[box.name];
     describe();
   }
-  for(const action of ['repeat','stop']) byId(action).hidden=!canUse(action);
-  byId('actions').hidden=!canUse('repeat')&&!canUse('stop');
+  for(const action of buttons) byId(action).hidden=!canUse(action);
+  byId('actions').hidden=!buttons.some(canUse);
+  if(!canUse('read_screen')) byId('screenResult').textContent='';
   if(saved.enabled && saved.shortcuts) document.addEventListener('keydown',shortcut);
   else document.removeEventListener('keydown',shortcut);
   if(!saved.enabled || !saved.status) byId('reader').textContent='';
@@ -165,9 +176,13 @@ async function refresh(){
     // A poll begun before the save must not restore a disabled shortcut.
     if(before!==revision || saving) return;
     apply(state.accessibility);
+    const result=canUse('read_screen') ? state.screen_read || '' : '';
+    if(byId('screenResult').textContent!==result) byId('screenResult').textContent=result;
     const status=saved.enabled && saved.status?state.reader_status:'';
     if(byId('reader').textContent!==status) byId('reader').textContent=status;
   }catch{
+    if(before!==revision || saving) return;
+    byId('screenResult').textContent='';
     if(form.hidden) byId('loading').textContent='Waiting for HoyoVoice…';
     else if(saved.enabled && saved.status && byId('reader').textContent!=='Disconnected')
       byId('reader').textContent='Disconnected';

@@ -9,6 +9,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Read screen on demand.** Enable the button in Accessibility and, if
+  useful, its Alt+Shift+D shortcut. Each request reads one full capture
+  frame, even when the dialogue region has stayed still. On two Genshin
+  inventory captures and a quest objective, Apple Vision and the narrator
+  produced readings of 57, 34 and 16 seconds. The first row plays while
+  the next group renders, and a new request replaces the remaining audio.
+  Repeat still recalls the last story line. The manual read adds no
+  screenshot or recognized text to the session log.
+
 - **Optional accessibility controls.** The dashboard links to a separate
   page for speaker names, longer prompts, choice numbering, repeat and stop
   controls, keyboard shortcuts and screen-reader status announcements.

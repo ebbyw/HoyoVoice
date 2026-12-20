@@ -3,7 +3,7 @@
 KEYS = (
     "enabled", "speaker_names", "longer_choices", "number_choices",
     "repeat", "stop", "shortcuts", "shortcut_pause", "shortcut_repeat",
-    "shortcut_stop", "status",
+    "shortcut_stop", "status", "read_screen", "shortcut_read_screen",
 )
 
 
@@ -30,7 +30,7 @@ def active(raw, key):
 
 def action_allowed(raw, action, shortcut=False):
     """Recheck the current settings when a queued dashboard command runs."""
-    if action not in ("pause", "repeat", "stop") or not isinstance(shortcut, bool):
+    if action not in ("pause", "repeat", "stop", "read_screen") or not isinstance(shortcut, bool):
         return False
     if shortcut and not (active(raw, "shortcuts") and active(raw, "shortcut_" + action)):
         return False
