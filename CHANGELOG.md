@@ -16,8 +16,10 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   HoyoVoice speaks. Separate runs compare OCR with and without Silero voice
   detection. The first static-window trial stopped after about eight seconds.
   The lab now tests 30 seconds, two minutes and five minutes of deliberate
-  stillness and requires a changed heading to confirm recovery. The live
-  reader still requires a capture card.
+  stillness and requires a changed heading to confirm recovery. All three
+  trials recovered on Windows with the fixture reporting when it was still.
+  An optional independent test now checks the same window for fresh pixels
+  without those reports. The live reader still requires a capture card.
 
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.

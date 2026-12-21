@@ -8,12 +8,13 @@ sealed class Fixture : Form
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 0 || args is ["--decoy"])
-            Application.Run(new Fixture(args.Length != 0));
-        else if (args is ["--fixture"] && Console.IsInputRedirected && Console.IsOutputRedirected)
-            Application.Run(new TargetWindow());
+        if (args.Length == 0 || args is ["--decoy" or "--independent"])
+            Application.Run(new Fixture(args is ["--decoy"], args is ["--independent"]));
+        else if (args is ["--fixture" or "--independent-fixture"] &&
+            Console.IsInputRedirected && Console.IsOutputRedirected)
+            Application.Run(new TargetWindow(args[0] == "--independent-fixture"));
         else
-            MessageBox.Show("Only --decoy is supported.");
+            MessageBox.Show("Use --independent or --decoy.");
     }
 
     readonly Button start = new() { Text = "&Start separate fixture and capture", AutoSize = true };
@@ -21,12 +22,13 @@ sealed class Fixture : Form
     readonly CheckBox mute = new() { Text = "Silent fi&xture", AutoSize = true };
     readonly CheckBox speech = new() { Text = "&Voice fixture (SAPI)", AutoSize = true };
     readonly CheckBox benchmark = new() { Text = "Run voice &detection alongside OCR", AutoSize = true, Checked = true };
+    readonly CheckBox independent = new() { Text = "&Independent window (no scene signals)", AutoSize = true };
     readonly Button drop = new() { Text = "Simulate frame &loss", AutoSize = true, Enabled = false };
     bool dropFrames;
     readonly Label isolation = new() { AutoSize = true };
     readonly Button snapshot = new() { Text = "R&ead results", AutoSize = true };
     readonly TextBox results = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-        Width = 600, Height = 145, AccessibleName = "Results snapshot" };
+        Width = 600, Height = 165, AccessibleName = "Results snapshot" };
     string summary = "";
     bool VoiceActive => speech.Checked && !mute.Checked;
     LabTarget? target;
@@ -40,11 +42,12 @@ sealed class Fixture : Form
     bool closing;
     string reason = "";
 
-    Fixture(bool decoy)
+    Fixture(bool decoy, bool independentMode)
     {
         this.decoy = decoy;
+        independent.Checked = independentMode;
         Text = decoy ? "HoyoVoice capture lab" : "HoyoVoice capture controller";
-        ClientSize = new Size(720, decoy ? 320 : 575);
+        ClientSize = new Size(720, decoy ? 320 : 650);
         MinimumSize = new Size(600, 340);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16),
             FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
@@ -55,7 +58,7 @@ sealed class Fixture : Form
         if (!decoy)
         {
             mute.Enabled = false;
-            panel.Controls.AddRange([speech, benchmark]);
+            panel.Controls.AddRange([speech, benchmark, independent]);
         }
         panel.Controls.AddRange([status, metrics]);
         if (!decoy) panel.Controls.AddRange([isolation, snapshot, results, drop]);
@@ -152,7 +155,7 @@ sealed class Fixture : Form
         run = lifetime;
         var token = lifetime.Token;
         reason = "Stopped.";
-        benchmark.Enabled = false;
+        independent.Enabled = benchmark.Enabled = false;
         summary = results.Text = isolation.Text = "";
         stop.Enabled = true;
         stop.Focus();
@@ -176,7 +179,7 @@ sealed class Fixture : Form
                 await vad.Ready(token).WaitAsync(TimeSpan.FromSeconds(45), token);
             }
             status.Text = "Opening separate fixture.";
-            using var fixture = new LabTarget();
+            using var fixture = new LabTarget(independent.Checked);
             await fixture.Ready(token);
             status.Text = "Starting audio.";
             var pending = new WasapiRecorderBuilder()
@@ -193,7 +196,7 @@ sealed class Fixture : Form
             await using var recorder = audio;
             token.ThrowIfCancellationRequested();
             status.Text = "Starting window capture.";
-            using var feed = new WindowFeed(fixture);
+            using var feed = new WindowFeed(fixture, fixture.Independent);
             var signals = new Signals();
             recorder.DataAvailable += (bytes, flags, _, _) =>
             {
@@ -214,7 +217,11 @@ sealed class Fixture : Form
             meter = signals;
             UpdateSound();
             status.Text = "Capturing separate fixture only.";
-            try { await Measure(fixture, feed, reader, signals, vad, token); }
+            try
+            {
+                if (fixture.Independent) await MeasureIndependent(feed, reader, signals, vad, token);
+                else await Measure(fixture, feed, reader, signals, vad, token);
+            }
             finally
             {
                 signals.EndIsolation();
@@ -242,11 +249,87 @@ sealed class Fixture : Form
             metrics.Text = "";
             status.Text = reason;
             results.Text = Report();
-            benchmark.Enabled = true;
+            independent.Enabled = benchmark.Enabled = true;
             start.Enabled = true;
             if (!closing) start.Focus();
             stop.Enabled = false;
             if (closing) Close();
+        }
+    }
+
+    void CheckHealth(WindowFeed feed, MarkerReader reader, Signals audio,
+        VadBenchmark? vad, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (feed.Closed) throw new InvalidDataException("Fixture or capture session unavailable.");
+        if (reader.Exited) throw new InvalidDataException("OCR worker stopped.");
+        long now = Environment.TickCount64;
+        audio.Check(now);
+        vad?.Check();
+        isolation.Text = audio.IsolationStatus;
+        if (!VoiceActive && now - toneChanged > 500) audio.SpeechMode = false;
+        if (!VoiceActive && now - toneChanged > 3000 && audio.HeardTarget == mute.Checked)
+            throw new InvalidDataException("Target tone disagrees with the silent setting.");
+    }
+
+    async Task MeasureIndependent(WindowFeed feed, MarkerReader reader,
+        Signals audio, VadBenchmark? vad, CancellationToken token)
+    {
+        var scene = new IndependentScene(Environment.TickCount64);
+        var stats = new OcrStats();
+        void Check()
+        {
+            CheckHealth(feed, reader, audio, vad, token);
+            scene.Check(Environment.TickCount64);
+        }
+
+        void Display()
+        {
+            long now = Environment.TickCount64;
+            string source = VoiceActive ? "Voice selected" :
+                audio.HeardTarget ? "Tone present" : "Tone absent";
+            metrics.Text = $"{scene.State(now)}. {source}.";
+            summary = string.Join(Environment.NewLine, "Independent mode.", metrics.Text, scene.Summary(now), feed.Diagnostics,
+                stats.ToString(), vad?.Summary ?? "Voice detection disabled.");
+        }
+
+        while (true)
+        {
+            await Task.Delay(250, token);
+            Check();
+            Sample sample = default;
+            if (dropFrames) feed.Drain();
+            else sample = await feed.SampleAsync(scene.Retry).WaitAsync(TimeSpan.FromSeconds(3), token);
+            Check();
+            if (dropFrames) sample = default;
+            long now = Environment.TickCount64;
+            scene.Frame(sample.Kind, now);
+            Display();
+            if (scene.NeedsProbe(now))
+            {
+                FrameKind proof;
+                try { proof = await feed.ProbeAsync(Check, token); }
+                finally { Display(); }
+                Check();
+                scene.Probe(proof, Environment.TickCount64);
+                Display();
+            }
+            if (sample.Jpeg == null) continue;
+
+            var result = reader.Check(sample.Jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
+            while (!result.IsCompleted)
+            {
+                await Task.WhenAny(result, Task.Delay(50, token));
+                Check();
+            }
+            string? marker = await result;
+            Check();
+            if (dropFrames) continue;
+            long received = Environment.TickCount64;
+            stats.Add(received - now, marker != null);
+            if (scene.Read(marker, now, received))
+                status.Text = $"Independent capture. Marker found. {marker}.";
+            Display();
         }
     }
 
@@ -261,18 +344,9 @@ sealed class Fixture : Form
 
         FixturePulse Check()
         {
-            token.ThrowIfCancellationRequested();
-            if (feed.Closed) throw new InvalidDataException("Fixture or capture session unavailable.");
-            if (reader.Exited) throw new InvalidDataException("OCR worker stopped.");
+            CheckHealth(feed, reader, audio, vad, token);
             var state = fixture.State;
             long now = Environment.TickCount64;
-            audio.Check(now);
-            vad?.Check();
-            isolation.Text = audio.IsolationStatus;
-            if (!VoiceActive && now - toneChanged > 500) audio.SpeechMode = false;
-            if (!VoiceActive && now - toneChanged > 3000 && audio.HeardTarget == mute.Checked)
-                throw new InvalidDataException("Target tone disagrees with the silent setting.");
-
             long prior = scene.Generation;
             scene.Check(state.Generation, state.Frozen, state.ChangedAt, now);
             if (prior != scene.Generation)

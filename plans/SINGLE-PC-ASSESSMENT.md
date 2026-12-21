@@ -87,11 +87,12 @@ Contact listed in the terms — [genshin_cs@hoyoverse.com](mailto:genshin_cs@hoy
 
 The [Phase 5B lab](../tools/capture_lab/README.md) records the original Windows
 self-capture results. [Separate-process testing](../tools/capture_lab/WINDOWS-RESULTS.md)
-found no above-floor samples during the two external speech trials. Human
-audibility confirmation remains open. A still window stopped capture after
-7–8 seconds. Phase 5B.1 tests deliberate stillness with a cooperating fixture
-and measures recovery against a changed heading. Windows validation and
-independent detection of stillness in a non-cooperating window remain open.
+found no above-floor samples during the two external speech trials. The
+tester heard the outside-window line during testing. Exact trial timing
+remains unconfirmed. Phase 5B.1 recovered once per change across all three
+cooperative Windows trials. Phase 5B.2 tests a synthetic window without scene
+signals, using fresh pixels and a bounded second session on the same window
+to check long gaps. Independent Windows validation remains open.
 Use a sample window only. No fallback
 to desktop capture, system audio, microphone, elevated rights, alternate
 hooks or automatic source switching.

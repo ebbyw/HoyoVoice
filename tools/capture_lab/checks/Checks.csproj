@@ -9,6 +9,8 @@
     <Compile Include="../Signals.cs" />
     <Compile Include="../FixturePulse.cs" />
     <Compile Include="../StaticScene.cs" />
+    <Compile Include="../IndependentScene.cs" />
+    <Compile Include="../PixelGate.cs" />
     <Compile Include="../OcrStats.cs" />
   </ItemGroup>
 </Project>

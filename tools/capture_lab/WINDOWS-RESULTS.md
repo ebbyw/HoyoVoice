@@ -21,6 +21,13 @@ cooperative fixture heartbeat is synthetic-fixture-only).
   feel, visual verification that no NVIDIA overlay rendered, and human ear
   confirmation of speaker audio remain manual spot-checks.
 
+**Later listening note.** The tester heard several lines during the Windows
+runs, including the line about being outside the capture window. That is
+consistent with the intentionally audible HoyoVoice playback probe. The
+observation was not tied to a particular 20-second interval or an individual
+NVDA utterance. The isolation measurements below concern audio entering
+the capture stream, independently of what was audible on the speakers.
+
 ## Automated checks & build (`1f37b53`)
 
 - `test_marker.py`: `12 JPEG cases and 4 malformed requests passed`

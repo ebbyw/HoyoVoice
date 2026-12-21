@@ -1,4 +1,5 @@
 """Build and start the Windows-only synthetic lab from the repository venv."""
+import argparse
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,10 @@ ROOT = LAB.parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--independent", action="store_true",
+                        help="Preselect Phase 5B.2 without scene signals")
+    args = parser.parse_args()
     if sys.platform != "win32":
         raise SystemExit("The capture lab runs on Windows 11 x64.")
     python = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -24,7 +29,7 @@ def main():
                    cwd=ROOT, check=True)
     exe = output / "CaptureLab.exe"
     subprocess.Popen([exe, "--decoy"], cwd=ROOT)
-    subprocess.Popen([exe], cwd=ROOT)
+    subprocess.Popen([exe, "--independent"] if args.independent else [exe], cwd=ROOT)
 
 
 if __name__ == "__main__":

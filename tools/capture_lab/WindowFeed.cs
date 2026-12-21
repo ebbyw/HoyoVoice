@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Diagnostics;
+using System.Runtime.InteropServices.WindowsRuntime;
 using System.Runtime.InteropServices;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
@@ -54,7 +57,7 @@ sealed class WindowFeed : IDisposable
     public bool Closed => closed || !target.Valid;
     TimeSpan? previous;
 
-    public WindowFeed(LabTarget fixture)
+    public WindowFeed(LabTarget fixture, bool independent = false)
     {
         target = fixture;
         if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException();
@@ -71,6 +74,7 @@ sealed class WindowFeed : IDisposable
             device = CreateDevice();
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 2, size);
             session = pool.CreateCaptureSession(item);
+            if (independent) session.IsCursorCaptureEnabled = false;
             item.Closed += OnClosed;
             if (Closed) throw new InvalidDataException("Fixture unavailable.");
             session.StartCapture();
@@ -93,25 +97,70 @@ sealed class WindowFeed : IDisposable
         return 2;
     }
 
-    public async Task<byte[]?> ReadAsync()
+    readonly PixelGate gate = new();
+    int rejected, probeRejected;
+    public string Diagnostics => $"Rejected timestamps: primary {rejected}, probes {probeRejected}.";
+
+    public async Task<byte[]?> ReadAsync() => (await ReadFrame(false, false)).Jpeg;
+
+    public Task<Sample> SampleAsync(bool force = false) => ReadFrame(true, force);
+
+    FrameKind Compare(SoftwareBitmap bitmap, bool force = false, bool remember = true)
+    {
+        if (bitmap.BitmapPixelFormat != BitmapPixelFormat.Bgra8)
+            throw new InvalidDataException("Unexpected capture format.");
+        int length = checked(bitmap.PixelWidth * bitmap.PixelHeight * 4);
+        byte[] pixels = ArrayPool<byte>.Shared.Rent(length);
+        try
+        {
+            bitmap.CopyToBuffer(pixels.AsBuffer(0, length));
+            return gate.Compare(bitmap.PixelWidth, bitmap.PixelHeight, pixels.AsSpan(0, length), force, remember);
+        }
+        finally { ArrayPool<byte>.Shared.Return(pixels, clearArray: true); }
+    }
+
+    async Task<Sample> ReadFrame(bool independent, bool force)
     {
         if (Closed) throw new InvalidDataException("Fixture unavailable.");
         var frame = pool.TryGetNextFrame();
-        if (frame == null) return null;
+        if (frame == null) return default;
+        if (independent)
+        {
+            // Two slots. Prefer the newest capture after a slow OCR read.
+            try
+            {
+                var newer = pool.TryGetNextFrame();
+                if (newer != null)
+                {
+                    frame.Dispose();
+                    frame = newer;
+                }
+            }
+            catch { frame.Dispose(); throw; }
+        }
         var next = frame.ContentSize;
-
         if (next.Width != size.Width || next.Height != size.Height)
         {
             frame.Dispose();
             if (next.Width <= 0 || next.Height <= 0) throw new InvalidDataException("Window unavailable.");
             pool.Recreate(device, Format, 2, size = next);
-            return null;
+            return default;
         }
 
         using var owned = frame;
-        if (previous >= frame.SystemRelativeTime) return null;
+        if (previous >= frame.SystemRelativeTime ||
+            independent && !PixelGate.Recent(frame.SystemRelativeTime, Stopwatch.GetElapsedTime(0)))
+        {
+            rejected++;
+            return default;
+        }
         previous = frame.SystemRelativeTime;
         using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
+        if (independent && Compare(bitmap, force) == FrameKind.Unchanged)
+        {
+            if (Closed) throw new InvalidDataException("Fixture unavailable.");
+            return new Sample(FrameKind.Unchanged);
+        }
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, stream);
         encoder.SetSoftwareBitmap(bitmap);
@@ -121,7 +170,39 @@ sealed class WindowFeed : IDisposable
         await reader.LoadAsync((uint)bytes.Length);
         reader.ReadBytes(bytes);
         if (Closed) throw new InvalidDataException("Fixture unavailable.");
-        return bytes;
+        return new Sample(FrameKind.Fresh, bytes);
+    }
+
+    // Use the same consented item, never a new HWND lookup or display source.
+    // A reference image can challenge the primary stream but cannot replace it.
+    public async Task<FrameKind> ProbeAsync(Action check, CancellationToken token)
+    {
+        check();
+        using var reference = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 1, size);
+        using var probe = reference.CreateCaptureSession(item);
+        probe.IsCursorCaptureEnabled = false;
+        var started = Stopwatch.GetElapsedTime(0);
+        probe.StartCapture();
+        while (Stopwatch.GetElapsedTime(0) - started < TimeSpan.FromSeconds(2))
+        {
+            await Task.Delay(50, token);
+            check();
+            using var frame = reference.TryGetNextFrame();
+            if (frame == null) continue;
+            if (frame.SystemRelativeTime < started ||
+                !PixelGate.Recent(frame.SystemRelativeTime, Stopwatch.GetElapsedTime(0)))
+            {
+                probeRejected++;
+                continue;
+            }
+            if (frame.ContentSize.Width != size.Width || frame.ContentSize.Height != size.Height)
+                return FrameKind.Fresh;
+            using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface)
+                .AsTask(token).WaitAsync(TimeSpan.FromSeconds(1), token);
+            check();
+            return Compare(bitmap, remember: false);
+        }
+        return FrameKind.None;
     }
 
     public void Dispose()

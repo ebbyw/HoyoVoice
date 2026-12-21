@@ -115,3 +115,6 @@ Require(stats.ToString().Contains("p95 19, max 20") &&
 Console.WriteLine("OCR statistics passed");
 
 StaticSceneTests.Run();
+
+PixelGateTests.Run();
+IndependentTests.Run();

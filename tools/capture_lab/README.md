@@ -23,6 +23,78 @@ for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
 window's test. The last results stay available until the next Start.
 Stop on any denial or unexpected audio. Do not try alternate capture methods.
 
+## Phase 5B.2 — independent window (about 10–15 minutes)
+
+Run this instead of the default command above to preselect **Independent
+window**. You can also toggle it with Alt+I in Controller before starting.
+The original cooperative mode remains available for comparison.
+
+```powershell
+.\.venv\Scripts\python.exe tools\capture_lab\run.py --independent
+```
+
+Leave games and the live reader closed. This mode still accepts only the
+synthetic child launched by Controller. The child returns its window handle
+during setup. It sends no heartbeat, freeze state, expected marker or timing
+information. The controller checks the window owner, minimized state and UI
+responsiveness independently. Its bounded Windows WM_NULL check only addresses
+that verified child. The previous Alt+H heartbeat test now hangs the lab UI
+for up to eight seconds when independent mode is selected.
+
+### Windows checklist
+
+1. Keep ORCHID idle. Start with Alt+S in Controller. Confirm **Independent
+   mode** in Alt+E results, LANTERN recognized, advancing VAD blocks and
+   a steady tone. Record the initial snapshot. Check Alt+E twice with NVDA.
+2. In the target, use Alt+1, Alt+2 and Alt+3 in the same session for 30,
+   120 and 300 seconds. Let each timer finish before starting the next.
+   Expect BEACON, LANTERN and BEACON with exactly 1, 2 and 3 cumulative
+   heading changes. Wait for each recognition. Keep the pointer off the
+   target and avoid changing its focus during each measurement.
+3. Copy two Alt+E snapshots during each quiet interval, after the initial
+   repaint settles, and one after resume. Check that OCR samples stop
+   increasing on identical pixels, voice detection continues, and either
+   identical frames or successful probes accumulate. A changing border,
+   focus or hover can trigger an extra read. A repeated heading must not
+   trigger a second announcement. Record any border flicker or focus change.
+4. Time each visible heading change to the new recognition **externally**.
+   Report delays over five seconds. The controller's last-change OCR time
+   excludes capture delay. Only an independent observer can establish the
+   full interval without telling the controller when the fixture changed.
+5. Repeat occlusion, resize and the following failure tests. Restart with
+   a fresh Alt+S for each. Check the stop reason, no orphan fixture, counters
+   reset and no stale change announcement. Leave the cooperative mode's
+   checks intact. Record OS, GPU, NVDA, commit and verbatim snapshots in
+   WINDOWS-RESULTS.md, including failures.
+
+| Test | Expected observation |
+| --- | --- |
+| Close or minimize the moving or manually frozen target | Capture stops |
+| Alt+F to freeze, then Alt+H in target | Controller stays responsive and stops the hung target |
+| Alt+L in Controller with moving counter | Primary frames are discarded. A different reference image must lead to a stop, never a successful read |
+| Alt+F, wait for verified stillness, Alt+L in Controller, Alt+F in target | Matching evidence may continue during stillness. After resume expect a stop within about seven seconds, no invented recovery |
+| Escape in Controller during stillness or while checking | Stop and clean up both sessions and workers |
+
+### Interpreting quiet capture
+
+New, recent frames are compared before JPEG encoding. Only a digest and
+dimensions persist for comparison. The latest recognized heading remains
+historical in the report. A responsive window alone cannot prove delivery.
+
+After three seconds without a primary frame or reference confirmation,
+the lab starts a brief second [Windows Graphics Capture session on the same item](https://learn.microsoft.com/en-us/windows/apps/develop/media-authoring-processing/screen-capture).
+It checks for a recent compositor timestamp from after the session started.
+An identical image supports stillness. A different image gives the primary
+stream 1.5 seconds to show a change. The reference never supplies OCR input.
+Missing evidence, stale frames alone, capture denial, closure or loss of
+window ownership stop the run. No desktop fallback or automatic retargeting.
+
+This is an experiment. Windows may not deliver a fresh timestamp for a
+second session on a static window. Save the stop reason and rejected
+timestamp counts if that happens. Two sessions share Windows' compositor,
+so matching images cannot rule out every shared failure. This test does
+not establish compatibility with any game.
+
 ## Phase 5B.1 — static scenes and recovery (about 10 minutes)
 
 Keep ORCHID idle. Use the physical keyboard for **Alt+E** at least once.

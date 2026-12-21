@@ -12,18 +12,26 @@ sealed class LabTarget : IDisposable
     [DllImport("user32.dll")]
     static extern bool IsIconic(nint hwnd);
 
+    [DllImport("user32.dll", ExactSpelling = true)]
+    static extern nint SendMessageTimeoutW(nint hwnd, uint message, nuint wParam,
+        nint lParam, uint flags, uint timeoutMs, out nuint result);
+
     readonly Process child;
+    public bool Independent { get; }
+    long responsiveAt;
+    volatile bool probing;
     nint window;
 
     volatile FixturePulse? current;
     public FixturePulse State => current ?? throw new InvalidDataException("Fixture not responding.");
 
-    public LabTarget()
+    public LabTarget(bool independent = false)
     {
+        Independent = independent;
         var path = Environment.ProcessPath;
         if (!string.Equals(Path.GetFileName(path), "CaptureLab.exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Run CaptureLab.exe directly.");
-        child = Process.Start(new ProcessStartInfo(path!, "--fixture")
+        child = Process.Start(new ProcessStartInfo(path!, independent ? "--independent-fixture" : "--fixture")
         {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
             CreateNoWindow = true
@@ -39,6 +47,19 @@ sealed class LabTarget : IDisposable
         if (reply?.Split(' ') is not [var echoed, var handle] || echoed != nonce ||
             !nint.TryParse(handle, out window))
             throw new InvalidDataException("Fixture handshake failed.");
+        if (Independent)
+        {
+            // The private pipe supplies identity only. Do not consume any
+            // fixture state, including its clock, marker or freeze transitions.
+            int pid = child.Id;
+            if (child.HasExited || !await Task.Run(() => Responds(pid), token))
+                throw new InvalidDataException("Fixture UI not responding.");
+            token.ThrowIfCancellationRequested();
+            Interlocked.Exchange(ref responsiveAt, Environment.TickCount64);
+            probing = true;
+            _ = Task.Run(() => ProbeLoop(pid, token));
+            return;
+        }
         var output = child.StandardOutput;
         var first = await output.ReadLineAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(3), token);
         current = FixturePulse.Parse(first, null, Environment.TickCount64);
@@ -61,10 +82,38 @@ sealed class LabTarget : IDisposable
         finally { current = null; }
     }
 
-    public bool Valid => current?.Fresh(Environment.TickCount64) == true &&
-        !child.HasExited && window != 0 &&
+    bool OwnedWindow(int expected) => window != 0 &&
         GetWindowThreadProcessId(window, out var pid) != 0 &&
-        pid == child.Id && !IsIconic(window);
+        pid == expected && !IsIconic(window);
+
+    bool Responds(int pid)
+    {
+        // WM_NULL is a no-op. Probe only our own verified child, on a worker
+        // with a one-second limit so a hung UI cannot block Stop or NVDA.
+        const uint block = 1, abortIfHung = 2, errorOnExit = 0x20;
+        return OwnedWindow(pid) &&
+            SendMessageTimeoutW(window, 0, 0, 0, block | abortIfHung | errorOnExit, 1000, out _) != 0 &&
+            OwnedWindow(pid);
+    }
+
+    async Task ProbeLoop(int pid, CancellationToken token)
+    {
+        try
+        {
+            while (probing)
+            {
+                await Task.Delay(500, token).ConfigureAwait(false);
+                if (!probing || !Responds(pid)) break;
+                Interlocked.Exchange(ref responsiveAt, Environment.TickCount64);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { probing = false; }
+    }
+
+    public bool Valid => !child.HasExited && OwnedWindow(child.Id) &&
+        (Independent ? probing && Environment.TickCount64 - Interlocked.Read(ref responsiveAt) <= 3000
+                     : current?.Fresh(Environment.TickCount64) == true);
 
     public nint Handle => Valid ? window : throw new InvalidDataException("Fixture unavailable.");
     public uint Pid => Valid ? (uint)child.Id : throw new InvalidDataException("Fixture unavailable.");
@@ -77,6 +126,7 @@ sealed class LabTarget : IDisposable
 
     public void Dispose()
     {
+        probing = false;
         try
         {
             try { child.StandardInput.Close(); }
@@ -104,8 +154,9 @@ sealed class TargetWindow : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public TargetWindow()
+    public TargetWindow(bool independent = false)
     {
+        suppressHeartbeat = independent;
         Text = "HoyoVoice capture lab";
         ClientSize = new Size(680, 320);
         MinimumSize = new Size(540, 340);
@@ -138,11 +189,13 @@ sealed class TargetWindow : Form
             marker.Refresh();
             SendBeat();
         };
-        var fault = new Button { AutoSize = true, Text = "Drop &heartbeat" };
+        var fault = new Button { AutoSize = true, Text = independent ? "&Hang UI for 8 s" : "Drop &heartbeat" };
         fault.Click += (_, _) =>
         {
             suppressHeartbeat = true;
             fault.Enabled = false;
+            // The lab should notice this even while the counter is frozen.
+            if (independent) Thread.Sleep(8000);
         };
         panel.Controls.Add(fault);
         var stop = new Button { Text = "S&top fixture", AutoSize = true };
