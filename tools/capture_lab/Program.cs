@@ -71,11 +71,12 @@ sealed class Fixture : Form
         snapshot.Click += (_, _) =>
         {
             bool alreadyFocused = results.Focused;
+            int prevLength = results.TextLength;
             string report = Report();
             results.Text = report;
             results.Focus();
             results.SelectAll();
-            if (alreadyFocused)
+            if (alreadyFocused && report.Length == prevLength)
                 results.AccessibilityObject.RaiseAutomationNotification(
                     System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
                     System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
@@ -293,18 +294,34 @@ sealed class Fixture : Form
                 stats.ToString(), vad?.Summary ?? "Voice detection disabled.");
         }
 
+        Sample buffered = default;
+        async Task PollPrimary(bool allowForce)
+        {
+            if (dropFrames)
+            {
+                feed.Drain();
+                buffered = default;
+                return;
+            }
+            var next = await feed.SampleAsync(allowForce && scene.Retry).WaitAsync(TimeSpan.FromSeconds(3), token);
+            Check();
+            if (dropFrames)
+            {
+                buffered = default;
+                return;
+            }
+            if (next.Kind == FrameKind.None) return;
+            scene.Frame(next.Kind, Environment.TickCount64);
+            if (next.Jpeg != null) buffered = next;
+        }
+
         while (true)
         {
             await Task.Delay(250, token);
             Check();
-            Sample sample = default;
-            if (dropFrames) feed.Drain();
-            else sample = await feed.SampleAsync(scene.Retry).WaitAsync(TimeSpan.FromSeconds(3), token);
-            Check();
-            if (dropFrames) sample = default;
-            long now = Environment.TickCount64;
-            scene.Frame(sample.Kind, now);
+            await PollPrimary(allowForce: true);
             Display();
+            long now = Environment.TickCount64;
             if (scene.NeedsProbe(now))
             {
                 FrameKind proof;
@@ -314,20 +331,24 @@ sealed class Fixture : Form
                 scene.Probe(proof, Environment.TickCount64);
                 Display();
             }
-            if (sample.Jpeg == null) continue;
+            if (buffered.Jpeg == null) continue;
 
-            var result = reader.Check(sample.Jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
+            byte[] jpeg = buffered.Jpeg;
+            buffered = default;
+            long requested = Environment.TickCount64;
+            var result = reader.Check(jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
             while (!result.IsCompleted)
             {
                 await Task.WhenAny(result, Task.Delay(50, token));
                 Check();
+                if (!result.IsCompleted) await PollPrimary(allowForce: false);
             }
             string? marker = await result;
             Check();
             if (dropFrames) continue;
             long received = Environment.TickCount64;
-            stats.Add(received - now, marker != null);
-            if (scene.Read(marker, now, received))
+            stats.Add(received - requested, marker != null);
+            if (scene.Read(marker, requested, received))
                 status.Text = $"Independent capture. Marker found. {marker}.";
             Display();
         }

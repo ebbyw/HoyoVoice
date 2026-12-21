@@ -226,6 +226,30 @@ live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
 ## Windows results
 
+- **Phase 5B.2 independent window without scene signals (at `07a635f` + fixes):**
+  See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
+  + RTX 4070 Ti + NVDA `2026.3` report and verbatim snapshots. Summary:
+  automated checks (`12` JPEG + `4` malformed, `260` VAD blocks, all `9` C#
+  suites) and Release x64 build passed; **secondary WGC probe sessions returned
+  fresh compositor timestamps on `144 / 144` probes (`probes 0` rejected)**
+  without target scene signals. Fixed two lab bugs discovered during testing
+  (primary-pool frame aging during `>1 s` OCR reads that caused a false
+  divergence at `+5.17 s` on the 300 s trial, and double NVDA speech on
+  length-changing `Alt+E` refreshes) without weakening any timeout or safeguard.
+  After fixing, the continuous `30 s → 120 s → 300 s` independent session held
+  OCR idle while VAD ran at `31.2–31.3 blocks/s`, recovered externally to
+  `BEACON` (`1044 ms`), `LANTERN` (`1493 ms`) and `BEACON` (`1245 ms`) with
+  `Heading changes 1 → 2 → 3`, `0 / 32` misses, `0` focus steals, `0` handle/GDI/USER
+  leaks and `0–2%` GPU load during quiet probing. Occlusion/resize, close/minimize
+  (moving & frozen), hung UI (`Alt+H`, `1980 ms`), moving & static-then-resume
+  frame loss (`5096 ms` / `2458 ms`, `Heading changes 0`, invoked via UIA due to
+  Zen Browser grabbing `Alt+L`), `Esc` during stillness (`183 ms`), restart reset,
+  Phase 5B.1 cooperative regression, 20 s NVDA/Kokoro isolation (`No audio above
+  floor.`) and SAPI OCR+VAD (`862 ms` mean, `30.6/s` VAD, `peak 1.000`) all passed
+  with `0` orphan fixtures. Visual border-flicker observation and per-trial
+  speaker audibility remain manual spot-checks; the shared-compositor limitation
+  and Phase 5A policy hold remain in effect.
+
 - **Phase 5B.1 static scenes, recovery, failure handling and regression (at `1f37b53`):**
   See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for full Windows 11 Pro 26H2 +
   RTX 4070 Ti + NVDA `2026.3` measurements and verbatim snapshots. Summary:
