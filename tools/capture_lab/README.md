@@ -18,7 +18,7 @@ This runs the OCR, Silero and C# checks, builds the lab and opens **Controller**
 and **ORCHID** idle. No capture card or administrator rights are needed. Use a
 comfortable volume. The shortcuts below work in the indicated window only.
 
-**Alt+R** in Controller takes a results snapshot, focuses it and selects it
+**Alt+E** in Controller takes a results snapshot, focuses it and selects it
 for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
 window's test. The last results stay available until the next Start.
 Stop on any denial or unexpected audio. Do not try alternate capture methods.
@@ -59,7 +59,7 @@ Kokoro and player on the default output, without starting capture.
    For NVDA, use NVDA+B to read the controller several times. For HoyoVoice,
    switch to the prepared terminal and press Enter. Confirm you actually
    heard the intended speech within the interval.
-2. After 23 seconds press Alt+R and copy the report. Alt+X restores the
+2. After 23 seconds press Alt+E and copy the report. Alt+X restores the
    tone. Confirm it is heard and detected again. Save each trial separately.
 3. Count a clean trial only with both tone controls, audible outside speech,
    and **No audio above floor**. **Unexpected audio** indicates a possible
@@ -76,7 +76,7 @@ are displayed. Audio and images stay in memory.
 1. With capture stopped, enable **Voice
    fixture** with Alt+V. Disable voice detection with Alt+D. Start. LANTERN
    should repeat a Windows SAPI phrase. Leave the counter moving. After
-   at least 30 timed OCR samples, copy Alt+R results and stop.
+   at least 30 timed OCR samples, copy Alt+E results and stop.
 2. Turn voice detection back on with Alt+D. Repeat under identical conditions.
    Expect about 31.25 blocks per second and a clear voice probability peak.
    Missing audible target speech or a near-zero peak needs investigation.
@@ -101,10 +101,24 @@ The peak excludes the first 32 blocks. Counts cover completed replies as of
 the last OCR sample. This tests detection throughput. It does not exercise
 live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
+## Windows results
+
+- **Separate target, speech isolation and concurrent VAD (at `7c13b6d`):**
+  See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
+  + RTX 4070 Ti + NVDA `2026.3` report. Summary: portable checks passed;
+  separate child ownership, occlusion/resize and shutdown/cancel/minimize left
+  zero orphan processes; `Alt+F` 10 s static freeze stalled WGC delivery at
+  ~7.9 s (`Window closed or frames stalled.`); both 20 s NVDA and HoyoVoice
+  `speech_probe.py` isolation trials recorded `No audio above floor. 960000
+  frames, peak 1, 0 samples at or above 8.`; 32–33 timed SAPI OCR samples ran
+  at 877–905 ms mean with 0 marker misses and 30.7–31.0 VAD blocks/s (`peak
+  1.000`, `0.97–1.14 ms` mean) both at baseline and under a 60 fps WPF GPU load.
+  `Alt+R` collided with the NVIDIA App overlay hotkey and was moved to `Alt+E`.
+
 ## Earlier Windows results (self-capture at 9776aaf)
 
 These results predate the separate target, speech meter and simultaneous
-VAD benchmark. The new Windows checks above are still pending.
+VAD benchmark.
 
 Verified on Windows 11 Pro 26H2 (`10.0.26300.10251`),
 NVIDIA GeForce RTX 4070 Ti (driver `32.0.16.2147`), .NET SDK `10.0.405` and

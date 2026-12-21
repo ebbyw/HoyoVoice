@@ -22,7 +22,7 @@ sealed class Fixture : Form
     readonly CheckBox speech = new() { Text = "&Voice fixture (SAPI)", AutoSize = true };
     readonly CheckBox benchmark = new() { Text = "Run voice &detection alongside OCR", AutoSize = true, Checked = true };
     readonly Label isolation = new() { AutoSize = true };
-    readonly Button snapshot = new() { Text = "&Read results", AutoSize = true };
+    readonly Button snapshot = new() { Text = "R&ead results", AutoSize = true };
     readonly TextBox results = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
         Width = 600, Height = 145, AccessibleName = "Results snapshot" };
     string summary = "";
