@@ -67,9 +67,16 @@ sealed class Fixture : Form
         };
         snapshot.Click += (_, _) =>
         {
-            results.Text = Report();
+            bool alreadyFocused = results.Focused;
+            string report = Report();
+            results.Text = report;
             results.Focus();
             results.SelectAll();
+            if (alreadyFocused)
+                results.AccessibilityObject.RaiseAutomationNotification(
+                    System.Windows.Forms.Automation.AutomationNotificationKind.ActionCompleted,
+                    System.Windows.Forms.Automation.AutomationNotificationProcessing.ImportantMostRecent,
+                    report);
         };
         status.LiveSetting = System.Windows.Forms.Automation.AutomationLiveSetting.Polite;
         if (decoy)

@@ -154,8 +154,25 @@ live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
 ## Windows results
 
-The following runs predate Phase 5B.1. Windows validation of the static
-scene changes is pending.
+- **Phase 5B.1 static scenes, recovery, failure handling and regression (at `1f37b53`):**
+  See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for full Windows 11 Pro 26H2 +
+  RTX 4070 Ti + NVDA `2026.3` measurements and verbatim snapshots. Summary:
+  automated checks passed (`12` JPEG cases + `4` malformed, `260` VAD blocks,
+  all `7` C# suites, `0` build warnings/errors); `Alt+E` + `Ctrl+C` worked via
+  Windows `SendInput` with no NVIDIA overlay interference; single-session
+  `30 s → 120 s → 300 s` static trials held OCR idle while VAD ran at
+  `31.2–31.3 blocks/s`, discarded stale in-flight OCR replies (`0 → 1 → 2`), and
+  recovered to `BEACON` (`1750 ms`), `LANTERN` (`859 ms`) and `BEACON`
+  (`750 ms`) with `Recoveries 1 → 2 → 3`; all moving/frozen close/minimize,
+  heartbeat-drop (`Alt+H`, `3184 ms`), frame-loss (`Alt+L`, `3166 ms` moving,
+  `3136 ms` post-resume with `Recoveries 0`), early `Alt+F`, startup cancel,
+  controller minimize and restart-reset checks passed with `0` orphan fixtures;
+  Phase 5B occlusion, 20 s NVDA/Kokoro isolation (`No audio above floor. 960000
+  frames, peak 1, 0 samples at or above 8.`) and SAPI OCR/VAD regressions passed.
+  Fixed repeated `Alt+E` NVDA announcement silence on an already-focused
+  `Results snapshot` via `RaiseAutomationNotification`. Physical keyboard feel,
+  visual overlay check and speaker audibility remain manual spot-checks; general
+  static-scene detection for arbitrary game windows remains open.
 
 - **Separate target, speech isolation and concurrent VAD (at `7c13b6d`):**
   See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
