@@ -83,11 +83,13 @@ Contact listed in the terms — [genshin_cs@hoyoverse.com](mailto:genshin_cs@hoy
   Verify stream health separately. Actual game audio ownership remains
   unconfirmed until permitted testing. Never broaden capture to find sound.
 
-## Lab checks for a future prototype
+## Phase 5B lab checks
 
-See the [Phase 5B lab](../tools/capture_lab/README.md) for portable and
-Windows 11 + NVDA lab results. The broader prototype acceptance checks below
-remain open. Use a sample window only. No fallback
+The [Phase 5B lab](../tools/capture_lab/README.md) records the original Windows
+self-capture results and adds a separate synthetic process, timed external
+speech checks and concurrent OCR and voice detection. Windows validation
+of those additions and the broader acceptance checks remain open.
+Use a sample window only. No fallback
 to desktop capture, system audio, microphone, elevated rights, alternate
 hooks or automatic source switching.
 

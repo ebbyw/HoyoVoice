@@ -44,3 +44,74 @@ MustStop(healthy, lastFrame: 1000);
 MustStop(new Signals { Stopped = true, LastPacket = 5000 });
 MustStop(new Signals { LastPacket = 1000 });
 Console.WriteLine("Source loss checks passed");
+
+long now = 0;
+var probe = new Signals(() => now);
+Require(!probe.BeginIsolation(), "No positive control");
+var control = target.ToArray()[44..];
+var packet = new byte[1920];
+void Begin()
+{
+    probe.Accept(control, false);
+    Require(probe.BeginIsolation(), "Expected tone before mute");
+    now += 1000;
+    probe.Accept(control, false, true);
+    now += 1000;
+}
+void Finish(bool sparse = false)
+{
+    for (int i = 0; i < 2000; i++)
+    {
+        probe.Accept(packet, true);
+        now += sparse ? 20 : 10;
+    }
+    probe.Accept(packet, true);
+}
+Begin();
+Finish();
+Require(probe.IsolationStatus.Contains("No audio above floor. 960000 frames"), probe.IsolationStatus);
+Begin();
+var stereo = MemoryMarshal.Cast<byte, short>(packet.AsSpan());
+stereo[0] = 50;
+stereo[1] = -50;
+stereo[2] = short.MinValue;
+stereo[3] = 7;
+probe.Accept(packet, false);
+now += 10;
+Finish();
+Require(probe.IsolationStatus.Contains("Unexpected audio.") &&
+        probe.IsolationStatus.Contains("peak 32768, 3 samples"), probe.IsolationStatus);
+Begin();
+Finish(true);
+Require(probe.IsolationStatus.Contains("coverage"), probe.IsolationStatus);
+Begin();
+probe.Accept(packet, true, true);
+Require(probe.IsolationStatus.Contains("discontinuity"), probe.IsolationStatus);
+Begin();
+now += 300;
+probe.Accept(packet, true);
+Require(probe.IsolationStatus.Contains("gap"), probe.IsolationStatus);
+Begin();
+probe.EndIsolation();
+Require(probe.IsolationStatus.Contains("interrupted"), probe.IsolationStatus);
+now += 500;
+Require(!probe.BeginIsolation(), "Stale control");
+Console.WriteLine("Speech isolation checks passed");
+Begin();
+probe.SpeechMode = true;
+Require(probe.IsolationStatus.Contains("interrupted"), probe.IsolationStatus);
+probe.Accept(foreign, false);
+Require(!probe.HeardDecoy, "Speech may contain the comparison frequency");
+probe.Accept(control, false);
+Require(!probe.BeginIsolation(), "Refuse control while speech is active");
+probe.SpeechMode = false;
+probe.Accept(foreign, false);
+Require(probe.HeardDecoy, "Resume tone checks after speech");
+Console.WriteLine("Speech mode checks passed");
+
+var stats = new OcrStats();
+stats.Add(2500, true);
+for (int i = 1; i <= 20; i++) stats.Add(i, i != 1);
+Require(stats.ToString().Contains("p95 19, max 20") &&
+        stats.ToString().Contains("misses 1 of 21"), "Exclude warmup from latency only");
+Console.WriteLine("OCR statistics passed");

@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../Signals.cs" />
+    <Compile Include="../OcrStats.cs" />
   </ItemGroup>
 </Project>

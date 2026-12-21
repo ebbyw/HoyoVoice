@@ -1,79 +1,117 @@
 # Phase 5B — single-PC capture lab
 
-This standalone Windows experiment tests whether two windows with identical
-titles can stay separate during OCR and audio capture. Leave games closed.
-The [Phase 5A hold](../../plans/SINGLE-PC-ASSESSMENT.md) remains in effect.
+Leave games closed. This lab uses synthetic text and sound. The
+[Phase 5A hold](../../plans/SINGLE-PC-ASSESSMENT.md) remains in effect.
 
-**Scope.** The only capture target is the lab form's own window handle and
-its own process tree. The comparison form has no capture path. There is no
-external target argument, desktop capture, device fallback, global shortcut,
-dashboard, recording or connection to the live reader. Closing or minimizing
-the target ends the run. Restart requires another explicit Start.
+## Start on Windows 11 x64
 
-## Run on a Windows 11 x64 lab machine
-
-Use a .NET 10 x64 SDK with the desktop runtime and a repository-root
-`.venv` containing `rapidocr-onnxruntime`. These are lab dependencies only.
-The first build restores NAudio.Wasapi and Microsoft targeting packages.
-Run the following in PowerShell from the repository root. No game, capture
-card, admin rights or HoyoVoice server is needed.
+Use the .NET 10 x64 SDK and desktop runtime from the first lab. The project
+environment now needs the Silero model and, for the speech test, Kokoro and
+sounddevice. If missing, run [Windows setup](../../README.md#windows) first.
+Keep the live reader closed. From the repository root in PowerShell run
 
 ```powershell
-.\.venv\Scripts\python.exe tools\capture_lab\checks\test_marker.py
-dotnet run --project tools\capture_lab\checks\Checks.csproj
-dotnet build tools\capture_lab\CaptureLab.csproj -c Release -r win-x64 --self-contained false
-$lab = Resolve-Path .\tools\capture_lab\bin\Release\net10.0-windows10.0.22621.0\win-x64\CaptureLab.exe
-Start-Process -FilePath $lab.Path -WorkingDirectory $PWD.Path
-Start-Process -FilePath $lab.Path -WorkingDirectory $PWD.Path -ArgumentList '--decoy'
+.\.venv\Scripts\python.exe tools\capture_lab\run.py
 ```
 
-Start the two copies independently so the comparison audio originates outside
-the captured process tree. Both start idle. They play continuous test tones
-only after Start. Use a comfortable listening level.
+This runs the OCR, Silero and C# checks, builds the lab and opens **Controller**
+and **ORCHID** idle. No capture card or administrator rights are needed. Use a
+comfortable volume. The shortcuts below work in the indicated window only.
 
-1. With NVDA, find **LANTERN** and **ORCHID** using their first labels.
-   On LANTERN press Alt+S to capture this window and lab audio. Confirm
-   NVDA reports the state change. Check that samples advance, the marker
-   is found and the 440 Hz target tone is present. Read the metrics on
-   demand. They should not continuously interrupt NVDA.
-2. On ORCHID press Alt+P to play 880 Hz. Cover the first window with the
-   second, switch focus and resize. The first window should keep finding
-   its own marker. Detection of the comparison word or tone stops the run.
-3. Toggle **Silent fixture** on LANTERN with Alt+X. The target tone should
-   become absent while the other tone continues. Audio packets should
-   continue during silence. Toggle back and verify the tone returns.
-4. Press Escape or Alt+T in each window. Confirm the tone stops, the
-   metrics clear and focus returns to Start. Repeat during startup. Minimize
-   LANTERN mid-run, restore it and check that it stays stopped. Close it
-   and reopen a fresh copy with the same title. It must start idle.
-5. Record OS build, GPU, NVDA version, observed status, OCR times and
-   any failures. Repeat with ordinary graphics load. Stop on any denial.
-   Do not enable broader permissions or try alternative capture methods.
+**Alt+R** in Controller takes a results snapshot, focuses it and selects it
+for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
+window's test. The last results stay available until the next Start.
+Stop on any denial or unexpected audio. Do not try alternate capture methods.
 
-## How to interpret the results
+## 1. Check window ownership and shutdown (2 minutes)
 
-Windows Graphics Capture provides BGRA frames. The lab samples at most four
-times per second, encodes one JPEG at a time in memory and pipes it to
-RapidOCR. Only a fixed marker status returns. A repeated frame timestamp
-is ignored. OCR time includes transport and polling. It is not a measurement
-of display-to-speech latency. Three seconds without fresh frames or audio
-packets, five seconds without the expected marker or a persistent mismatch
-with the requested tone state end the test. These are lab cutoffs.
+1. In Controller press Alt+S. It starts a new **LANTERN** process. Confirm
+   the marker is found, samples advance and the 440 Hz tone is present.
+   Use NVDA to check state changes and focus without constant announcements.
+2. In ORCHID press Alt+P to play 880 Hz. Cover LANTERN with ORCHID. Switch
+   focus and resize. Both windows have the same title. Only LANTERN should
+   reach OCR and only its tone should reach the meter. Stop ORCHID.
+3. Try Alt+F in LANTERN to freeze its counter for ten seconds. Record if
+   delivery stalls. Unfreeze. Separately close or minimize LANTERN during
+   capture. The controller must stop and require a new Start. Repeat with
+   startup cancellation and controller minimize. Check that the old child
+   and tone disappear and the next run starts with fresh counters.
 
-The process loopback requests stereo 48 kHz signed 16-bit PCM. The detector
-compares 440 and 880 Hz in 100 ms blocks. A clean result only tests those
-signals. It cannot establish exclusion of every sound or detect private text
-that OCR missed. Self-capture also avoids the external window ownership
-problem. Child-process sound, NVDA and HoyoVoice speech isolation, static
-frame delivery, dropped frames, performance under load, the live voice
-detector and HDMI regression checks remain separate work.
+The controller launches its own executable with redirected pipes. It checks
+a one-time handshake and verifies window ownership against that exact child
+before and during capture. No desktop picker, arbitrary PID, title matching,
+global hooks, recording, dashboard or system audio fallback is provided.
 
-**Evidence so far.** Verified on Windows 11 Pro 26H2 (`10.0.26300.10251`),
+## 2. Check NVDA and HoyoVoice separately (about 1 minute each)
+
+Keep ORCHID silent. Use the same output device for all sounds. Leave **Voice
+fixture** off. Start capture and confirm the tone is audible and detected.
+For the HoyoVoice trial, first run this in another PowerShell window and
+wait for the Enter prompt. It preloads a fixed line using HoyoVoice's Windows
+Kokoro and player on the default output, without starting capture.
+
+```powershell
+.\.venv\Scripts\python.exe tools\capture_lab\speech_probe.py
+```
+
+1. Press Alt+X in Controller to silence LANTERN. Allow two seconds to settle.
+   During the next **20 seconds**, trigger the chosen external speech.
+   For NVDA, use NVDA+B to read the controller several times. For HoyoVoice,
+   switch to the prepared terminal and press Enter. Confirm you actually
+   heard the intended speech within the interval.
+2. After 23 seconds press Alt+R and copy the report. Alt+X restores the
+   tone. Confirm it is heard and detected again. Save each trial separately.
+3. Count a clean trial only with both tone controls, audible outside speech,
+   and **No audio above floor**. **Unexpected audio** indicates a possible
+   leak. Missing controls, interrupted measurements, packet discontinuities,
+   gaps over 250 ms or coverage outside 1% of 960,000 frames are inconclusive.
+
+The meter checks each channel independently before downmixing and counts
+samples with absolute magnitude at least 8 in signed 16-bit PCM. It cannot
+identify a speaker or prove inaudible signals absent. Only aggregate results
+are displayed. Audio and images stay in memory.
+
+## 3. Compare OCR alone with OCR plus voice detection (3–5 minutes)
+
+1. With capture stopped, enable **Voice
+   fixture** with Alt+V. Disable voice detection with Alt+D. Start. LANTERN
+   should repeat a Windows SAPI phrase. Leave the counter moving. After
+   at least 30 timed OCR samples, copy Alt+R results and stop.
+2. Turn voice detection back on with Alt+D. Repeat under identical conditions.
+   Expect about 31.25 blocks per second and a clear voice probability peak.
+   Missing audible target speech or a near-zero peak needs investigation.
+   A tone alone cannot validate speech detection. Tone checks are suspended
+   during SAPI playback because speech can contain the same frequencies.
+3. Repeat the pair under ordinary graphics load. Record OS build, GPU, NVDA
+   version, sample counts, results and any failures. Compare mean and p95
+   OCR latency and marker misses. Use separate runs because the voice peak
+   covers the run. A higher latency with an unresponsive screen reader is
+   worth reporting even if all markers matched.
+
+OCR time includes the JPEG pipe, RapidOCR and controller polling, starting
+after encoding. The first sample is excluded from latency only. The loop
+waits 250 ms between requests. Three seconds without fresh frames or audio
+packets, a three-second OCR timeout or five seconds without the marker end
+the run. Sample count measures processed requests, not display frame rate.
+
+The VAD worker uses HoyoVoice's BoundedVAD and stereo 48 kHz to mono 16 kHz
+conversion. It consumes 32 ms blocks concurrently with OCR. Timing includes
+queueing, transport and inference. A full 16-block queue stops the run.
+The peak excludes the first 32 blocks. Counts cover completed replies as of
+the last OCR sample. This tests detection throughput. It does not exercise
+live dialogue decisions, HDMI regression, game compatibility or ban risk.
+
+## Earlier Windows results (self-capture at 9776aaf)
+
+These results predate the separate target, speech meter and simultaneous
+VAD benchmark. The new Windows checks above are still pending.
+
+Verified on Windows 11 Pro 26H2 (`10.0.26300.10251`),
 NVIDIA GeForce RTX 4070 Ti (driver `32.0.16.2147`), .NET SDK `10.0.405` and
 NVDA `2026.3` (`2026.3.0.58174`). Portable checks passed (6 JPEG cases and
 4 malformed requests with real RapidOCR; audio and source-loss checks). In
 live two-window lab runs (`LANTERN` + `--decoy` `ORCHID`), Windows Graphics
-Capture, process loopback audio isolation and NVDA passed Steps 1–5 with
+Capture, process loopback audio isolation and NVDA passed the original five checks with
 zero failures or denials: NVDA announced polite live-region state changes
 and focus returns without steady-state metric interruptions and read metrics
 on demand (`NVDA+B`); `LANTERN` stayed locked to its own marker and 440 Hz

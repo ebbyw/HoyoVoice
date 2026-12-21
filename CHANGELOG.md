@@ -9,6 +9,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
+  now launches its own target process. The first Windows run separated two
+  tones, but that could not establish whether screen-reader speech leaked
+  through. A timed silence check measures both channels while NVDA or
+  HoyoVoice speaks. Separate runs compare OCR with and without Silero voice
+  detection. The live reader still requires a capture card.
+
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.
   The monitoring-device recording had zero speech clips. Confirm also appears

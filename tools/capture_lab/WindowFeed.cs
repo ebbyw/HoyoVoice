@@ -49,11 +49,14 @@ sealed class WindowFeed : IDisposable
     readonly Direct3D11CaptureFramePool pool;
     readonly GraphicsCaptureSession session;
     Windows.Graphics.SizeInt32 size;
-    public volatile bool Closed;
+    readonly LabTarget target;
+    volatile bool closed;
+    public bool Closed => closed || !target.Valid;
     TimeSpan? previous;
 
-    public WindowFeed(Form fixture)
+    public WindowFeed(LabTarget fixture)
     {
+        target = fixture;
         if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException();
         var iid = new Guid("79c3f95b-31f7-4ec2-a464-632ef5d30760");
         var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
@@ -63,20 +66,23 @@ sealed class WindowFeed : IDisposable
 
         try
         {
+            if (!fixture.Valid) throw new InvalidDataException("Fixture unavailable.");
             size = item.Size;
             device = CreateDevice();
             pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 2, size);
             session = pool.CreateCaptureSession(item);
             item.Closed += OnClosed;
+            if (Closed) throw new InvalidDataException("Fixture unavailable.");
             session.StartCapture();
         }
         catch { Dispose(); throw; }
     }
 
-    void OnClosed(GraphicsCaptureItem sender, object args) => Closed = true;
+    void OnClosed(GraphicsCaptureItem sender, object args) => closed = true;
 
     public async Task<byte[]?> ReadAsync()
     {
+        if (Closed) throw new InvalidDataException("Fixture unavailable.");
         var frame = pool.TryGetNextFrame();
         if (frame == null) return null;
         var next = frame.ContentSize;
@@ -101,6 +107,7 @@ sealed class WindowFeed : IDisposable
         var bytes = new byte[stream.Size];
         await reader.LoadAsync((uint)bytes.Length);
         reader.ReadBytes(bytes);
+        if (Closed) throw new InvalidDataException("Fixture unavailable.");
         return bytes;
     }
 
