@@ -15,6 +15,9 @@ sealed class LabTarget : IDisposable
     readonly Process child;
     nint window;
 
+    volatile FixturePulse? current;
+    public FixturePulse State => current ?? throw new InvalidDataException("Fixture not responding.");
+
     public LabTarget()
     {
         var path = Environment.ProcessPath;
@@ -34,11 +37,32 @@ sealed class LabTarget : IDisposable
         var reply = await child.StandardOutput.ReadLineAsync(token).AsTask()
             .WaitAsync(TimeSpan.FromSeconds(10), token);
         if (reply?.Split(' ') is not [var echoed, var handle] || echoed != nonce ||
-            !nint.TryParse(handle, out window) || !Valid)
+            !nint.TryParse(handle, out window))
             throw new InvalidDataException("Fixture handshake failed.");
+        var output = child.StandardOutput;
+        var first = await output.ReadLineAsync(token).AsTask().WaitAsync(TimeSpan.FromSeconds(3), token);
+        current = FixturePulse.Parse(first, null, Environment.TickCount64);
+        if (!Valid) throw new InvalidDataException("Fixture not responding.");
+        _ = Watch(output, token);
     }
 
-    public bool Valid => !child.HasExited && window != 0 &&
+    async Task Watch(StreamReader output, CancellationToken token)
+    {
+        try
+        {
+            while (true)
+            {
+                var line = await output.ReadLineAsync(token).ConfigureAwait(false);
+                current = FixturePulse.Parse(line, current, Environment.TickCount64);
+                if (current == null) return;
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+        finally { current = null; }
+    }
+
+    public bool Valid => current?.Fresh(Environment.TickCount64) == true &&
+        !child.HasExited && window != 0 &&
         GetWindowThreadProcessId(window, out var pid) != 0 &&
         pid == child.Id && !IsIconic(window);
 
@@ -65,10 +89,16 @@ sealed class LabTarget : IDisposable
 
 sealed class TargetWindow : Form
 {
-    const string Phrase = "Follow the lantern along the river to the village.";
+    const string Phrase = "Follow the river to the village.";
     readonly SoundPlayer tone = new();
     readonly System.Windows.Forms.Timer clock = new() { Interval = 500 };
     readonly Label counter = new() { AutoSize = true };
+    readonly Label marker = new() { AutoSize = true, Font = new Font("Segoe UI", 32), Text = "LANTERN" };
+    readonly CheckBox freeze = new() { AutoSize = true, Text = "&Freeze counter" };
+    readonly FlowLayoutPanel durations = new() { AutoSize = true };
+    StreamWriter? pipe;
+    bool suppressHeartbeat;
+    long generation, changedAt = Environment.TickCount64, resumeAt;
     dynamic? voice;
     int tick;
 
@@ -77,15 +107,44 @@ sealed class TargetWindow : Form
     public TargetWindow()
     {
         Text = "HoyoVoice capture lab";
-        ClientSize = new Size(680, 240);
-        MinimumSize = new Size(540, 260);
+        ClientSize = new Size(680, 320);
+        MinimumSize = new Size(540, 340);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16),
-            FlowDirection = FlowDirection.TopDown };
-        panel.Controls.Add(new Label { AutoSize = true, Font = new Font("Segoe UI", 32), Text = "LANTERN" });
+            FlowDirection = FlowDirection.TopDown, AutoScroll = true, WrapContents = false };
+        panel.Controls.Add(marker);
         panel.Controls.Add(new Label { AutoSize = true, Text = Phrase });
         panel.Controls.Add(counter);
-        var freeze = new CheckBox { AutoSize = true, Text = "&Freeze counter" };
         panel.Controls.Add(freeze);
+        foreach (var (key, seconds) in new[] { (1, 30), (2, 120), (3, 300) })
+        {
+            var button = new Button { AutoSize = true, Text = $"&{key}. {seconds} s" };
+            button.Click += (_, _) =>
+            {
+                freeze.Focus();
+                resumeAt = Environment.TickCount64 + seconds * 1000;
+                freeze.Checked = true;
+            };
+            durations.Controls.Add(button);
+        }
+        durations.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        panel.Controls.Add(durations);
+        freeze.CheckedChanged += (_, _) =>
+        {
+            durations.Enabled = !freeze.Checked;
+            if (!freeze.Checked) resumeAt = 0;
+            changedAt = Environment.TickCount64;
+            var next = new FixturePulse(++generation, freeze.Checked, changedAt, changedAt);
+            marker.Text = next.Marker;
+            marker.Refresh();
+            SendBeat();
+        };
+        var fault = new Button { AutoSize = true, Text = "Drop &heartbeat" };
+        fault.Click += (_, _) =>
+        {
+            suppressHeartbeat = true;
+            fault.Enabled = false;
+        };
+        panel.Controls.Add(fault);
         var stop = new Button { Text = "S&top fixture", AutoSize = true };
         panel.Controls.Add(stop);
         Controls.Add(panel);
@@ -95,12 +154,14 @@ sealed class TargetWindow : Form
         // Keep the external source changing independently of OCR completion.
         clock.Tick += (_, _) =>
         {
+            if (resumeAt != 0 && Environment.TickCount64 >= resumeAt) freeze.Checked = false;
             if (!freeze.Checked) counter.Text = $"Frame {++tick}";
             try
             {
                 if (voice is not null && voice.WaitUntilDone(0)) voice!.Speak(Phrase, 1);
             }
-            catch { Close(); }
+            catch { Close(); return; }
+            SendBeat();
         };
         Shown += async (_, _) => await Receive();
         FormClosed += (_, _) =>
@@ -112,6 +173,13 @@ sealed class TargetWindow : Form
         };
     }
 
+    void SendBeat()
+    {
+        if (suppressHeartbeat) return;
+        try { pipe?.WriteLine($"{generation} {freeze.Checked} {changedAt} {Environment.TickCount64}"); }
+        catch (IOException) { Close(); }
+    }
+
     async Task Receive()
     {
         using var input = new StreamReader(Console.OpenStandardInput());
@@ -121,6 +189,8 @@ sealed class TargetWindow : Form
             var nonce = await Task.Run(() => input.ReadLine()).WaitAsync(TimeSpan.FromSeconds(10));
             if (IsDisposed || !Guid.TryParseExact(nonce, "N", out _)) return;
             output.WriteLine($"{nonce} {Handle}");
+            pipe = output;
+            SendBeat();
             clock.Start();
             while (await Task.Run(() => input.ReadLine()) is { } mode && !IsDisposed)
             {

@@ -6,7 +6,10 @@ def classify(blocks):
     text = "".join(line[1] for line in blocks or []).upper().replace(" ", "")
     if "ORCHID" in text:
         return "foreign"
-    return "match" if "LANTERN" in text else "unknown"
+    markers = [word for word in ("LANTERN", "BEACON") if word in text]
+    if len(markers) > 1:
+        return "mixed"
+    return markers[0] if markers else "unknown"
 
 
 def serve(source, reply, recognize):

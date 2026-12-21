@@ -86,9 +86,12 @@ Contact listed in the terms — [genshin_cs@hoyoverse.com](mailto:genshin_cs@hoy
 ## Phase 5B lab checks
 
 The [Phase 5B lab](../tools/capture_lab/README.md) records the original Windows
-self-capture results and adds a separate synthetic process, timed external
-speech checks and concurrent OCR and voice detection. Windows validation
-of those additions and the broader acceptance checks remain open.
+self-capture results. [Separate-process testing](../tools/capture_lab/WINDOWS-RESULTS.md)
+found no above-floor samples during the two external speech trials. Human
+audibility confirmation remains open. A still window stopped capture after
+7–8 seconds. Phase 5B.1 tests deliberate stillness with a cooperating fixture
+and measures recovery against a changed heading. Windows validation and
+independent detection of stillness in a non-cooperating window remain open.
 Use a sample window only. No fallback
 to desktop capture, system audio, microphone, elevated rights, alternate
 hooks or automatic source switching.

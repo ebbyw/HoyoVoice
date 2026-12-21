@@ -21,14 +21,25 @@ def request(words):
 
 
 if __name__ == "__main__":
-    payload = b"".join(request(words) for words in (
-        ["LANTERN", "Start this window"], ["ORCHID"], ["LANTERN", "ORCHID"],
-        ["Other text"], [], ["LANTERN"]))
+    cases = [
+        (["LANTERN", "Frame 1"], b"LANTERN"),
+        (["LANTERN", "Frame 1"], b"LANTERN"),
+        (["BEACON", "Frame 2"], b"BEACON"),
+        (["LANTERN", "Frame 3"], b"LANTERN"),
+        (["BEACON", "Frame 4"], b"BEACON"),
+        (["ORCHID"], b"foreign"),
+        (["LANTERN", "ORCHID"], b"foreign"),
+        (["BEACON", "ORCHID"], b"foreign"),
+        (["LANTERN", "BEACON"], b"mixed"),
+        (["Other text"], b"unknown"),
+        ([], b"unknown"),
+        (["LANTERN"], b"LANTERN"),
+    ]
+    payload = b"".join(request(words) for words, _ in cases)
     run = subprocess.run([sys.executable, "-I", str(worker)], input=payload,
                          stdout=subprocess.PIPE, timeout=60, check=True)
-    assert run.stdout.splitlines() == [
-        b"ready", b"match", b"foreign", b"foreign", b"unknown", b"unknown", b"match"
-    ], run.stdout
+    expected = [b"ready"] + [reply for _, reply in cases]
+    assert run.stdout.splitlines() == expected, run.stdout
     sys.path.insert(0, str(worker.parent))
     from marker import serve
     for invalid in (b"x", bytes(4), b"\xff" * 4, b"\x04\0\0\0a"):
@@ -37,4 +48,4 @@ if __name__ == "__main__":
         except (EOFError, ValueError):
             continue
         raise AssertionError("Accepted invalid frame")
-    print("6 JPEG cases and 4 malformed requests passed")
+    print(f"{len(cases)} JPEG cases and 4 malformed requests passed")

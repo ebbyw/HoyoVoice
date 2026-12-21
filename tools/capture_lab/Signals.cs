@@ -19,11 +19,8 @@ sealed class Signals
     readonly short[] samples = new short[Rate / 10];
     int count;
 
-    // Fail closed on a dead source even when the other source is healthy.
-    public void Check(bool closed, long lastFrame, long now)
+    public void Check(long now)
     {
-        if (closed || now - lastFrame > 3000)
-            throw new InvalidDataException("Window closed or frames stalled.");
         if (Stopped || now - Interlocked.Read(ref LastPacket) > 3000)
             throw new InvalidDataException("Audio packets stalled.");
         if (HeardDecoy) throw new InvalidDataException("Comparison tone detected.");

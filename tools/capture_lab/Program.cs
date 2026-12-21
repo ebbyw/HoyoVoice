@@ -21,6 +21,8 @@ sealed class Fixture : Form
     readonly CheckBox mute = new() { Text = "Silent fi&xture", AutoSize = true };
     readonly CheckBox speech = new() { Text = "&Voice fixture (SAPI)", AutoSize = true };
     readonly CheckBox benchmark = new() { Text = "Run voice &detection alongside OCR", AutoSize = true, Checked = true };
+    readonly Button drop = new() { Text = "Simulate frame &loss", AutoSize = true, Enabled = false };
+    bool dropFrames;
     readonly Label isolation = new() { AutoSize = true };
     readonly Button snapshot = new() { Text = "R&ead results", AutoSize = true };
     readonly TextBox results = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
@@ -56,7 +58,13 @@ sealed class Fixture : Form
             panel.Controls.AddRange([speech, benchmark]);
         }
         panel.Controls.AddRange([status, metrics]);
-        if (!decoy) panel.Controls.AddRange([isolation, snapshot, results]);
+        if (!decoy) panel.Controls.AddRange([isolation, snapshot, results, drop]);
+        drop.Click += (_, _) =>
+        {
+            dropFrames = true;
+            drop.Enabled = false;
+            status.Text = "Simulating frame loss.";
+        };
         snapshot.Click += (_, _) =>
         {
             results.Text = Report();
@@ -192,12 +200,14 @@ sealed class Fixture : Form
                 format.Channels != 2 || format.Encoding != WaveFormatEncoding.Pcm)
                 throw new InvalidDataException("Unexpected process audio format.");
             recorder.StartRecording();
+            dropFrames = false;
+            drop.Enabled = true;
             mute.Enabled = true;
             target = fixture;
             meter = signals;
             UpdateSound();
             status.Text = "Capturing separate fixture only.";
-            try { await Measure(feed, reader, signals, vad, token); }
+            try { await Measure(fixture, feed, reader, signals, vad, token); }
             finally
             {
                 signals.EndIsolation();
@@ -218,6 +228,7 @@ sealed class Fixture : Form
             run = null;
             if (!decoy)
             {
+                drop.Enabled = false;
                 mute.Checked = false;
                 mute.Enabled = false;
             }
@@ -232,46 +243,95 @@ sealed class Fixture : Form
         }
     }
 
-    async Task Measure(WindowFeed feed, MarkerReader reader, Signals audio, VadBenchmark? vad, CancellationToken token)
+    async Task Measure(LabTarget fixture, WindowFeed feed, MarkerReader reader,
+        Signals audio, VadBenchmark? vad, CancellationToken token)
     {
-        long lastFrame = Environment.TickCount64, lastMatch = lastFrame;
+        var scene = new StaticScene(Environment.TickCount64);
         var stats = new OcrStats();
-        void Check()
+        long idleMs = 0, frozenAt = 0;
+        int idleFrames = 0;
+        string reading = "Waiting for first marker.";
+
+        FixturePulse Check()
         {
-            audio.Check(feed.Closed, lastFrame, Environment.TickCount64);
+            token.ThrowIfCancellationRequested();
+            if (feed.Closed) throw new InvalidDataException("Fixture or capture session unavailable.");
+            if (reader.Exited) throw new InvalidDataException("OCR worker stopped.");
+            var state = fixture.State;
+            long now = Environment.TickCount64;
+            audio.Check(now);
             vad?.Check();
             isolation.Text = audio.IsolationStatus;
+            if (!VoiceActive && now - toneChanged > 500) audio.SpeechMode = false;
+            if (!VoiceActive && now - toneChanged > 3000 && audio.HeardTarget == mute.Checked)
+                throw new InvalidDataException("Target tone disagrees with the silent setting.");
+
+            long prior = scene.Generation;
+            scene.Check(state.Generation, state.Frozen, state.ChangedAt, now);
+            if (prior != scene.Generation)
+            {
+                if (state.Frozen)
+                {
+                    frozenAt = state.ChangedAt;
+                    idleFrames = 0;
+                }
+                else idleMs = state.ChangedAt - frozenAt;
+                reading = state.Frozen ? "Static fixture. OCR idle." : "Waiting for the new marker.";
+                status.Text = reading;
+                results.Clear();
+            }
+            return state;
         }
+
+        void Display()
+        {
+            string source = VoiceActive ? "Voice selected" :
+                audio.HeardTarget ? "Tone present" : "Tone absent";
+            metrics.Text = $"{reading} {source}.";
+            long duration = scene.Frozen ? Environment.TickCount64 - frozenAt : idleMs;
+            string recovery = scene.RecoveryMs is long ms ? $" Last recovery {ms} ms." : "";
+            summary = string.Join(Environment.NewLine, metrics.Text, stats.ToString(),
+                $"Static {duration / 1000.0:F1} s, {idleFrames} frames drained. Recoveries {scene.Recoveries}.{recovery} " +
+                $"Discarded OCR replies {scene.Discarded}.",
+                vad?.Summary ?? "Voice detection disabled.");
+        }
+
         while (true)
         {
             await Task.Delay(250, token);
-            Check();
+            var state = Check();
+            Display();
+            if (scene.Frozen || dropFrames)
+            {
+                int drained = feed.Drain();
+                if (scene.Frozen) idleFrames += drained;
+                continue;
+            }
+
             var jpeg = await feed.ReadAsync().WaitAsync(TimeSpan.FromSeconds(3), token);
-            if (jpeg == null) continue;
-            lastFrame = Environment.TickCount64;
-            var result = reader.Check(jpeg, token);
+            Check();
+            long requested = Environment.TickCount64;
+            if (jpeg == null || !scene.BeginRead(state.Generation, requested)) continue;
+            // Always consume the reply, even if a transition invalidates this
+            // request. Leaving it in the pipe would shift every subsequent read.
+            var result = reader.Check(jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
             while (!result.IsCompleted)
             {
                 await Task.WhenAny(result, Task.Delay(50, token));
-                token.ThrowIfCancellationRequested();
                 Check();
+                if (scene.Frozen) Display();
             }
-            bool matched = await result;
-            long latency = Environment.TickCount64 - lastFrame;
-            token.ThrowIfCancellationRequested();
+            string? marker = await result;
             Check();
-            if (!VoiceActive && Environment.TickCount64 - toneChanged > 500) audio.SpeechMode = false;
-            if (!VoiceActive && Environment.TickCount64 - toneChanged > 3000 && audio.HeardTarget == mute.Checked)
-                throw new InvalidDataException("Target tone disagrees with the silent setting.");
-            if (matched) lastMatch = Environment.TickCount64;
-            if (Environment.TickCount64 - lastMatch > 5000)
-                throw new InvalidDataException("Fixture text missing.");
-            stats.Add(latency, matched);
-            string source = VoiceActive ? "Voice selected" :
-                audio.HeardTarget ? "Tone present" : "Tone absent";
-            metrics.Text = $"Marker {(matched ? "found" : "missing")}. OCR {latency} ms. {source}.";
-            summary = string.Join(Environment.NewLine, metrics.Text, stats.ToString(),
-                vad?.Summary ?? "Voice detection disabled.");
+            long now = Environment.TickCount64;
+            bool matched = marker == state.Marker;
+            int before = scene.Recoveries;
+            if (dropFrames || !scene.Complete(state.Generation, matched, now)) continue;
+            stats.Add(now - requested, matched);
+            reading = matched ? $"Marker found. {marker}." : "Expected marker missing.";
+            reading += $" OCR {now - requested} ms.";
+            if (scene.Recoveries != before) status.Text = $"Capture resumed. {marker} confirmed.";
+            Display();
         }
     }
 }

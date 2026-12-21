@@ -10,13 +10,15 @@ sealed class MarkerReader : IDisposable
         RedirectStandardInput = true, RedirectStandardOutput = true
     }) ?? throw new IOException();
 
+    public bool Exited => worker.HasExited;
+
     public async Task Ready(CancellationToken token)
     {
         if (await worker.StandardOutput.ReadLineAsync(token) != "ready")
             throw new IOException();
     }
 
-    public async Task<bool> Check(byte[] jpeg, CancellationToken token)
+    public async Task<string?> Check(byte[] jpeg, CancellationToken token)
     {
         var input = worker.StandardInput.BaseStream;
         await input.WriteAsync(BitConverter.GetBytes(jpeg.Length), token);
@@ -24,10 +26,12 @@ sealed class MarkerReader : IDisposable
         await input.FlushAsync(token);
         return await worker.StandardOutput.ReadLineAsync(token) switch
         {
-            "match" => true,
-            "unknown" => false,
+            "LANTERN" => "LANTERN",
+            "BEACON" => "BEACON",
+            "unknown" => null,
+            "mixed" => throw new InvalidDataException("Conflicting fixture markers."),
             "foreign" => throw new InvalidDataException("Unexpected fixture text."),
-            _ => throw new IOException()
+            _ => throw new InvalidDataException("Invalid OCR response.")
         };
     }
 

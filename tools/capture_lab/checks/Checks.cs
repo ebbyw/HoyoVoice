@@ -29,18 +29,16 @@ meter.Accept(foreign, false);
 Require(!meter.HeardTarget && meter.HeardDecoy, "Comparison alone");
 Console.WriteLine("Audio checks passed");
 
-static void MustStop(Signals signals, bool closed = false, long lastFrame = 5000)
+static void MustStop(Signals signals)
 {
-    try { signals.Check(closed, lastFrame, 5000); }
+    try { signals.Check(5000); }
     catch (InvalidDataException) { return; }
     throw new Exception("Capture was allowed to continue");
 }
 
 MustStop(meter);
 var healthy = new Signals { LastPacket = 5000 };
-healthy.Check(false, 5000, 5000);
-MustStop(healthy, closed: true);
-MustStop(healthy, lastFrame: 1000);
+healthy.Check(5000);
 MustStop(new Signals { Stopped = true, LastPacket = 5000 });
 MustStop(new Signals { LastPacket = 1000 });
 Console.WriteLine("Source loss checks passed");
@@ -115,3 +113,5 @@ for (int i = 1; i <= 20; i++) stats.Add(i, i != 1);
 Require(stats.ToString().Contains("p95 19, max 20") &&
         stats.ToString().Contains("misses 1 of 21"), "Exclude warmup from latency only");
 Console.WriteLine("OCR statistics passed");
+
+StaticSceneTests.Run();

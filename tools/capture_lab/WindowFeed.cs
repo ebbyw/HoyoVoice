@@ -80,6 +80,19 @@ sealed class WindowFeed : IDisposable
 
     void OnClosed(GraphicsCaptureItem sender, object args) => closed = true;
 
+    // Drain at most the two pool slots. A repaint or resize while the fixture
+    // is static must not leave a pre-resume frame queued behind the new marker.
+    public int Drain()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            using var frame = pool.TryGetNextFrame();
+            if (frame == null) return i;
+            previous = frame.SystemRelativeTime;
+        }
+        return 2;
+    }
+
     public async Task<byte[]?> ReadAsync()
     {
         if (Closed) throw new InvalidDataException("Fixture unavailable.");

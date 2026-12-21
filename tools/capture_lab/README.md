@@ -23,6 +23,57 @@ for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
 window's test. The last results stay available until the next Start.
 Stop on any denial or unexpected audio. Do not try alternate capture methods.
 
+## Phase 5B.1 — static scenes and recovery (about 10 minutes)
+
+Keep ORCHID idle. Use the physical keyboard for **Alt+E** at least once.
+The earlier run invoked the button directly because NVIDIA intercepted Alt+R.
+
+1. Press **Alt+S** in Controller. Wait for **Marker found. LANTERN.**
+   Press **Alt+E** and verify that focus moves to the selected results,
+   Ctrl+C copies them and no overlay opens. Keep voice detection enabled.
+2. In the separate fixture window press **Alt+1** for 30 seconds of stillness.
+   Use Alt+E back in Controller twice during the interval. The OCR count
+   should hold steady while VAD blocks increase. A pending OCR reply may
+   be discarded. NVDA should report idle once without repeating the marker.
+3. Let the fixture resume automatically. Expect **BEACON** and exactly one
+   recovery. Copy the report. Wait until the new marker is confirmed before
+   starting the next trial. Repeat in the same run using this sequence.
+
+| Fixture key | Static duration | Heading after resume | Cumulative recoveries |
+| --- | --- | --- | --- |
+| Alt+1 | 30 seconds | BEACON | 1 |
+| Alt+2 | 2 minutes | LANTERN | 2 |
+| Alt+3 | 5 minutes | BEACON | 3 |
+
+4. For each trial save the static duration, frames drained, discarded OCR
+   replies, OCR count and recovery time. Recovery is measured from the
+   fixture changing its heading to OCR confirming that new heading. It
+   includes polling and recognition. A frame must arrive within three
+   seconds of resume and the new heading must match within five.
+5. Check failure handling separately. Use a fresh Start and wait for the
+   first marker before each test. Each failure should stop capture and
+   leave no fixture running. Confirm that a restart resets the counters.
+
+| Action | Expected result |
+| --- | --- |
+| In the moving fixture, close or minimize the window | Capture stops |
+| Press Alt+F in the fixture to freeze manually, then close or minimize it | Capture stops even while idle |
+| While frozen, press Alt+H in the fixture to stop its health signal | Capture stops after about three seconds |
+| While moving, press Alt+L in Controller to discard incoming frames | Active frame timeout within about three seconds |
+| While frozen, press Alt+L in Controller, then Alt+F in the fixture to resume | Frame timeout after resume, no stale recovery |
+
+Alt+F also ends a timed freeze early. Starting a freeze before the first
+verified marker or skipping a transition stops the test.
+
+**What this proves.** The lab's UI thread sends a heartbeat every 500 ms over
+its existing pipe, including whether the fixture is deliberately still.
+During that interval the controller drains any incidental repaints without
+sending them to OCR. Window ownership, capture closure, fixture heartbeat,
+audio and worker checks continue. A silent failure of frame delivery during
+stillness is detectable on resume. Alt+L simulates that failure by discarding
+frames. The fixture explicitly reports its state. An arbitrary game window
+does not supply this signal, so a general static-scene solution remains open.
+
 ## 1. Check window ownership and shutdown (2 minutes)
 
 1. In Controller press Alt+S. It starts a new **LANTERN** process. Confirm
@@ -31,8 +82,7 @@ Stop on any denial or unexpected audio. Do not try alternate capture methods.
 2. In ORCHID press Alt+P to play 880 Hz. Cover LANTERN with ORCHID. Switch
    focus and resize. Both windows have the same title. Only LANTERN should
    reach OCR and only its tone should reach the meter. Stop ORCHID.
-3. Try Alt+F in LANTERN to freeze its counter for ten seconds. Record if
-   delivery stalls. Unfreeze. Separately close or minimize LANTERN during
+3. Use the static tests above for idle checks. Close or minimize LANTERN during
    capture. The controller must stop and require a new Start. Repeat with
    startup cancellation and controller minimize. Check that the old child
    and tone disappear and the next run starts with fresh counters.
@@ -90,9 +140,10 @@ are displayed. Audio and images stay in memory.
 
 OCR time includes the JPEG pipe, RapidOCR and controller polling, starting
 after encoding. The first sample is excluded from latency only. The loop
-waits 250 ms between requests. Three seconds without fresh frames or audio
-packets, a three-second OCR timeout or five seconds without the marker end
-the run. Sample count measures processed requests, not display frame rate.
+waits 250 ms between requests. While moving, the fixture must deliver fresh
+frames within three seconds and the expected marker within five. A three-second
+audio or pending OCR timeout stops the run even during a freeze. Sample count
+measures processed requests.
 
 The VAD worker uses HoyoVoice's BoundedVAD and stereo 48 kHz to mono 16 kHz
 conversion. It consumes 32 ms blocks concurrently with OCR. Timing includes
@@ -102,6 +153,9 @@ the last OCR sample. This tests detection throughput. It does not exercise
 live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
 ## Windows results
+
+The following runs predate Phase 5B.1. Windows validation of the static
+scene changes is pending.
 
 - **Separate target, speech isolation and concurrent VAD (at `7c13b6d`):**
   See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
