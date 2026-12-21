@@ -92,9 +92,9 @@ sealed class Fixture : Form
         run = lifetime;
         var token = lifetime.Token;
         reason = "Stopped.";
-        start.Enabled = false;
         stop.Enabled = true;
         stop.Focus();
+        start.Enabled = false;
         try
         {
             if (decoy)
@@ -148,10 +148,10 @@ sealed class Fixture : Form
             run = null;
             metrics.Text = "";
             status.Text = reason;
-            stop.Enabled = false;
             start.Enabled = true;
+            if (!closing) start.Focus();
+            stop.Enabled = false;
             if (closing) Close();
-            else start.Focus();
         }
     }
 

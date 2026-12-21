@@ -68,8 +68,22 @@ problem. Child-process sound, NVDA and HoyoVoice speech isolation, static
 frame delivery, dropped frames, performance under load, the live voice
 detector and HDMI regression checks remain separate work.
 
-**Evidence so far.** Cross-built the Windows x64 executable on macOS.
-Portable checks exercised real RapidOCR with six generated JPEGs and four
-invalid requests, PCM mixing, silence, restart and source loss. Windows
-graphics capture, process loopback and NVDA have not been exercised yet.
-No result here establishes publisher approval or anti-cheat compatibility.
+**Evidence so far.** Verified on Windows 11 Pro 26H2 (`10.0.26300.10251`),
+NVIDIA GeForce RTX 4070 Ti (driver `32.0.16.2147`), .NET SDK `10.0.405` and
+NVDA `2026.3` (`2026.3.0.58174`). Portable checks passed (6 JPEG cases and
+4 malformed requests with real RapidOCR; audio and source-loss checks). In
+live two-window lab runs (`LANTERN` + `--decoy` `ORCHID`), Windows Graphics
+Capture, process loopback audio isolation and NVDA passed Steps 1–5 with
+zero failures or denials: NVDA announced polite live-region state changes
+and focus returns without steady-state metric interruptions and read metrics
+on demand (`NVDA+B`); `LANTERN` stayed locked to its own marker and 440 Hz
+tone under full occlusion by `ORCHID` (880 Hz), focus switches, resizes and
+a 60 fps WPF GPU load; `Silent fixture` toggled the target tone absent and
+back while packets continued; `Esc`/`Alt+T`, startup cancel, minimize/restore
+and close/reopen all stopped cleanly and reopened idle. Observed OCR times
+(including transport and polling) were 703–1641 ms (avg 1144 ms) at baseline
+and 735–1719 ms (avg 1100 ms) under the WPF graphics load (down to 500 ms
+warmed up). Child-process sound, NVDA/HoyoVoice speech isolation, static
+frame delivery, live voice detection and HDMI regression remain separate
+work. No result here establishes publisher approval or anti-cheat
+compatibility.

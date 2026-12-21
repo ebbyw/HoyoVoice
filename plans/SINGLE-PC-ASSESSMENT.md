@@ -85,8 +85,9 @@ Contact listed in the terms — [genshin_cs@hoyoverse.com](mailto:genshin_cs@hoy
 
 ## Lab checks for a future prototype
 
-See the [Phase 5B lab](../tools/capture_lab/README.md) for portable check results.
-Windows acceptance checks remain open. Use a sample window only. No fallback
+See the [Phase 5B lab](../tools/capture_lab/README.md) for portable and
+Windows 11 + NVDA lab results. The broader prototype acceptance checks below
+remain open. Use a sample window only. No fallback
 to desktop capture, system audio, microphone, elevated rights, alternate
 hooks or automatic source switching.
 
