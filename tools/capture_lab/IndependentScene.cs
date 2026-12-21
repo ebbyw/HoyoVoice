@@ -12,7 +12,7 @@ sealed class IndependentScene(long started)
     public int Differences { get; private set; }
     public int Changes { get; private set; }
     public long? LastChangeOcrMs { get; private set; }
-    public bool Retry => missingSince.HasValue;
+    public bool Retry => missingSince.HasValue && divergence == null;
     public string LastHeading => heading ?? "none";
 
     public void Check(long now)
@@ -30,10 +30,10 @@ sealed class IndependentScene(long started)
     public bool NeedsProbe(long now) =>
         Frames > 0 && divergence == null && now - lastProof >= 3000;
 
-    public void Probe(FrameKind kind, long now)
+    public void Probe(FrameKind kind, long now, bool queuedCheck = false)
     {
         Check(now);
-        if (!NeedsProbe(now) || kind == FrameKind.None)
+        if (Frames == 0 || divergence.HasValue || (!queuedCheck && !NeedsProbe(now)) || kind == FrameKind.None)
             throw new InvalidDataException("No fresh proof from the same window.");
         Probes++;
         if (kind == FrameKind.Unchanged)
@@ -101,6 +101,6 @@ sealed class IndependentScene(long started)
     public string Summary(long now) =>
         $"Primary frames {Frames}, identical {Identical}, last frame {now - lastFrame} ms ago. " +
         $"Probes {Probes}, differences {Differences}.\r\nLast recognized {LastHeading}. " +
-        $"Heading changes {Changes}. " +
-        (LastChangeOcrMs is long ms ? $"Last change OCR {ms} ms." : "");
+        $"Heading changes {Changes}." +
+        (LastChangeOcrMs is long ms ? $" Last change OCR {ms} ms." : "");
 }

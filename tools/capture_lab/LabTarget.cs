@@ -158,13 +158,13 @@ sealed class TargetWindow : Form
     {
         suppressHeartbeat = independent;
         Text = "HoyoVoice capture lab";
-        ClientSize = new Size(680, 320);
+        ClientSize = new Size(680, independent ? 420 : 320);
         MinimumSize = new Size(540, 340);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16),
             FlowDirection = FlowDirection.TopDown, AutoScroll = true, WrapContents = false };
         panel.Controls.Add(marker);
         panel.Controls.Add(new Label { AutoSize = true, Text = Phrase });
-        panel.Controls.Add(counter);
+        if (!independent) panel.Controls.Add(counter);
         panel.Controls.Add(freeze);
         foreach (var (key, seconds) in new[] { (1, 30), (2, 120), (3, 300) })
         {
@@ -179,9 +179,14 @@ sealed class TargetWindow : Form
         }
         durations.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         panel.Controls.Add(durations);
+        bool holdCounter = false;
+        var burst = new Button { AutoSize = true, Text = "&Burst headings", Visible = independent };
+        var soak = new Button { AutoSize = true, Text = "Ru&n 30 minute test", Visible = independent };
+        SoakSchedule? schedule = null;
         freeze.CheckedChanged += (_, _) =>
         {
-            durations.Enabled = !freeze.Checked;
+            holdCounter = false;
+            soak.Enabled = burst.Enabled = durations.Enabled = !freeze.Checked;
             if (!freeze.Checked) resumeAt = 0;
             changedAt = Environment.TickCount64;
             var next = new FixturePulse(++generation, freeze.Checked, changedAt, changedAt);
@@ -200,7 +205,76 @@ sealed class TargetWindow : Form
         panel.Controls.Add(fault);
         var stop = new Button { Text = "S&top fixture", AutoSize = true };
         panel.Controls.Add(stop);
+        panel.Controls.Add(burst);
+        panel.Controls.Add(soak);
+        if (independent)
+        {
+            var timer = new System.Windows.Forms.Timer();
+            FormClosed += (_, _) => timer.Dispose();
+            int flips = 0;
+            void Flip()
+            {
+                // Two generations per flip keep the next freeze/unfreeze in phase.
+                generation += 2;
+                marker.Text = new FixturePulse(generation, false, 0, 0).Marker;
+                marker.Refresh();
+                if (++flips == 9)
+                {
+                    timer.Stop();
+                    freeze.Enabled = durations.Enabled = burst.Enabled = soak.Enabled = schedule == null;
+                    return;
+                }
+                timer.Interval = flips % 2 == 1 ? 150 : 350;
+            }
+            timer.Tick += (_, _) => Flip();
+            void Burst()
+            {
+                if (timer.Enabled || freeze.Checked) return;
+                freeze.Enabled = durations.Enabled = burst.Enabled = soak.Enabled = false;
+                // Force the last changed heading to survive even if OCR was busy
+                // and no more frames are delivered after the last flip.
+                holdCounter = true;
+                flips = 0;
+                Flip();
+                timer.Start();
+            }
+            burst.Click += (_, _) => Burst();
+            soak.Click += (_, _) =>
+            {
+                schedule = new SoakSchedule(Environment.TickCount64);
+                freeze.Enabled = durations.Enabled = burst.Enabled = soak.Enabled = false;
+                soak.Text = "30 minute test running";
+            };
+            clock.Tick += (_, _) =>
+            {
+                if (schedule == null) return;
+                SoakSchedule.Step step;
+                try { step = schedule.Advance(Environment.TickCount64); }
+                catch (InvalidDataException) { Close(); return; }
+                switch (step)
+                {
+                    case SoakSchedule.Step.Motion:
+                        holdCounter = false;
+                        break;
+                    case SoakSchedule.Step.Burst:
+                        Burst();
+                        break;
+                    case SoakSchedule.Step.Finish:
+                        schedule = null;
+                        soak.Text = "Complete. Ru&n 30 minute test again";
+                        freeze.Enabled = durations.Enabled = burst.Enabled = soak.Enabled = true;
+                        break;
+                }
+            };
+        }
         Controls.Add(panel);
+        if (independent)
+        {
+            // Keep ordinary counter motion away from the heading during resize.
+            counter.Dock = DockStyle.Bottom;
+            counter.Padding = new Padding(16, 0, 0, 4);
+            Controls.Add(counter);
+        }
         CancelButton = stop;
         stop.Click += (_, _) => Close();
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized) Close(); };
@@ -208,7 +282,7 @@ sealed class TargetWindow : Form
         clock.Tick += (_, _) =>
         {
             if (resumeAt != 0 && Environment.TickCount64 >= resumeAt) freeze.Checked = false;
-            if (!freeze.Checked) counter.Text = $"Frame {++tick}";
+            if (!freeze.Checked && !holdCounter) counter.Text = $"Frame {++tick}";
             try
             {
                 if (voice is not null && voice.WaitUntilDone(0)) voice!.Speak(Phrase, 1);

@@ -97,9 +97,13 @@ sealed class WindowFeed : IDisposable
         return 2;
     }
 
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(nint hwnd);
+
     readonly PixelGate gate = new();
-    int rejected, probeRejected;
-    public string Diagnostics => $"Rejected timestamps: primary {rejected}, probes {probeRejected}.";
+    public long HeadingRevision => gate.HeadingRevision;
+    int rejected, aged, probeRejected;
+    public string Diagnostics => $"Rejected timestamps: primary {rejected}, probes {probeRejected}. Primary outside age window {aged}, non-increasing {rejected - aged}.";
 
     public async Task<byte[]?> ReadAsync() => (await ReadFrame(false, false)).Jpeg;
 
@@ -114,7 +118,8 @@ sealed class WindowFeed : IDisposable
         try
         {
             bitmap.CopyToBuffer(pixels.AsBuffer(0, length));
-            return gate.Compare(bitmap.PixelWidth, bitmap.PixelHeight, pixels.AsSpan(0, length), force, remember);
+            return gate.Compare(bitmap.PixelWidth, bitmap.PixelHeight, pixels.AsSpan(0, length),
+                force, remember, GetDpiForWindow(target.Handle));
         }
         finally { ArrayPool<byte>.Shared.Return(pixels, clearArray: true); }
     }
@@ -143,14 +148,16 @@ sealed class WindowFeed : IDisposable
         {
             frame.Dispose();
             if (next.Width <= 0 || next.Height <= 0) throw new InvalidDataException("Window unavailable.");
+            gate.Invalidate();
             pool.Recreate(device, Format, 2, size = next);
             return default;
         }
 
         using var owned = frame;
-        if (previous >= frame.SystemRelativeTime ||
-            independent && !PixelGate.Recent(frame.SystemRelativeTime, Stopwatch.GetElapsedTime(0)))
+        bool expired = independent && !PixelGate.Recent(frame.SystemRelativeTime, Stopwatch.GetElapsedTime(0));
+        if (previous >= frame.SystemRelativeTime || expired)
         {
+            if (expired) aged++;
             rejected++;
             return default;
         }
@@ -159,7 +166,7 @@ sealed class WindowFeed : IDisposable
         if (independent && Compare(bitmap, force) == FrameKind.Unchanged)
         {
             if (Closed) throw new InvalidDataException("Fixture unavailable.");
-            return new Sample(FrameKind.Unchanged);
+            return new Sample(FrameKind.Unchanged, null, HeadingRevision, frame.SystemRelativeTime);
         }
         using var stream = new InMemoryRandomAccessStream();
         var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, stream);
@@ -170,7 +177,7 @@ sealed class WindowFeed : IDisposable
         await reader.LoadAsync((uint)bytes.Length);
         reader.ReadBytes(bytes);
         if (Closed) throw new InvalidDataException("Fixture unavailable.");
-        return new Sample(FrameKind.Fresh, bytes);
+        return new Sample(FrameKind.Fresh, bytes, HeadingRevision, frame.SystemRelativeTime);
     }
 
     // Use the same consented item, never a new HWND lookup or display source.

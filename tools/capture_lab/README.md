@@ -23,6 +23,53 @@ for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
 window's test. The last results stay available until the next Start.
 Stop on any denial or unexpected audio. Do not try alternate capture methods.
 
+## Phase 5B.3 — rapid changes and sustained capture (about 40 minutes)
+
+Keep games closed. Launch from PowerShell with
+
+```powershell
+.\.venv\Scripts\python.exe tools\capture_lab\run.py --independent
+```
+
+1. **Rapid changes (3 minutes).** Press Alt+S in Controller and wait for
+   LANTERN. In the synthetic target press Alt+B. Nine flips at alternating
+   150 and 350 ms intervals end on BEACON with the counter stopped.
+   Expect one recognized change, with no intermediate announcements.
+   Copy Alt+E results in Controller with Ctrl+C. Repeat Alt+B for LANTERN
+   and two cumulative changes. Alt+F twice resumes motion with another flip.
+   Check with NVDA and record the time from the final repaint to recognition.
+   The OCR timer alone leaves out the wait for the heading to settle.
+2. **Failure checks (5–7 minutes).** Resize during a burst and verify the
+   final heading. In separate runs during pending OCR, try Escape in Controller,
+   closing the target, Alt+H in the target and Alt+M in Controller during
+   motion. Use the stop criteria below. Check that no late reply announces
+   a superseded heading and no fixture remains. Try Alt+M with Zen Browser
+   open. It replaces Alt+L, which Zen intercepted in the previous trial.
+3. **Sustained capture (30 minutes).** Start a fresh independent session,
+   wait for LANTERN, then press Alt+N in the target. Leave it visible and
+   avoid pointer movement over it. Each five-minute cycle starts with one
+   minute of motion, then a burst and a still interval. Expect six recognized
+   changes ending on LANTERN, continuing VAD and idle OCR during stillness.
+   Copy results at baseline and every five minutes. Watch for border flicker,
+   focus changes or repeated announcements. When the target says Complete,
+   stop Controller with Escape and copy the final results. Check for leftover
+   processes and confirm a restart resets the totals.
+
+Compare start, peak and latest private memory, handles, GDI and USER counts
+at equivalent points in successive cycles. Flag sustained growth and missing
+samples. CPU is relative to one core. These five-second samples cover only
+Controller. Check worker processes and GPU separately in Task Manager.
+Record Windows build, DPI, commit and snapshots in the Windows report.
+Repeat the cooperative freeze and recovery check below as a regression test.
+
+Independent capture tracks the synthetic heading area separately from the
+counter. It waits 450 ms after an observed heading change, keeps only the
+newest queued frame and discards replies superseded by a heading change or
+resize. Replacement counts include counter updates. A stale reply count of
+zero is possible if no read overlapped a change. A queued image older than
+one second needs a fresh matching probe. Neither stream can detect a freeze
+shared by the compositor. This test establishes no game or anti-cheat compatibility.
+
 ## Phase 5B.2 — independent window (about 10–15 minutes)
 
 Run this instead of the default command above to preselect **Independent
@@ -71,8 +118,8 @@ for up to eight seconds when independent mode is selected.
 | --- | --- |
 | Close or minimize the moving or manually frozen target | Capture stops |
 | Alt+F to freeze, then Alt+H in target | Controller stays responsive and stops the hung target |
-| Alt+L in Controller with moving counter | Primary frames are discarded. A different reference image must lead to a stop, never a successful read |
-| Alt+F, wait for verified stillness, Alt+L in Controller, Alt+F in target | Matching evidence may continue during stillness. After resume expect a stop within about seven seconds, no invented recovery |
+| Alt+M in Controller with moving counter | Primary frames are discarded. A different reference image must lead to a stop, never a successful read |
+| Alt+F, wait for verified stillness, Alt+M in Controller, Alt+F in target | Matching evidence may continue during stillness. After resume expect a stop within about seven seconds, no invented recovery |
 | Escape in Controller during stillness or while checking | Stop and clean up both sessions and workers |
 
 ### Interpreting quiet capture
@@ -131,8 +178,8 @@ The earlier run invoked the button directly because NVIDIA intercepted Alt+R.
 | In the moving fixture, close or minimize the window | Capture stops |
 | Press Alt+F in the fixture to freeze manually, then close or minimize it | Capture stops even while idle |
 | While frozen, press Alt+H in the fixture to stop its health signal | Capture stops after about three seconds |
-| While moving, press Alt+L in Controller to discard incoming frames | Active frame timeout within about three seconds |
-| While frozen, press Alt+L in Controller, then Alt+F in the fixture to resume | Frame timeout after resume, no stale recovery |
+| While moving, press Alt+M in Controller to discard incoming frames | Active frame timeout within about three seconds |
+| While frozen, press Alt+M in Controller, then Alt+F in the fixture to resume | Frame timeout after resume, no stale recovery |
 
 Alt+F also ends a timed freeze early. Starting a freeze before the first
 verified marker or skipping a transition stops the test.
@@ -142,7 +189,7 @@ its existing pipe, including whether the fixture is deliberately still.
 During that interval the controller drains any incidental repaints without
 sending them to OCR. Window ownership, capture closure, fixture heartbeat,
 audio and worker checks continue. A silent failure of frame delivery during
-stillness is detectable on resume. Alt+L simulates that failure by discarding
+stillness is detectable on resume. Alt+M simulates that failure by discarding
 frames. The fixture explicitly reports its state. An arbitrary game window
 does not supply this signal, so a general static-scene solution remains open.
 

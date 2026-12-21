@@ -11,6 +11,9 @@
     <Compile Include="../StaticScene.cs" />
     <Compile Include="../IndependentScene.cs" />
     <Compile Include="../PixelGate.cs" />
+    <Compile Include="../ReadingQueue.cs" />
+    <Compile Include="../SoakStats.cs" />
+    <Compile Include="../SoakSchedule.cs" />
     <Compile Include="../OcrStats.cs" />
   </ItemGroup>
 </Project>

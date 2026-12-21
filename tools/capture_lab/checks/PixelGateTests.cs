@@ -32,6 +32,37 @@ static class PixelGateTests
             throw new Exception("Truncated BGRA accepted");
         }
         catch (InvalidDataException) { }
+        foreach (uint dpi in new uint[] { 96, 120, 192 })
+        {
+            var revisions = new PixelGate();
+            byte[] window = new byte[16 * 1080 * 4];
+            void Observe(bool remember = true) => revisions.Compare(16, 1080, window, dpi: dpi, remember: remember);
+            Observe();
+            long id = revisions.HeadingRevision;
+            var queued = new Sample(FrameKind.Fresh, [1], id, now);
+            window[16 * 4 * 280]++;
+            Observe();
+            var age = TimeSpan.FromSeconds(1);
+            if (!queued.IsCurrent(revisions.HeadingRevision, now + age, age) ||
+                queued.IsCurrent(id, now + age + TimeSpan.FromTicks(1), age) ||
+                queued.IsCurrent(id, now - age, age))
+                throw new Exception("Counter or sample age check failed");
+            int glyph = (int)(16 * 4 * 75 * dpi / 96);
+            window[glyph]++;
+            Observe(false);
+            if (revisions.HeadingRevision != id) throw new Exception("Reference altered heading");
+            Observe();
+            if (queued.IsCurrent(revisions.HeadingRevision, now, age))
+                throw new Exception("Stale heading accepted");
+            window[glyph]--;
+            Observe();
+            if (revisions.HeadingRevision != id + 2) throw new Exception("A-B-A change lost");
+            revisions.Invalidate();
+            if (revisions.HeadingRevision == id + 2 ||
+                revisions.Compare(16, 1080, window, dpi: dpi) != FrameKind.Fresh)
+                throw new Exception("Resize failed to invalidate queued reads");
+        }
+        Console.WriteLine("Heading revisions, counter exclusion, resize and queued age passed");
         Console.WriteLine("Pixel change, repeat, force, resize and truncation checks passed");
     }
 }

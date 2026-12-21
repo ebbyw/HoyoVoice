@@ -118,3 +118,6 @@ StaticSceneTests.Run();
 
 PixelGateTests.Run();
 IndependentTests.Run();
+
+HardeningTests.Run();
+SoakTests.Run();

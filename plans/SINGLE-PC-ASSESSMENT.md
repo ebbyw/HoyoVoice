@@ -92,7 +92,10 @@ tester heard the outside-window line during testing. Exact trial timing
 remains unconfirmed. Phase 5B.1 recovered once per change across all three
 cooperative Windows trials. Phase 5B.2 tests a synthetic window without scene
 signals, using fresh pixels and a bounded second session on the same window
-to check long gaps. Independent Windows validation remains open.
+to check long gaps. Windows returned fresh timestamps on all 144 probes
+and recovered all three headings. Phase 5B.3 adds rapid changes and a
+30-minute stability trial, pending Windows validation. Both sessions share
+the compositor, so matching images cannot rule out a shared freeze.
 Use a sample window only. No fallback
 to desktop capture, system audio, microphone, elevated rights, alternate
 hooks or automatic source switching.

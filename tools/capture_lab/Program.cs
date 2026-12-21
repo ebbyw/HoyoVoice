@@ -1,4 +1,5 @@
 using System.Media;
+using System.Diagnostics;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
@@ -23,7 +24,7 @@ sealed class Fixture : Form
     readonly CheckBox speech = new() { Text = "&Voice fixture (SAPI)", AutoSize = true };
     readonly CheckBox benchmark = new() { Text = "Run voice &detection alongside OCR", AutoSize = true, Checked = true };
     readonly CheckBox independent = new() { Text = "&Independent window (no scene signals)", AutoSize = true };
-    readonly Button drop = new() { Text = "Simulate frame &loss", AutoSize = true, Enabled = false };
+    readonly Button drop = new() { Text = "Si&mulate frame loss", AutoSize = true, Enabled = false };
     bool dropFrames;
     readonly Label isolation = new() { AutoSize = true };
     readonly Button snapshot = new() { Text = "R&ead results", AutoSize = true };
@@ -277,11 +278,14 @@ sealed class Fixture : Form
         Signals audio, VadBenchmark? vad, CancellationToken token)
     {
         var scene = new IndependentScene(Environment.TickCount64);
+        var queue = new ReadingQueue();
+        var soak = new SoakStats();
         var stats = new OcrStats();
         void Check()
         {
             CheckHealth(feed, reader, audio, vad, token);
             scene.Check(Environment.TickCount64);
+            soak.Poll();
         }
 
         void Display()
@@ -291,65 +295,84 @@ sealed class Fixture : Form
                 audio.HeardTarget ? "Tone present" : "Tone absent";
             metrics.Text = $"{scene.State(now)}. {source}.";
             summary = string.Join(Environment.NewLine, "Independent mode.", metrics.Text, scene.Summary(now), feed.Diagnostics,
-                stats.ToString(), vad?.Summary ?? "Voice detection disabled.");
+                queue.Summary, stats.ToString(), vad?.Summary ?? "Voice detection disabled.", soak.Summary);
         }
 
-        Sample buffered = default;
         async Task PollPrimary(bool allowForce)
         {
             if (dropFrames)
             {
+                queue.Clear();
                 feed.Drain();
-                buffered = default;
                 return;
             }
             var next = await feed.SampleAsync(allowForce && scene.Retry).WaitAsync(TimeSpan.FromSeconds(3), token);
             Check();
             if (dropFrames)
             {
-                buffered = default;
                 return;
             }
-            if (next.Kind == FrameKind.None) return;
-            scene.Frame(next.Kind, Environment.TickCount64);
-            if (next.Jpeg != null) buffered = next;
+            long now = Environment.TickCount64;
+            scene.Frame(next.Kind, now);
+            queue.Offer(next, feed.HeadingRevision, now);
         }
 
-        while (true)
+        async Task<bool> Verify(bool queued)
         {
-            await Task.Delay(250, token);
+            FrameKind proof;
+            try { proof = await feed.ProbeAsync(Check, token); }
+            finally { Display(); }
             Check();
-            await PollPrimary(allowForce: true);
-            Display();
-            long now = Environment.TickCount64;
-            if (scene.NeedsProbe(now))
+            scene.Probe(proof, Environment.TickCount64, queued);
+            if (proof != FrameKind.Unchanged) queue.Clear();
+            return proof == FrameKind.Unchanged;
+        }
+
+        try
+        {
+            while (true)
             {
-                FrameKind proof;
-                try { proof = await feed.ProbeAsync(Check, token); }
-                finally { Display(); }
+                await Task.Delay(queue.HasFrame ? 50 : 250, token);
                 Check();
-                scene.Probe(proof, Environment.TickCount64);
+                await PollPrimary(allowForce: true);
+                Display();
+                long now = Environment.TickCount64;
+                bool verifying = scene.NeedsProbe(now);
+                if (verifying && !await Verify(false)) continue;
+                if (dropFrames) continue;
+                var input = queue.Take(now);
+                if (input.Jpeg == null) continue;
+
+                // A final repaint can sit behind a slow OCR request. Require a
+                // fresh match on the same item before using an aged JPEG.
+                if (!verifying && queue.NeedsCheck(input, Stopwatch.GetElapsedTime(0)) &&
+                    !await Verify(true)) continue;
+                if (dropFrames) continue;
+
+                long requested = Environment.TickCount64;
+                var result = reader.Check(input.Jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
+                while (!result.IsCompleted)
+                {
+                    await Task.WhenAny(result, Task.Delay(50, token));
+                    Check();
+                    if (!result.IsCompleted) await PollPrimary(allowForce: false);
+                }
+                string? marker = await result;
+                long received = Environment.TickCount64;
+                Check();
+                // Include the repaint that raced OCR completion. Always consume
+                // the worker reply even when a newer heading superseded it.
+                await PollPrimary(allowForce: false);
+                if (dropFrames || !queue.AcceptReply(input, feed.HeadingRevision)) continue;
+                stats.Add(received - requested, marker != null);
+                if (scene.Read(marker, requested, received))
+                    status.Text = $"Independent capture. Marker found. {marker}.";
                 Display();
             }
-            if (buffered.Jpeg == null) continue;
-
-            byte[] jpeg = buffered.Jpeg;
-            buffered = default;
-            long requested = Environment.TickCount64;
-            var result = reader.Check(jpeg, token).WaitAsync(TimeSpan.FromSeconds(3), token);
-            while (!result.IsCompleted)
-            {
-                await Task.WhenAny(result, Task.Delay(50, token));
-                Check();
-                if (!result.IsCompleted) await PollPrimary(allowForce: false);
-            }
-            string? marker = await result;
-            Check();
-            if (dropFrames) continue;
-            long received = Environment.TickCount64;
-            stats.Add(received - requested, marker != null);
-            if (scene.Read(marker, requested, received))
-                status.Text = $"Independent capture. Marker found. {marker}.";
+        }
+        finally
+        {
+            soak.Poll(final: true);
             Display();
         }
     }
