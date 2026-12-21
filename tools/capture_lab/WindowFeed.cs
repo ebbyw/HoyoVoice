@@ -1,0 +1,114 @@
+using System.Runtime.InteropServices;
+using Windows.Graphics.Capture;
+using Windows.Graphics.DirectX;
+using Windows.Graphics.DirectX.Direct3D11;
+using Windows.Graphics.Imaging;
+using Windows.Storage.Streams;
+using WinRT;
+
+sealed class WindowFeed : IDisposable
+{
+    [ComImport, Guid("3628e81b-3cac-4c60-b7f4-23ce0e0c3356"),
+     InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IGraphicsCaptureItemInterop
+    {
+        nint CreateForWindow(nint hwnd, in Guid iid);
+    }
+
+    [DllImport("d3d11.dll", PreserveSig = false)]
+    static extern void D3D11CreateDevice(nint adapter, int driver, nint software,
+        uint flags, nint levels, uint count, uint sdk, out nint device,
+        nint selectedLevel, nint context);
+
+    [DllImport("d3d11.dll", PreserveSig = false)]
+    static extern void CreateDirect3D11DeviceFromDXGIDevice(nint dxgi, out nint device);
+
+    static IDirect3DDevice CreateDevice()
+    {
+        // D3D_DRIVER_TYPE_HARDWARE, BGRA support, D3D11_SDK_VERSION.
+        D3D11CreateDevice(0, 1, 0, 0x20, 0, 0, 7, out var d3d, 0, 0);
+        nint dxgi = 0, winrt = 0;
+        try
+        {
+            var iid = new Guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c");
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(d3d, in iid, out dxgi));
+            CreateDirect3D11DeviceFromDXGIDevice(dxgi, out winrt);
+            return MarshalInterface<IDirect3DDevice>.FromAbi(winrt);
+        }
+        finally
+        {
+            if (winrt != 0) Marshal.Release(winrt);
+            if (dxgi != 0) Marshal.Release(dxgi);
+            Marshal.Release(d3d);
+        }
+    }
+
+    const DirectXPixelFormat Format = DirectXPixelFormat.B8G8R8A8UIntNormalized;
+    readonly GraphicsCaptureItem item;
+    readonly IDirect3DDevice device;
+    readonly Direct3D11CaptureFramePool pool;
+    readonly GraphicsCaptureSession session;
+    Windows.Graphics.SizeInt32 size;
+    public volatile bool Closed;
+    TimeSpan? previous;
+
+    public WindowFeed(Form fixture)
+    {
+        if (!GraphicsCaptureSession.IsSupported()) throw new NotSupportedException();
+        var iid = new Guid("79c3f95b-31f7-4ec2-a464-632ef5d30760");
+        var interop = GraphicsCaptureItem.As<IGraphicsCaptureItemInterop>();
+        var ptr = interop.CreateForWindow(fixture.Handle, in iid);
+        try { item = GraphicsCaptureItem.FromAbi(ptr); }
+        finally { Marshal.Release(ptr); }
+
+        try
+        {
+            size = item.Size;
+            device = CreateDevice();
+            pool = Direct3D11CaptureFramePool.CreateFreeThreaded(device, Format, 2, size);
+            session = pool.CreateCaptureSession(item);
+            item.Closed += OnClosed;
+            session.StartCapture();
+        }
+        catch { Dispose(); throw; }
+    }
+
+    void OnClosed(GraphicsCaptureItem sender, object args) => Closed = true;
+
+    public async Task<byte[]?> ReadAsync()
+    {
+        var frame = pool.TryGetNextFrame();
+        if (frame == null) return null;
+        var next = frame.ContentSize;
+
+        if (next.Width != size.Width || next.Height != size.Height)
+        {
+            frame.Dispose();
+            if (next.Width <= 0 || next.Height <= 0) throw new InvalidDataException("Window unavailable.");
+            pool.Recreate(device, Format, 2, size = next);
+            return null;
+        }
+
+        using var owned = frame;
+        if (previous >= frame.SystemRelativeTime) return null;
+        previous = frame.SystemRelativeTime;
+        using var bitmap = await SoftwareBitmap.CreateCopyFromSurfaceAsync(frame.Surface);
+        using var stream = new InMemoryRandomAccessStream();
+        var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.JpegEncoderId, stream);
+        encoder.SetSoftwareBitmap(bitmap);
+        await encoder.FlushAsync();
+        using var reader = new DataReader(stream.GetInputStreamAt(0));
+        var bytes = new byte[stream.Size];
+        await reader.LoadAsync((uint)bytes.Length);
+        reader.ReadBytes(bytes);
+        return bytes;
+    }
+
+    public void Dispose()
+    {
+        item.Closed -= OnClosed;
+        session?.Dispose();
+        pool?.Dispose();
+        device?.Dispose();
+    }
+}
