@@ -27,7 +27,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   the full 30-minute run completed all six transitions ending on LANTERN with
   zero rejected timestamps across 815 primary frames and 461 probes, zero
   marker misses across 342 OCR samples, steady 31.3 blocks/s VAD and zero
-  orphan processes. The live reader still requires a capture card.
+  orphan processes. Follow-up synthetic lab checks added a 60 fps D3D11 DXGI
+  flip-model GPU target (passing windowed and 4K borderless fullscreen bursts,
+  30 s and 120 s static probing with 53/53 fresh probes and zero rejected
+  timestamps), a multi-process `--child-audio` tree mode (proving WASAPI
+  `IncludeTargetProcessTree` on child-process tone and SAPI speech with zero
+  above-floor NVDA/HoyoVoice leakage and zero orphans on hung-UI teardown), and
+  a keyboard-only NVDA-accessible synthetic target consent picker rejecting
+  same-title decoys, whole displays, closed handles and mismatched PIDs. The
+  live reader still requires a capture card.
 
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.

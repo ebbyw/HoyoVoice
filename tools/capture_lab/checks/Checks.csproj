@@ -15,5 +15,6 @@
     <Compile Include="../SoakStats.cs" />
     <Compile Include="../SoakSchedule.cs" />
     <Compile Include="../OcrStats.cs" />
+    <Compile Include="../TargetConsent.cs" />
   </ItemGroup>
 </Project>

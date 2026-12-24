@@ -12,6 +12,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--independent", action="store_true",
                         help="Preselect independent capture without scene signals")
+    parser.add_argument("--gpu", action="store_true",
+                        help="Preselect the synthetic D3D11 GPU swapchain target (implies --independent)")
+    parser.add_argument("--child-audio", action="store_true",
+                        help="Preselect child-process audio tree mode")
     args = parser.parse_args()
     if sys.platform != "win32":
         raise SystemExit("The capture lab runs on Windows 11 x64.")
@@ -29,7 +33,14 @@ def main():
                    cwd=ROOT, check=True)
     exe = output / "CaptureLab.exe"
     subprocess.Popen([exe, "--decoy"], cwd=ROOT)
-    subprocess.Popen([exe, "--independent"] if args.independent else [exe], cwd=ROOT)
+    ctrl_args = [exe]
+    if args.independent:
+        ctrl_args.append("--independent")
+    if args.gpu:
+        ctrl_args.append("--gpu")
+    if args.child_audio:
+        ctrl_args.append("--child-audio")
+    subprocess.Popen(ctrl_args, cwd=ROOT)
 
 
 if __name__ == "__main__":

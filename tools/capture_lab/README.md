@@ -23,6 +23,35 @@ for copying with Ctrl+C. Repeat to refresh. **Alt+T** or Escape stops that
 window's test. The last results stay available until the next Start.
 Stop on any denial or unexpected audio. Do not try alternate capture methods.
 
+## Phase 5B.4 — D3D11 GPU swapchain, child-audio tree and NVDA consent prototype
+
+Keep games and the live reader closed. Optional flags on `run.py`:
+
+```powershell
+.\.venv\Scripts\python.exe tools\capture_lab\run.py --gpu
+.\.venv\Scripts\python.exe tools\capture_lab\run.py --independent --child-audio
+```
+
+- **D3D11 GPU swapchain (`Alt+G` or `--gpu`):** Launches a synthetic hardware
+  Direct3D 11 / DXGI flip-model (`DXGI_SWAP_EFFECT_FLIP_DISCARD`) 60 fps target
+  with a steady top heading band and a continuously animated lower region.
+  Supports `Alt+W` to toggle windowed and borderless fullscreen, `Alt+F` and
+  `Alt+1/2/3` to pause swapchain presentation for static probing, `Alt+B` for
+  rapid 9-flip bursts, `Alt+H` for an 8-second UI hang, and `Esc` / `Alt+T` to
+  stop. Implies independent mode.
+- **Child-audio process tree (`Alt+C` or `--child-audio`):** Keeps the target
+  window itself silent and spawns a hidden `--audio-child` subprocess for tone
+  and SAPI playback, proving WASAPI `IncludeTargetProcessTree` captures
+  child-process audio while still excluding NVDA, HoyoVoice `speech_probe.py`,
+  and `ORCHID` 880 Hz with zero orphan cleanup on stop or hang.
+- **Accessible lab consent picker (`Alt+K`, `Pick lab target...`):** Opens a
+  keyboard-only NVDA-accessible modal listing only verified synthetic lab
+  candidates plus explicit negative-test entries (same-title `ORCHID` decoy,
+  whole-display monitor, closed handle, and mismatched PID). Rejects unsafe
+  entries with spoken feedback, cancels cleanly with `Esc`, and verifies live
+  HWND/PID ownership before starting capture. Never enumerates arbitrary desktop
+  windows or games.
+
 ## Phase 5B.3 — rapid changes and sustained capture (about 40 minutes)
 
 Keep games closed. Launch from PowerShell with
@@ -272,6 +301,31 @@ the last OCR sample. This tests detection throughput. It does not exercise
 live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
 ## Windows results
+
+- **Phase 5B.4 D3D11 GPU swapchain, child-audio tree, NVDA consent picker and fixture memory audit:**
+  See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
+  (`3840×2160`, `DPI 240`) + RTX 4070 Ti + NVDA `2026.3` report and verbatim
+  snapshots. Summary: all automated checks (`12` JPEG + `4` malformed, `260` VAD
+  blocks, all `13` C# suites including `ConsentTests`) and Release x64 build
+  passed (`0` warnings/errors). Traced the Phase 5B.3 30-minute fixture memory
+  growth (`17.5→59.0 MiB`) to the validation harness polling WinForms UIA
+  `FindAll('Descendants', Button)` every second (`+7.01 MiB` per `300` calls),
+  and removed `counter` `AutoSize` relayout churn and font leaks (re-verified
+  flat: `21.18→21.17 MiB` moving, `24.3→24.3 MiB` frozen with NVDA active). The
+  synthetic 60 fps D3D11 DXGI `FLIP_DISCARD` target passed windowed (`1100×700`)
+  and 4K borderless fullscreen (`3840×2160`) bursts (`1908 / 2336 ms`), 30 s
+  borderless and 120 s windowed stillness (`53/53` probes, `0` rejected
+  timestamps, `0/12` misses, GPU `21%→3%`), and `Alt+M`/`Alt+H`/close stops.
+  Multi-process `--child-audio` (`--audio-child`) captured 440 Hz tone while
+  rejecting `ORCHID` 880 Hz, recorded `No audio above floor. 960000 frames, peak
+  1, 0 samples at or above 8.` during 20 s NVDA and HoyoVoice isolation, drove
+  Silero VAD to `peak 1.000` (`30.7/s`) on child SAPI speech, and left `0`
+  orphans even on GPU+child-audio `Alt+H` hangs. The keyboard-only `Alt+K` NVDA
+  consent picker rejected decoy, display, closed-handle, and mismatched-PID
+  entries with spoken feedback, cancelled cleanly on `Esc`, and launched the
+  D3D11 GPU target on confirm with `0` NVDA watchdog freezes. Phase 5B.1
+  cooperative regression passed (`610 ms` recovery). Phase 5A hold remains in
+  effect.
 
 - **Phase 5B.3 rapid changes and 30-minute stability (at `88c2bfb` + `PixelGate` fix):**
   See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2

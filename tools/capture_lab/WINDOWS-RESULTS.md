@@ -1,3 +1,180 @@
+# Phase 5B.4 Windows 11 Lab Results (D3D11 GPU swapchain, child-audio tree, NVDA consent UI & fixture memory audit)
+
+Runs completed on `2026-12-23T20:43-08:00` through `2026-12-23T21:03-08:00`
+(`2026-12-24T04:43Z`–`2026-12-24T05:03Z`). All games and the production HoyoVoice
+reader remained closed throughout. The
+[Phase 5A hold](../../plans/SINGLE-PC-ASSESSMENT.md) remains in effect; no result
+here establishes publisher approval, anti-cheat compatibility, or HDMI regression
+status.
+
+## Assessment — Phase 5B.4
+
+**All four remaining safe synthetic capture-lab objectives passed on Windows 11 x64 + RTX 4070 Ti + NVDA 2026.3**
+with `0` build warnings/errors, `0` rejected timestamps across every run, `0`
+marker misses, `0` NVDA watchdog freezes, and `0` orphan processes (including
+`--audio-child` subprocesses on hung-UI termination).
+
+1. **Fixture memory growth root cause & hygiene fix:** Isolated diagnostics
+   proved the linear `17.5 → 59.0 MiB` fixture growth observed in the Phase 5B.3
+   30-minute soak was caused by the PowerShell validation harness calling
+   WinForms UIA `FindAll('Descendants', Button)` once per second (`+7.01 MiB` per
+   `300` calls), not by a leak in `CaptureLab.exe`, WGC, WASAPI, or NVDA. Without
+   harness UIA polling, the fixture stayed flat even with NVDA and 3 s WGC probes
+   active (`19.50 → 19.45 MiB`). Also removed `AutoSize` relayout churn on the
+   independent fixture's `counter` label and disposed heading `Font` instances in
+   [LabTarget.cs](LabTarget.cs) and [Program.cs](Program.cs).
+2. **Synthetic D3D11 / DXGI flip-model (`FLIP_DISCARD`) 60 fps GPU target**
+   ([GpuTargetWindow.cs](GpuTargetWindow.cs)): Verified WGC + `PixelGate` +
+   secondary probes + `ReadingQueue` + WASAPI on a real hardware D3D11/DXGI
+   60 fps swapchain in both **windowed (`1100×700`)** and **4K borderless
+   fullscreen (`3840×2160`, `Alt+W`)** modes. All `53 / 53` secondary probes
+   returned fresh compositor timestamps (`Rejected timestamps: primary 0, probes 0`)
+   across 30 s 4K borderless and 120 s windowed stillness; OCR stayed idle while
+   VAD held `31.3/s`; both windowed (`1908 ms`) and 4K borderless (`2336 ms`)
+   rapid `Alt+B` bursts and stillness recoveries (`3078 ms` / `2091 ms`) passed
+   with `0 / 12` misses and exact-once NVDA speech; `Alt+M`, `Alt+H` (`2101 ms`)
+   and window close (`547 ms`) stopped cleanly with `0` orphans.
+3. **Multi-process child-audio tree (`--child-audio` / `--audio-child`)**
+   ([AudioChild.cs](AudioChild.cs)): With the target window itself emitting zero
+   audio and a separate child process (`PID 34592` under fixture `PID 27216`)
+   playing audio, WASAPI `IncludeTargetProcessTree` captured the child's 440 Hz
+   tone while rejecting `ORCHID` 880 Hz, recorded **`No audio above floor. 960000
+   frames, peak 1, 0 samples at or above 8.`** during both 20 s NVDA and 20 s
+   HoyoVoice `speech_probe.py` isolation trials, drove Silero VAD to `peak 1.000`
+   (`30.7/s`) on child-process SAPI speech, and left `0 / 0 / 0` orphans even
+   when a combined D3D11 GPU + child-audio fixture was hung via `Alt+H` (`1945 ms`).
+4. **NVDA-accessible target selection & consent prototype (`Alt+K`)**
+   ([TargetConsent.cs](TargetConsent.cs), [ConsentDialog.cs](ConsentDialog.cs),
+   [ConsentTests.cs](checks/ConsentTests.cs)): Strictly scoped to synthetic lab
+   targets (zero desktop/game enumeration). Verified keyboard-only navigation and
+   NVDA speech: all four negative entries (same-title `ORCHID` decoy, whole-display
+   monitor, closed handle, and reused/mismatched PID) were rejected with immediate
+   NVDA speech while keeping the modal open; `Esc` cancelled cleanly returning
+   focus to `Pick lab target...` (`Target selection cancelled. No capture.`, `0`
+   fixtures); confirming `LANTERN — Synthetic D3D11 GPU swapchain` verified live
+   HWND/PID ownership via `TargetConsent.VerifyLiveOwnership` and started capture
+   cleanly (`0` orphans on `Esc`).
+
+## Environment & Verification Scope (Phase 5B.4)
+
+- **OS / Display / GPU / Tooling:** Windows 11 Pro `26H2` (`10.0.26300.10251`),
+  `3840×2160` at `DPI 240` (`250%`), NVIDIA GeForce RTX 4070 Ti (`32.0.16.2147`),
+  .NET SDK `10.0.405`, NVDA `2026.3` (`2026.3.0.58174`, OneCore `Microsoft David`).
+- **Automated vs human scope:**
+  - *Automated:* All keyboard shortcuts (`Alt+S`, `Alt+K`, `Alt+G`, `Alt+C`,
+    `Alt+I`, `Alt+V`, `Alt+X`, `Alt+E`, `Alt+B`, `Alt+W`, `Alt+H`, `Alt+M`,
+    `Alt+1/2`, `Down`, `Enter`, `Esc`) via OS `SendInput`, process-tree PID
+    parentage via `Win32_Process`, NVDA speech & watchdog verification via
+    `nvda.exe --minimal --debug-logging`, and GPU telemetry via `nvidia-smi`.
+  - *Human / manual observations:* Visual yellow capture-border flicker check and
+    per-trial physical speaker confirmation remain manual checks (retaining the
+    user's earlier human confirmation of hearing the outside-window HoyoVoice
+    playback probe).
+
+## Phase 5B.4 Pass / Fail / Inconclusive Matrix
+
+| Test | Status | Measured Result |
+| --- | --- | --- |
+| Automated checks & Release x64 build | **Pass** | `12` JPEG + `4` malformed, `260` VAD blocks, all `13` C# suites (including `ConsentTests`), `0` build warnings/errors |
+| Fixture memory hygiene (WinForms + NVDA, no harness UIA `FindAll` spam) | **Pass** | Moving (`t=20→40 s`): `21.18 → 21.22 → 21.17 MiB`, handles `434`, GDI `26`, USER `37`; frozen (`10→25 s`): `24.3 → 24.3 MiB` (`delta 0 MiB`); recovered `BEACON`, `0` orphans |
+| D3D11 GPU swapchain — windowed 60 fps + `Alt+B` burst | **Pass** | `LANTERN` → `BEACON` (`1908 ms` external, `1047 ms` OCR), `0` rejected timestamps, `0/7` misses, GPU `21%` moving, exact `1` NVDA speech |
+| D3D11 GPU swapchain — 4K borderless fullscreen (`Alt+W`, `3840×2160`) + `Alt+B` + 30 s static | **Pass** | Burst → `LANTERN` (`2336 ms` external); 30 s static held OCR idle (`7→7`), probes `9→14` (`probes 0` rejected), GPU `3%`, recovered `BEACON` (`3078 ms`), exact `1` NVDA speech each |
+| D3D11 GPU swapchain — restored windowed (`1100×700`) 120 s static | **Pass** | OCR idle (`10→10`), probes `29→47` (cumulative `53/53`, `0` rejected), VAD `31.3/s`, recovered `LANTERN` (`2091 ms`, `Heading changes 4`, `0/12` misses) |
+| D3D11 GPU swapchain failures (`Alt+M` / `Alt+H` / close) | **Pass** | Stopped in `5168 ms` / `2101 ms` / `547 ms`, `0` orphans across all three |
+| Child-audio tree (`--child-audio`) — 440 Hz tone vs `ORCHID` 880 Hz | **Pass** | Active tree `fixture=27216 → audioChild=34592`; `Tone present.` with `ORCHID` playing 880 Hz, `0` rejected timestamps |
+| Child-audio tree — 20 s NVDA & HoyoVoice `speech_probe.py` isolation | **Pass** (capture meter) | Both `No audio above floor. 960000 frames, peak 1, 0 samples at or above 8.`; tone restored cleanly after both trials, `0/0/0` orphans |
+| Child-audio tree — SAPI speech + concurrent OCR + Silero VAD | **Pass** | Active tree `fixture=25312 → audioChild=39648`; `VAD 566 blocks, 30.7/s, mean 1.38 ms, peak 1.000`, `0/16` OCR misses, `0/0/0` orphans |
+| Combined D3D11 GPU + child-audio tree + `Alt+H` hang | **Pass** | Active tree `fixture=36888 → audioChild=38824`; `Stopped. Fixture unavailable.` in `1945 ms`, **`0/0/0` orphans** (both GPU fixture and `--audio-child` terminated) |
+| NVDA consent picker (`Alt+K`) — 4 rejections, `Esc` cancel, GPU confirm | **Pass** | Initial focus on WinForms entry; decoy/display/closed/mismatched-PID all rejected + spoken by NVDA while dialog stayed open; `Esc` cancelled (`focused='Pick lab target...'`, NVDA spoke cancel, `0` fixtures); confirming D3D11 GPU launched and confirmed `LANTERN`, `0` orphans, `0` NVDA watchdog freezes |
+| Phase 5B.1 cooperative regression (`Alt+1` 30 s) | **Pass** | `Capture resumed. BEACON confirmed.` (`Static 30.2 s`, `Recoveries 1`, `Last recovery 610 ms`, `VAD 31.3/s`), `0/0/0` orphans |
+| Visual yellow border flicker & physical speaker audibility | **Inconclusive (manual)** | Requires human visual/auditory inspection; `0` focus steals and `0` NVDA watchdog freezes observed |
+
+## Verbatim Diagnostic Snapshots (Phase 5B.4)
+
+### D3D11 GPU Swapchain — After Windowed + 4K Borderless Bursts & 30 s / 120 s Static Trials
+
+```text
+Independent capture. Marker found. LANTERN.
+Independent mode.
+Monitoring. Tone present.
+Primary frames 286, identical 2, last frame 0 ms ago. Probes 53, differences 0.
+Last recognized LANTERN. Heading changes 4. Last change OCR 954 ms.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 266. Stale replies 5. Age checks 0.
+OCR 11 timed after warmup. Mean 1375, p95 2047, max 2047 ms. Marker misses 0 of 12.
+VAD 6104 blocks, 31.3/s, mean 1.41 ms, max 36.14 ms, peak 0.003.
+Controller 194 s, 39 samples, 0 missed. CPU (one core) mean 14.6%, peak 70.0%.
+Start/peak/latest: private MiB 72.2/557.5/142.7, handles 685/821/803, GDI 29/29/29, USER 56/68/64.
+Target: D3D11 GPU swapchain. Audio: fixture process.
+Isolation idle.
+```
+
+### Multi-Process Child-Audio Tree — 20 s HoyoVoice Isolation & Child SAPI VAD
+
+```text
+Independent capture. Marker found. LANTERN.
+Independent mode.
+Monitoring. Tone absent.
+Primary frames 193, identical 5, last frame 0 ms ago. Probes 0, differences 0.
+Last recognized LANTERN. Heading changes 0.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 103. Stale replies 0. Age checks 0.
+OCR 83 timed after warmup. Mean 1041, p95 1297, max 1516 ms. Marker misses 0 of 84.
+VAD 2916 blocks, 31.2/s, mean 1.41 ms, max 17.58 ms, peak 0.195.
+Controller 90 s, 19 samples, 0 missed. CPU (one core) mean 6.1%, peak 38.2%.
+Start/peak/latest: private MiB 71.8/90.8/84.9, handles 688/807/806, GDI 29/29/29, USER 57/68/66.
+Target: WinForms fixture. Audio: child process tree.
+No audio above floor. 960000 frames, peak 1, 0 samples at or above 8.
+```
+
+```text
+Independent capture. Marker found. LANTERN.
+Independent mode.
+Monitoring. Voice selected.
+Primary frames 38, identical 1, last frame 437 ms ago. Probes 0, differences 0.
+Last recognized LANTERN. Heading changes 0.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 20. Stale replies 0. Age checks 0.
+OCR 15 timed after warmup. Mean 1010, p95 1297, max 1297 ms. Marker misses 0 of 16.
+VAD 566 blocks, 30.7/s, mean 1.38 ms, max 9.72 ms, peak 1.000.
+Controller 15 s, 4 samples, 0 missed. CPU (one core) mean 9.7%, peak 25.0%.
+Start/peak/latest: private MiB 104.6/104.6/85.9, handles 892/892/831, GDI 29/29/29, USER 67/68/68.
+Target: WinForms fixture. Audio: child process tree.
+Isolation idle.
+```
+
+### Accessible NVDA Consent Picker (`Alt+K`) — Confirmed D3D11 GPU Launch
+
+```text
+Independent capture. Marker found. LANTERN.
+Independent mode.
+Monitoring. Tone present.
+Primary frames 76, identical 0, last frame 0 ms ago. Probes 0, differences 0.
+Last recognized LANTERN. Heading changes 0.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 72. Stale replies 0. Age checks 0.
+OCR 2 timed after warmup. Mean 1086, p95 1234, max 1234 ms. Marker misses 0 of 3.
+VAD 165 blocks, 31.3/s, mean 1.02 ms, max 3.46 ms, peak 0.003.
+Controller 5 s, 2 samples, 0 missed. CPU (one core) mean 55.6%, peak 55.6%.
+Start/peak/latest: private MiB 81.3/109.6/109.6, handles 691/811/811, GDI 30/30/30, USER 57/66/66.
+Target: D3D11 GPU swapchain. Audio: fixture process.
+Isolation idle.
+```
+
+## Remaining Limitations (Unchanged)
+
+1. **P0 / S0 — Phase 5A publisher & anti-cheat policy hold:** No game integration,
+   live game testing, or anti-cheat experimentation may occur until written
+   guidance from HoYoverse clarifies permitted scope.
+2. **Shared Windows compositor:** Secondary WGC probes share Windows DWM with the
+   primary session and cannot rule out a compositor-wide freeze.
+3. **Production backend & HDMI regression:** All Phase 5B work stays strictly
+   isolated in `tools/capture_lab/`; production capture, live loop consent/pause
+   gating, localhost-only dashboard enforcement, and HDMI regression remain gated
+   on Phase 5A.
+
+---
+
 # Phase 5B.3 Windows 11 Lab Results (commit `88c2bfb` + `PixelGate` DWM VSync lead fix)
 
 Runs completed on `2026-12-20T22:10-08:00` through `2026-12-23T20:00-08:00`

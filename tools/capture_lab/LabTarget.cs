@@ -18,6 +18,8 @@ sealed class LabTarget : IDisposable
 
     readonly Process child;
     public bool Independent { get; }
+    public bool Gpu { get; }
+    public bool ChildAudio { get; }
     long responsiveAt;
     volatile bool probing;
     nint window;
@@ -25,17 +27,22 @@ sealed class LabTarget : IDisposable
     volatile FixturePulse? current;
     public FixturePulse State => current ?? throw new InvalidDataException("Fixture not responding.");
 
-    public LabTarget(bool independent = false)
+    public LabTarget(bool independent = false, bool gpu = false, bool childAudio = false)
     {
-        Independent = independent;
+        Gpu = gpu;
+        ChildAudio = childAudio;
+        Independent = independent || gpu;
         var path = Environment.ProcessPath;
         if (!string.Equals(Path.GetFileName(path), "CaptureLab.exe", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Run CaptureLab.exe directly.");
-        child = Process.Start(new ProcessStartInfo(path!, independent ? "--independent-fixture" : "--fixture")
+        var psi = new ProcessStartInfo(path!)
         {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
             CreateNoWindow = true
-        }) ?? throw new IOException();
+        };
+        psi.ArgumentList.Add(gpu ? "--gpu-fixture" : Independent ? "--independent-fixture" : "--fixture");
+        if (childAudio) psi.ArgumentList.Add("--child-audio");
+        child = Process.Start(psi) ?? throw new IOException();
     }
 
     public async Task Ready(CancellationToken token)
@@ -47,6 +54,19 @@ sealed class LabTarget : IDisposable
         if (reply?.Split(' ') is not [var echoed, var handle] || echoed != nonce ||
             !nint.TryParse(handle, out window))
             throw new InvalidDataException("Fixture handshake failed.");
+        var candidate = new ConsentCandidate(
+            Id: Gpu ? "lab-d3d11-gpu" : "lab-winforms",
+            DisplayLabel: Gpu ? "Synthetic D3D11 GPU swapchain" : "Synthetic WinForms window",
+            WindowTitle: "HoyoVoice capture lab",
+            ScopeSummary: "Verified self-launched synthetic lab target.",
+            Kind: CandidateKind.SyntheticWindow,
+            ExpectedPid: (uint)child.Id,
+            WindowHandle: window,
+            IndependentMode: Independent,
+            GpuSwapchain: Gpu);
+        var ownership = TargetConsent.VerifyLiveOwnership(candidate, ProbeOwnership);
+        if (!ownership.Allowed)
+            throw new InvalidDataException(ownership.Message);
         if (Independent)
         {
             // The private pipe supplies identity only. Do not consume any
@@ -85,6 +105,14 @@ sealed class LabTarget : IDisposable
     bool OwnedWindow(int expected) => window != 0 &&
         GetWindowThreadProcessId(window, out var pid) != 0 &&
         pid == expected && !IsIconic(window);
+
+    OwnershipProbe ProbeOwnership(nint hwnd)
+    {
+        if (hwnd == 0 || child.HasExited) return new(false, 0, false, false);
+        uint thread = GetWindowThreadProcessId(hwnd, out uint pid);
+        if (thread == 0) return new(false, 0, false, false);
+        return new(true, pid, IsIconic(hwnd), pid == (uint)child.Id);
+    }
 
     bool Responds(int pid)
     {
@@ -131,7 +159,7 @@ sealed class LabTarget : IDisposable
         {
             try { child.StandardInput.Close(); }
             catch (IOException) { /* The fixture already closed its end. */ }
-            if (!child.WaitForExit(300)) child.Kill();
+            if (!child.WaitForExit(300)) child.Kill(entireProcessTree: true);
         }
         finally { child.Dispose(); }
     }
@@ -140,12 +168,15 @@ sealed class LabTarget : IDisposable
 sealed class TargetWindow : Form
 {
     const string Phrase = "Follow the river to the village.";
+    readonly bool useChildAudio;
     readonly SoundPlayer tone = new();
     readonly System.Windows.Forms.Timer clock = new() { Interval = 500 };
+    readonly Font markerFont = new("Segoe UI", 32);
     readonly Label counter = new() { AutoSize = true };
-    readonly Label marker = new() { AutoSize = true, Font = new Font("Segoe UI", 32), Text = "LANTERN" };
+    readonly Label marker;
     readonly CheckBox freeze = new() { AutoSize = true, Text = "&Freeze counter" };
     readonly FlowLayoutPanel durations = new() { AutoSize = true };
+    AudioChildHost? audioChild;
     StreamWriter? pipe;
     bool suppressHeartbeat;
     long generation, changedAt = Environment.TickCount64, resumeAt;
@@ -154,8 +185,10 @@ sealed class TargetWindow : Form
 
     protected override bool ShowWithoutActivation => true;
 
-    public TargetWindow(bool independent = false)
+    public TargetWindow(bool independent = false, bool childAudio = false)
     {
+        useChildAudio = childAudio;
+        marker = new() { AutoSize = true, Font = markerFont, Text = "LANTERN" };
         suppressHeartbeat = independent;
         Text = "HoyoVoice capture lab";
         ClientSize = new Size(680, independent ? 420 : 320);
@@ -270,7 +303,11 @@ sealed class TargetWindow : Form
         Controls.Add(panel);
         if (independent)
         {
-            // Keep ordinary counter motion away from the heading during resize.
+            // Keep ordinary counter motion away from the heading during resize,
+            // and avoid AutoSize relayout churn on every 500 ms tick.
+            counter.AutoSize = false;
+            counter.Height = TextRenderer.MeasureText("Frame 999999", Font).Height + 8;
+            counter.TextAlign = ContentAlignment.MiddleLeft;
             counter.Dock = DockStyle.Bottom;
             counter.Padding = new Padding(16, 0, 0, 4);
             Controls.Add(counter);
@@ -294,9 +331,18 @@ sealed class TargetWindow : Form
         FormClosed += (_, _) =>
         {
             clock.Dispose();
+            audioChild?.Dispose();
+            audioChild = null;
             tone.Stop();
             tone.Stream?.Dispose();
             tone.Dispose();
+            if (voice is not null)
+            {
+                try { voice.Speak("", 3); }
+                catch { }
+                voice = null;
+            }
+            markerFont.Dispose();
         };
     }
 
@@ -315,12 +361,19 @@ sealed class TargetWindow : Form
         {
             var nonce = await Task.Run(() => input.ReadLine()).WaitAsync(TimeSpan.FromSeconds(10));
             if (IsDisposed || !Guid.TryParseExact(nonce, "N", out _)) return;
+            if (useChildAudio) audioChild = new AudioChildHost();
             output.WriteLine($"{nonce} {Handle}");
             pipe = output;
             SendBeat();
             clock.Start();
             while (await Task.Run(() => input.ReadLine()) is { } mode && !IsDisposed)
             {
+                if (mode is not ("mute" or "tone" or "speech")) return;
+                if (audioChild != null)
+                {
+                    audioChild.SetMode(mode);
+                    continue;
+                }
                 tone.Stop();
                 tone.Stream?.Dispose();
                 if (voice is not null)
@@ -333,12 +386,11 @@ sealed class TargetWindow : Form
                     voice = Activator.CreateInstance(Type.GetTypeFromProgID("SAPI.SpVoice", true)!)!;
                     voice.Speak(Phrase, 1);
                 }
-                else if (mode is "mute" or "tone")
+                else
                 {
                     tone.Stream = Signals.Wave(mode == "mute" ? 0 : Signals.Target);
                     tone.PlayLooping();
                 }
-                else return;
             }
         }
         catch { /* A broken controller pipe or unavailable audio ends the fixture. */ }

@@ -97,6 +97,14 @@ and recovered all three headings. Phase 5B.3 validated rapid heading bursts, pen
 full 30-minute independent stability trial on Windows (six transitions ending on
 LANTERN, zero rejected timestamps across 815 primary frames and 461 probes, zero
 marker misses and zero orphan processes after accounting for DWM VBlank lead).
+Phase 5B.4 extended the synthetic lab with a 60 fps D3D11 DXGI flip-model GPU
+target (passing windowed and 4K borderless fullscreen bursts and 30 s / 120 s
+static probing with 53/53 fresh probes and zero rejected timestamps), a
+multi-process `--child-audio` tree mode (proving WASAPI process-tree loopback
+for child-process tone and SAPI speech with zero NVDA/HoyoVoice leakage and
+zero orphans on hung-UI teardown), and a keyboard-only NVDA-accessible lab
+consent prototype rejecting same-title decoys, whole displays, closed handles
+and mismatched PIDs.
 Both sessions share the compositor, so matching images cannot rule out a shared
 freeze.
 Use a sample window only. No fallback

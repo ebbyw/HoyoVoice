@@ -9,21 +9,38 @@ sealed class Fixture : Form
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        if (args.Length == 0 || args is ["--decoy" or "--independent"])
-            Application.Run(new Fixture(args is ["--decoy"], args is ["--independent"]));
-        else if (args is ["--fixture" or "--independent-fixture"] &&
+        if (args is ["--audio-child"] && Console.IsInputRedirected && Console.IsOutputRedirected)
+            AudioChildRunner.Run();
+        else if (args.Length is 1 or 2 &&
+            args[0] is "--fixture" or "--independent-fixture" or "--gpu-fixture" &&
+            (args.Length == 1 || args[1] == "--child-audio") &&
             Console.IsInputRedirected && Console.IsOutputRedirected)
-            Application.Run(new TargetWindow(args[0] == "--independent-fixture"));
+        {
+            bool childAudio = args.Length == 2;
+            if (args[0] == "--gpu-fixture") Application.Run(new GpuTargetWindow(childAudio));
+            else Application.Run(new TargetWindow(args[0] == "--independent-fixture", childAudio));
+        }
+        else if (args is ["--decoy"])
+            Application.Run(new Fixture(decoy: true, independentMode: false, gpuMode: false, childAudioMode: false));
+        else if (args.All(a => a is "--independent" or "--gpu" or "--child-audio"))
+            Application.Run(new Fixture(decoy: false,
+                independentMode: args.Contains("--independent") || args.Contains("--gpu"),
+                gpuMode: args.Contains("--gpu"),
+                childAudioMode: args.Contains("--child-audio")));
         else
-            MessageBox.Show("Use --independent or --decoy.");
+            MessageBox.Show("Use --independent, --gpu, --child-audio or --decoy.");
     }
 
+    readonly Font headingFont = new("Segoe UI", 32);
     readonly Button start = new() { Text = "&Start separate fixture and capture", AutoSize = true };
+    readonly Button pickTarget = new() { Text = "Pic&k lab target...", AutoSize = true };
     readonly Button stop = new() { Text = "S&top capture", AutoSize = true, Enabled = false };
     readonly CheckBox mute = new() { Text = "Silent fi&xture", AutoSize = true };
     readonly CheckBox speech = new() { Text = "&Voice fixture (SAPI)", AutoSize = true };
     readonly CheckBox benchmark = new() { Text = "Run voice &detection alongside OCR", AutoSize = true, Checked = true };
     readonly CheckBox independent = new() { Text = "&Independent window (no scene signals)", AutoSize = true };
+    readonly CheckBox gpu = new() { Text = "&GPU swapchain fixture (D3D11)", AutoSize = true };
+    readonly CheckBox childAudio = new() { Text = "&Child audio process", AutoSize = true };
     readonly Button drop = new() { Text = "Si&mulate frame loss", AutoSize = true, Enabled = false };
     bool dropFrames;
     readonly Label isolation = new() { AutoSize = true };
@@ -43,26 +60,54 @@ sealed class Fixture : Form
     bool closing;
     string reason = "";
 
-    Fixture(bool decoy, bool independentMode)
+    Fixture(bool decoy, bool independentMode, bool gpuMode, bool childAudioMode)
     {
         this.decoy = decoy;
-        independent.Checked = independentMode;
+        independent.Checked = independentMode || gpuMode;
+        gpu.Checked = gpuMode;
+        childAudio.Checked = childAudioMode;
         Text = decoy ? "HoyoVoice capture lab" : "HoyoVoice capture controller";
-        ClientSize = new Size(720, decoy ? 320 : 650);
+        ClientSize = new Size(720, decoy ? 320 : 760);
         MinimumSize = new Size(600, 340);
         var panel = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16),
             FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true };
         Controls.Add(panel);
-        panel.Controls.Add(new Label { AutoSize = true, Font = new Font("Segoe UI", 32),
+        panel.Controls.Add(new Label { AutoSize = true, Font = headingFont,
             Text = decoy ? "ORCHID" : "Controller" });
-        panel.Controls.AddRange([start, stop, mute]);
-        if (!decoy)
+        if (decoy)
+            panel.Controls.AddRange([start, stop, mute]);
+        else
         {
             mute.Enabled = false;
-            panel.Controls.AddRange([speech, benchmark, independent]);
+            panel.Controls.AddRange([start, pickTarget, stop, mute, speech, benchmark, independent, gpu, childAudio]);
         }
         panel.Controls.AddRange([status, metrics]);
         if (!decoy) panel.Controls.AddRange([isolation, snapshot, results, drop]);
+        gpu.CheckedChanged += (_, _) =>
+        {
+            if (gpu.Checked && !independent.Checked) independent.Checked = true;
+        };
+        independent.CheckedChanged += (_, _) =>
+        {
+            if (!independent.Checked && gpu.Checked) gpu.Checked = false;
+        };
+        pickTarget.Click += async (_, _) =>
+        {
+            if (run != null) return;
+            using var dlg = new ConsentDialog(gpu.Checked);
+            if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Approved is ConsentCandidate approved)
+            {
+                independent.Checked = approved.IndependentMode;
+                gpu.Checked = approved.GpuSwapchain;
+                status.Text = $"Consent confirmed. {approved.DisplayLabel}";
+                await Run();
+            }
+            else
+            {
+                status.Text = "Target selection cancelled. No capture.";
+                pickTarget.Focus();
+            }
+        };
         drop.Click += (_, _) =>
         {
             dropFrames = true;
@@ -111,7 +156,11 @@ sealed class Fixture : Form
         {
             if (WindowState == FormWindowState.Minimized) Stop("Window minimized.");
         };
-        FormClosed += (_, _) => player.Dispose();
+        FormClosed += (_, _) =>
+        {
+            player.Dispose();
+            headingFont.Dispose();
+        };
     }
 
     string Report() => string.Join(Environment.NewLine, status.Text, summary,
@@ -157,7 +206,7 @@ sealed class Fixture : Form
         run = lifetime;
         var token = lifetime.Token;
         reason = "Stopped.";
-        independent.Enabled = benchmark.Enabled = false;
+        independent.Enabled = gpu.Enabled = childAudio.Enabled = benchmark.Enabled = pickTarget.Enabled = false;
         summary = results.Text = isolation.Text = "";
         stop.Enabled = true;
         stop.Focus();
@@ -180,8 +229,8 @@ sealed class Fixture : Form
                 status.Text = "Loading Silero voice detection.";
                 await vad.Ready(token).WaitAsync(TimeSpan.FromSeconds(45), token);
             }
-            status.Text = "Opening separate fixture.";
-            using var fixture = new LabTarget(independent.Checked);
+            status.Text = gpu.Checked ? "Opening separate D3D11 GPU fixture." : "Opening separate fixture.";
+            using var fixture = new LabTarget(independent.Checked, gpu.Checked, childAudio.Checked);
             await fixture.Ready(token);
             status.Text = "Starting audio.";
             var pending = new WasapiRecorderBuilder()
@@ -251,7 +300,7 @@ sealed class Fixture : Form
             metrics.Text = "";
             status.Text = reason;
             results.Text = Report();
-            independent.Enabled = benchmark.Enabled = true;
+            independent.Enabled = gpu.Enabled = childAudio.Enabled = benchmark.Enabled = pickTarget.Enabled = true;
             start.Enabled = true;
             if (!closing) start.Focus();
             stop.Enabled = false;
@@ -294,8 +343,11 @@ sealed class Fixture : Form
             string source = VoiceActive ? "Voice selected" :
                 audio.HeardTarget ? "Tone present" : "Tone absent";
             metrics.Text = $"{scene.State(now)}. {source}.";
+            string targetKind = target?.Gpu == true ? "D3D11 GPU swapchain" : "WinForms fixture";
+            string audioTree = target?.ChildAudio == true ? "child process tree" : "fixture process";
             summary = string.Join(Environment.NewLine, "Independent mode.", metrics.Text, scene.Summary(now), feed.Diagnostics,
-                queue.Summary, stats.ToString(), vad?.Summary ?? "Voice detection disabled.", soak.Summary);
+                queue.Summary, stats.ToString(), vad?.Summary ?? "Voice detection disabled.", soak.Summary,
+                $"Target: {targetKind}. Audio: {audioTree}.");
         }
 
         async Task PollPrimary(bool allowForce)
@@ -415,10 +467,12 @@ sealed class Fixture : Form
             metrics.Text = $"{reading} {source}.";
             long duration = scene.Frozen ? Environment.TickCount64 - frozenAt : idleMs;
             string recovery = scene.RecoveryMs is long ms ? $" Last recovery {ms} ms." : "";
+            string audioTree = fixture.ChildAudio ? "child process tree" : "fixture process";
             summary = string.Join(Environment.NewLine, metrics.Text, stats.ToString(),
                 $"Static {duration / 1000.0:F1} s, {idleFrames} frames drained. Recoveries {scene.Recoveries}.{recovery} " +
                 $"Discarded OCR replies {scene.Discarded}.",
-                vad?.Summary ?? "Voice detection disabled.");
+                vad?.Summary ?? "Voice detection disabled.",
+                $"Target: WinForms fixture. Audio: {audioTree}.");
         }
 
         while (true)

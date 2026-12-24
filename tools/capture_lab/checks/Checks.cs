@@ -121,3 +121,4 @@ IndependentTests.Run();
 
 HardeningTests.Run();
 SoakTests.Run();
+ConsentTests.Run();
