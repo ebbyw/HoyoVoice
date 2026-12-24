@@ -6,7 +6,7 @@ readonly record struct Sample(FrameKind Kind, byte[]? Jpeg = null,
 {
     public bool IsCurrent(long currentRevision, TimeSpan now, TimeSpan maxAge) =>
         Kind == FrameKind.Fresh && Jpeg != null && HeadingRevision == currentRevision &&
-        CapturedAt <= now && now - CapturedAt <= maxAge;
+        CapturedAt - now <= PixelGate.MaxFutureLead && now - CapturedAt <= maxAge;
 }
 
 // Keep only the digest between polls. A single changed glyph anywhere in
@@ -25,8 +25,13 @@ sealed class PixelGate
     int width, height;
 
     // Both SystemRelativeTime and Stopwatch use the Windows performance counter.
+    // DWM stamps SystemRelativeTime to the target compositor VBlank, which can
+    // lead Stopwatch.GetElapsedTime(0) by up to one display refresh (~16.7 ms
+    // at 60 Hz, ~33 ms at 30 Hz). Keep the strict 1 s staleness ceiling intact.
+    public static readonly TimeSpan MaxFutureLead = TimeSpan.FromMilliseconds(50);
+
     public static bool Recent(TimeSpan captured, TimeSpan now) =>
-        captured <= now && now - captured <= TimeSpan.FromSeconds(1);
+        captured - now <= MaxFutureLead && now - captured <= TimeSpan.FromSeconds(1);
 
     public FrameKind Compare(int w, int h, ReadOnlySpan<byte> bgra, bool force = false, bool remember = true, uint dpi = 96)
     {

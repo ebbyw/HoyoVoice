@@ -5,7 +5,8 @@ static class PixelGateTests
         var now = TimeSpan.FromSeconds(4);
         if (!PixelGate.Recent(now - TimeSpan.FromSeconds(1), now) ||
             PixelGate.Recent(now - TimeSpan.FromMilliseconds(1001), now) ||
-            PixelGate.Recent(now + TimeSpan.FromTicks(1), now))
+            !PixelGate.Recent(now + PixelGate.MaxFutureLead, now) ||
+            PixelGate.Recent(now + PixelGate.MaxFutureLead + TimeSpan.FromTicks(1), now))
             throw new Exception("Capture age check failed");
         var gate = new PixelGate();
         byte[] pixels = new byte[24];
@@ -32,7 +33,7 @@ static class PixelGateTests
             throw new Exception("Truncated BGRA accepted");
         }
         catch (InvalidDataException) { }
-        foreach (uint dpi in new uint[] { 96, 120, 192 })
+        foreach (uint dpi in new uint[] { 96, 120, 192, 240 })
         {
             var revisions = new PixelGate();
             byte[] window = new byte[16 * 1080 * 4];
@@ -45,7 +46,8 @@ static class PixelGateTests
             var age = TimeSpan.FromSeconds(1);
             if (!queued.IsCurrent(revisions.HeadingRevision, now + age, age) ||
                 queued.IsCurrent(id, now + age + TimeSpan.FromTicks(1), age) ||
-                queued.IsCurrent(id, now - age, age))
+                !queued.IsCurrent(id, now - PixelGate.MaxFutureLead, age) ||
+                queued.IsCurrent(id, now - PixelGate.MaxFutureLead - TimeSpan.FromTicks(1), age))
                 throw new Exception("Counter or sample age check failed");
             int glyph = (int)(16 * 4 * 75 * dpi / 96);
             window[glyph]++;

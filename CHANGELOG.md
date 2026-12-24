@@ -22,7 +22,12 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   without those reports. All 144 probes returned fresh timestamps on Windows.
   A rapid-change test now checks whether slow OCR reports an obsolete heading.
   A 30-minute trial tracks controller resource use across six cycles of motion
-  and stillness. The live reader still requires a capture card.
+  and stillness. On Windows 11, after allowing up to 50 ms of forward DWM
+  VBlank timestamp lead while keeping the one-second staleness limit intact,
+  the full 30-minute run completed all six transitions ending on LANTERN with
+  zero rejected timestamps across 815 primary frames and 461 probes, zero
+  marker misses across 342 OCR samples, steady 31.3 blocks/s VAD and zero
+  orphan processes. The live reader still requires a capture card.
 
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.

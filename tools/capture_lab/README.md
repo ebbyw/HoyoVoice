@@ -273,6 +273,29 @@ live dialogue decisions, HDMI regression, game compatibility or ban risk.
 
 ## Windows results
 
+- **Phase 5B.3 rapid changes and 30-minute stability (at `88c2bfb` + `PixelGate` fix):**
+  See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
+  (`DPI 240`) + RTX 4070 Ti + NVDA `2026.3` report and verbatim snapshots. Summary:
+  automated checks (`12` JPEG + `4` malformed, `260` VAD blocks, all `12` C#
+  suites) and Release x64 build passed (`0` warnings/errors). An initial 30-minute
+  soak aborted at `t = 1.12 m` after `29` primary frames were rejected because
+  Windows DWM timestamps `SystemRelativeTime` on its upcoming 60 Hz VBlank grid
+  (measured up to `11.053 ms` ahead of `Stopwatch.GetElapsedTime(0)`). Adding a
+  bounded `50 ms` `PixelGate.MaxFutureLead` allowance (preserving the `1.0 s`
+  staleness limit) reduced rejected timestamps to **`0`** across every run:
+  the full **30-minute `Alt+N` soak (`1813 s`, `356` samples, `0` missed)** passed
+  with exact `6` heading changes ending on `LANTERN`, `0 / 342` marker misses,
+  `56,685` VAD blocks (`31.3/s`), `461` probes (`0` rejected), `0` focus steals,
+  `0` NVDA watchdog freezes, flat Controller handles/GDI/USER (`795→805`, `29`,
+  `62`, `private 87.4→99.0 MiB` plateauing at 25–30 m), flat `marker.py`/`lab_vad.py`
+  memory and `0` orphan processes; all `6` rapid `Alt+B` bursts (`1359–2112 ms`
+  external, `111` replaced, `4` stale replies discarded, `1` NVDA announcement
+  each), resize-during-burst, pending-OCR `Esc`/close/minimize/`Alt+H`, real
+  keyboard `Alt+M` with Zen Browser running, Phase 5B.2 (`30/120/300 s`, `144`
+  probes, `0` rejected), Phase 5B.1 cooperative (`2437 ms` recovery, `Alt+H`
+  `2979 ms`), 20 s NVDA/Kokoro isolation (`No audio above floor. 960000 frames`)
+  and SAPI OCR+VAD (`987 ms` mean, `30.6/s` VAD, `peak 1.000`) all passed.
+
 - **Phase 5B.2 independent window without scene signals (at `07a635f` + fixes):**
   See [WINDOWS-RESULTS.md](WINDOWS-RESULTS.md) for the full Windows 11 Pro 26H2
   + RTX 4070 Ti + NVDA `2026.3` report and verbatim snapshots. Summary:

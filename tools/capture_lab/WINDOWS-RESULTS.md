@@ -1,3 +1,259 @@
+# Phase 5B.3 Windows 11 Lab Results (commit `88c2bfb` + `PixelGate` DWM VSync lead fix)
+
+Runs completed on `2026-12-20T22:10-08:00` through `2026-12-23T20:00-08:00`
+(`2026-12-21T06:10Z`–`2026-12-24T04:00Z`). All games and the production HoyoVoice
+reader remained closed throughout. The
+[Phase 5A hold](../../plans/SINGLE-PC-ASSESSMENT.md) remains in effect; no result
+here establishes publisher approval, anti-cheat compatibility, or HDMI regression
+status.
+
+## Assessment — Phase 5B.3
+
+**Ready to close Phase 5B.3 within the synthetic capture lab scope** (with one
+bug found, root-caused to Windows DWM VBlank timestamp lead, fixed in
+[PixelGate.cs](PixelGate.cs) + [PixelGateTests.cs](checks/PixelGateTests.cs), and
+re-verified across the full 30-minute soak, rapid bursts, failures, and all
+Phase 5B.2 / 5B.1 / speech-isolation regressions; visual border-flicker and
+subjective speaker confirmation remain manual checks).
+
+- **Bug discovered & fixed:** On unmodified `88c2bfb`, the 30-minute `Alt+N` soak
+  aborted at `t = 1.12 m` with `Stopped. Window changed without a matching primary
+  update.` after `29` primary frames were rejected (`Primary outside age window 29`).
+  An isolated WGC timestamp probe proved `0 / 30` frames were >1 s old while
+  `5 / 30` (`16.7%`) arrived stamped `-1.1` to `-11.053 ms` ahead of
+  `Stopwatch.GetElapsedTime(0)` on DWM's 60 Hz (`16.667 ms`) VBlank grid. Adding
+  `PixelGate.MaxFutureLead = 50 ms` (keeping the strict `1.0 s` staleness limit
+  intact and rejecting timestamps >50 ms ahead) reduced `Primary outside age window`
+  to **`0`** across the entire 30-minute soak (`815` primary frames, `461` probes),
+  all 6 rapid bursts, the 8-minute Phase 5B.2 static suite, and all isolation/VAD runs.
+- **Full 30-minute soak (`Alt+N`, `1813 s`, `356` samples, `0` missed):** Passed
+  with exact `6` heading changes ending on `LANTERN`, `0 / 342` marker misses,
+  `56,685` VAD blocks at `31.3/s` (`mean 1.20 ms`, `max 17.56 ms`), `461` probes
+  with `0` rejected timestamps, `0` focus steals, `0` NVDA watchdog freezes, `0`
+  orphan processes, and clean restart reset.
+- **Resource note:** Controller (`handles 795→805`, `GDI 29→29`, `USER 62→62`,
+  `private 87.4→99.0 MiB` plateauing at 25–30 min, `CPU 9.4%` of one core),
+  `marker.py` (`830.3↔959.7→830.7 MiB`), `lab_vad.py` (`791.1→791.1 MiB`), and
+  GPU VRAM (`3532–3604 MiB`) showed no leak. The synthetic `--independent-fixture`
+  process grew linearly (`17.5→59.0 MiB`, `~+5.5 MiB` per 5-min cycle, flat handles
+  `500–504`); this is inside the synthetic WinForms test target only, not the
+  capture controller or workers.
+
+## Environment & Verification Scope
+
+- **OS:** Microsoft Windows 11 Pro `26H2` (`10.0.26300.10251`)
+- **Display DPI:** `240` (`250%` Windows scaling)
+- **GPU:** NVIDIA GeForce RTX 4070 Ti (driver `32.0.16.2147`, NVIDIA App overlay active)
+- **.NET SDK:** `10.0.405`
+- **NVDA:** `2026.3` (`2026.3.0.58174`, AMD64, OneCore `Microsoft David`)
+- **Zen Browser:** Running (`zen.exe` active during `Alt+M` verification)
+- **Automated vs human scope:**
+  - *Automated:* Keyboard inputs (`Alt+S`, `Alt+B`, `Alt+N`, `Alt+E`, `Ctrl+C`,
+    `Alt+F`, `Alt+H`, `Alt+M`, `Alt+X`, `Alt+1/2/3`, `Tab`, `Esc`, `NVDA+B`) via
+    OS `SendInput`, external post-burst and post-stillness recovery timing via
+    30–50 ms UIA polling, NVDA speech verification via `nvda.exe --minimal
+    --debug-logging`, and per-process CPU/memory/handle/GDI/USER/GPU telemetry via
+    `Get-Process`, `GetGuiResources`, and `nvidia-smi`.
+  - *Human / manual observations:* Visual confirmation of whether secondary WGC
+    probes produce yellow capture-border flicker and per-trial audible speaker
+    confirmation remain manual checks. Earlier testing already recorded human
+    confirmation of hearing the outside-capture-window HoyoVoice playback line on
+    the speakers; the isolation numbers below measure capture-stream leakage only
+    (independently of speaker audibility).
+
+## Pass / Fail / Inconclusive Matrix
+
+| Test | Status | Measured Result |
+| --- | --- | --- |
+| Automated checks & Release build (`run.py --independent`) | **Pass** | `12` JPEG + `4` malformed, `260` VAD blocks, all `12` C# suites (including `HardeningTests`, `SoakTests`, and updated `PixelGateTests` at `240` DPI), `0` build warnings/errors |
+| Rapid bursts (`Alt+B` ×6, incl. during active OCR & after `Alt+F` ×2) | **Pass** (re-verified post-fix) | Before fix: `rej=(14,0,aged=14)`; after fix: **`rej=(0,0,aged=0)`** across all 6 bursts, `extMs` `1359–2112 ms`, `111` replaced, `4` stale replies discarded, exact `1` NVDA announcement per burst, `0` duplicates/misses |
+| Full 30-minute soak (`Alt+N`, `1813 s`) | **Pass** (fixed & re-run) | Before fix: aborted at `t=1.12 m` (`Primary outside age window 29`); after fix: completed full `30.04 m`, **`0` rejected timestamps** (`815` primary, `461` probes), `6` heading changes ending on `LANTERN`, `0/342` misses, `56,685` VAD blocks (`31.3/s`), `0` focus steals, `0` orphans, clean restart reset |
+| Resize during `Alt+B` burst | **Pass** | Final heading `BEACON` confirmed in `2309 ms`, `1` NVDA announcement, `0` orphans |
+| `Esc` / close / minimize / `Alt+H` during pending OCR | **Pass** | Stopped in `246 / 346 / 169 / 1900 ms`, `0` late marker announcements, `0` orphans |
+| Real keyboard `Alt+M` with Zen Browser running (`ZenRunning=True`) | **Pass** | Foreground kept on Controller (`fgKept=True`), NVDA spoke `Simulating frame loss.`, stopped in `4595 ms` (motion) and `2945 ms` (stillness→resume, `changes=0`), `0` orphans |
+| Restart counter reset & NVDA Tab navigation | **Pass** | `restartReset=True`, clean 6-stop Tab cycle, `ae1Spoke=1 / ae2Spoke=1`, `0` watchdog freezes |
+| Phase 5B.2 static regression (`30 s → 120 s → 300 s`) | **Pass** | **`Rejected timestamps: primary 0, probes 0`**, `144/144` probes, external recoveries `1377 / 1415 / 1581 ms`, `0/24` misses, `0` focus steals |
+| Phase 5B.1 cooperative regression (`Alt+1` 30 s + `Alt+H`) | **Pass** | Recovered `BEACON` in `2437 ms` (`Recoveries 1`, `Discarded 1`); `Alt+H` stopped in `2979 ms`, `0` orphans |
+| 20 s NVDA & HoyoVoice speech isolation (Independent) | **Pass** (capture meter) | Both `No audio above floor. 960000 frames, peak 1, 0 samples at or above 8.` (`Rejected: 0, 0`), pre/post tone verified |
+| Concurrent SAPI OCR + VAD (Independent) | **Pass** | `OCR 32 timed, Mean 987, p95 1281, max 1437 ms`, `0/33` misses, `VAD 1094 blocks, 30.6/s, mean 0.86 ms, peak 1.000`, `0` watchdog freezes |
+| Yellow capture border flicker visual check | **Inconclusive (manual)** | Requires human visual inspection; `0` focus steals and `0` unexpected overlays observed |
+
+## Root Cause & Before / After Evidence — DWM VSync Timestamp Lead
+
+### Before fix (unmodified `88c2bfb`)
+
+1. **Rapid bursts (`lab_5b3_bf_before_fix.json`):** All 6 bursts succeeded, but
+   `Primary outside age window` climbed `7 → 8 → 11 → 12 → 14` in ~2 minutes.
+2. **30-minute soak (`lab_5b3_soak_before_fix.json`):** Aborted at **`t = 1.12 m`**
+   right after the first 1-minute burst settled into stillness:
+
+```text
+Stopped. Window changed without a matching primary update.
+Independent mode.
+Waiting for primary update. Tone present.
+Primary frames 128, identical 2, last frame 4578 ms ago. Probes 3, differences 3.
+Last recognized LANTERN. Heading changes 0.
+Rejected timestamps: primary 29, probes 0. Primary outside age window 29, non-increasing 0.
+Replaced queued frames 63. Stale replies 4. Age checks 2.
+OCR 56 timed after warmup. Mean 1024, p95 1453, max 1906 ms. Marker misses 0 of 57.
+VAD 2317 blocks, 31.2/s, mean 0.90 ms, max 4.77 ms, peak 0.003.
+Controller 74 s, 16 samples, 0 missed. CPU (one core) mean 12.3%, peak 39.4%.
+Start/peak/latest: private MiB 73.5/88.7/82.5, handles 683/808/808, GDI 29/29/29, USER 53/65/63.
+Isolation idle.
+```
+
+3. **Isolated WGC timestamp probe (`WgcClock`, 30 live frames at 50 ms poll):**
+   `seen=30, neg(future)=5 (16.7%), over1s=0, min=-11.053 ms, max=88.255 ms`.
+   Timestamps fell on DWM's 60 Hz VBlank grid (`16.667 ms` intervals), arriving up
+   to `11.053 ms` ahead of `Stopwatch.GetElapsedTime(0)`. Because `PixelGate.Recent`
+   and `Sample.IsCurrent` required `captured <= now` (`0 ms` lead tolerance),
+   ~17–19% of valid primary frames were discarded; when that discarded the final
+   repaint of a burst before stillness, `PixelGate` remained stuck on the previous
+   heading and the next probe falsely diverged.
+
+### Fix & Regression Tests
+
+- **[PixelGate.cs](PixelGate.cs):** Added `PixelGate.MaxFutureLead = TimeSpan.FromMilliseconds(50)`
+  to `PixelGate.Recent` and `Sample.IsCurrent`, allowing up to one display VSync
+  of forward compositor lead while keeping the strict `1.0 s` staleness limit and
+  rejecting future timestamps beyond `50 ms`.
+- **[PixelGateTests.cs](checks/PixelGateTests.cs):** Added boundary tests for
+  `+50 ms` (accepted) and `+50 ms + 1 tick` (rejected) on both `PixelGate.Recent`
+  and `Sample.IsCurrent`, and added `240` DPI to the DPI-scaled heading-band loop.
+
+### After fix
+
+- **Rapid bursts (`Alt+B` ×6):** `Primary outside age window` dropped from `14` → **`0`**!
+- **30-minute soak (`Alt+N`):** Completed full `30.04 m` (`1813 s`) with `Primary outside age window` = **`0`** across `815` primary frames and `461` probes!
+- **Phase 5B.2 (`30 s → 120 s → 300 s`), NVDA/HoyoVoice isolation, SAPI OCR+VAD:** `Rejected timestamps: primary 0, probes 0` on every single run!
+
+## Rapid Heading Bursts (After Fix, `Alt+B` ×6, `DPI=240`)
+
+| Burst | Context | Expected | External From Final Flip | Last Change OCR | Cumulative Changes | Replaced Queued | Stale Replies | Rejected (Pri/Prb/Aged) | NVDA Live Announces |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| #1 | During motion | `BEACON` | `2112 ms` | `1188 ms` | `1` | `27` | `2` | `0 / 0 / 0` | `1` |
+| #2 | From stillness | `LANTERN` | `2020 ms` | `1203 ms` | `2` | `41` | `2` | `0 / 0 / 0` | `1` |
+| #3 | From stillness | `BEACON` | `1359 ms` | `593 ms` | `3` | `56` | `2` | `0 / 0 / 0` | `1` |
+| #4 | From stillness | `LANTERN` | `1692 ms` | `969 ms` | `4` | `70` | `2` | `0 / 0 / 0` | `1` |
+| #5 | From stillness | `BEACON` | `1461 ms` | `781 ms` | `5` | `83` | `2` | `0 / 0 / 0` | `1` |
+| #6 | Active OCR (after `Alt+F` ×2 → `LANTERN`) | `BEACON` | `1613 ms` | `828 ms` | `7` | `111` | `4` | `0 / 0 / 0` | `1` |
+
+## Full 30-Minute Extended Stability Test (`Alt+N`, After Fix)
+
+### 5-Minute Checkpoint Telemetry
+
+| Checkpoint | Heading / Changes | OCR Timed (Mean/p95/Max, Misses) | VAD Blocks / Rate | Probes / Diff / Rej | Ctrl Priv MiB / Handles / GDI / USER | Ctrl CPU (1-core) | Fix Priv MiB / Handles | `marker.py` Priv MiB | `lab_vad.py` Priv MiB | GPU % / VRAM MiB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `0m` baseline | `LANTERN` (`0`) | warming up (`1`) | `135` (`31.3/s`) | `0 / 0 / 0` | `87.4` / `795` / `29` / `62` | warming up | `17.5` / `450` | `830.3` | `791.1` | `3%` / `3604` |
+| `5m` | `BEACON` (`1`) | `58` (`1068/1375/1531`, `0/59`) | `9687` (`31.3/s`) | `76 / 0 / 0` | `91.0` / `798` / `29` / `62` | `10.2%` (pk `33.6%`) | `31.7` / `500` | `851.6` | `791.1` | `4%` / `3565` |
+| `10m` | `LANTERN` (`2`) | `117` (`1027/1344/1531`, `0/118`) | `19104` (`31.3/s`) | `153 / 0 / 0` | `91.2` / `812` / `29` / `63` | `9.7%` (pk `33.6%`) | `37.1` / `504` | `959.7` | `791.1` | `4%` / `3580` |
+| `15m` | `BEACON` (`3`) | `174` (`1025/1328/1531`, `0/175`) | `28499` (`31.3/s`) | `229 / 0 / 0` | `93.9` / `805` / `29` / `62` | `9.5%` (pk `33.6%`) | `42.6` / `504` | `851.6` | `791.1` | `3%` / `3579` |
+| `20m` | `LANTERN` (`4`) | `229` (`1025/1328/1531`, `0/230`) | `37849` (`31.3/s`) | `306 / 0 / 0` | `95.7` / `809` / `29` / `63` | `9.4%` (pk `33.6%`) | `48.5` / `504` | `959.6` | `791.1` | `1%` / `3549` |
+| `25m` | `BEACON` (`5`) | `284` (`1030/1328/1531`, `0/285`) | `47227` (`31.3/s`) | `383 / 0 / 0` | `99.4` / `810` / `29` / `63` | `9.5%` (pk `33.6%`) | `54.5` / `500` | `959.6` | `791.1` | `26%` / `3532` |
+| `30m` complete | `LANTERN` (`6`) | `341` (`1027/1328/1531`, `0/342`) | `56649` (`31.3/s`) | `460 / 1 / 0` | `99.0` / `805` / `29` / `62` | `9.4%` (pk `33.6%`) | `59.0` / `503` | `830.7` | `791.1` | `17%` / `3539` |
+
+*Notes on 30-minute resource trends:*
+- `Controller` handles (`795→805`), GDI (`29`), USER (`62`), CPU (`9.4%`), and
+  private memory (`87.4→99.0 MiB`, flat between `25m` and `30m`), `marker.py`
+  (`830.3↔959.7→830.7 MiB`), `lab_vad.py` (`791.1 MiB` flat, `60.12 s` CPU / `3.3%`
+  of one core), and GPU VRAM (`3532–3604 MiB`) showed no sustained leak.
+- The synthetic `--independent-fixture` process grew linearly (`17.5→59.0 MiB`,
+  `~+5.5 MiB` per 5-min cycle, flat handles `500–504`); worth inspecting if
+  longer synthetic fixture runs are added, though outside the capture controller.
+- `focusSteals = 0`, NVDA live marker announcements = exact `6` during soak
+  (`BEACON, LANTERN, BEACON, LANTERN, BEACON, LANTERN`, plus `1` on post-soak
+  restart check), `0` NVDA watchdog freezes, `0` orphan fixture/worker processes.
+
+### Verbatim 30-Minute Soak Snapshots
+
+Baseline (`0m`):
+
+```text
+Independent capture. Marker found. LANTERN.
+Independent mode.
+Monitoring. Tone present.
+Primary frames 10, identical 0, last frame 0 ms ago. Probes 0, differences 0.
+Last recognized LANTERN. Heading changes 0.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 7. Stale replies 1. Age checks 0.
+OCR warming up (1 sample).
+VAD 135 blocks, 31.3/s, mean 0.93 ms, max 3.78 ms, peak 0.003.
+Controller 0 s, 1 samples, 0 missed. CPU (one core) warming up.
+Start/peak/latest: private MiB 75.2/75.2/75.2, handles 683/683/683, GDI 29/29/29, USER 53/53/53.
+Isolation idle.
+```
+
+Midpoint (`15m`):
+
+```text
+Independent capture. Marker found. BEACON.
+Independent mode.
+Monitoring. Tone present.
+Primary frames 427, identical 5, last frame 62 ms ago. Probes 229, differences 0.
+Last recognized BEACON. Heading changes 3. Last change OCR 921 ms.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 241. Stale replies 5. Age checks 0.
+OCR 174 timed after warmup. Mean 1025, p95 1328, max 1531 ms. Marker misses 0 of 175.
+VAD 28499 blocks, 31.3/s, mean 1.20 ms, max 17.56 ms, peak 0.003.
+Controller 910 s, 179 samples, 0 missed. CPU (one core) mean 9.5%, peak 33.6%.
+Start/peak/latest: private MiB 75.2/93.7/92.8, handles 683/818/798, GDI 29/29/29, USER 53/64/60.
+Isolation idle.
+```
+
+Completion (`30m`, post-`Esc` final snapshot):
+
+```text
+Stopped.
+Independent mode.
+Unchanged pixels verified. Tone present.
+Primary frames 815, identical 10, last frame 3641 ms ago. Probes 461, differences 1.
+Last recognized LANTERN. Heading changes 6. Last change OCR 812 ms.
+Rejected timestamps: primary 0, probes 0. Primary outside age window 0, non-increasing 0.
+Replaced queued frames 455. Stale replies 8. Age checks 0.
+OCR 341 timed after warmup. Mean 1027, p95 1328, max 1531 ms. Marker misses 0 of 342.
+VAD 56685 blocks, 31.3/s, mean 1.20 ms, max 17.56 ms, peak 0.003.
+Controller 1813 s, 356 samples, 0 missed. CPU (one core) mean 9.4%, peak 33.6%.
+Start/peak/latest: private MiB 75.2/101.0/99.7, handles 683/818/808, GDI 29/29/29, USER 53/64/62.
+Isolation idle.
+```
+
+## Post-Fix Phase 5B.2, Phase 5B.1 & Speech Isolation Regressions
+
+- **Phase 5B.2 independent static (`30 s → 120 s → 300 s`, `8m17s`):**
+  `Rejected timestamps: primary 0, probes 0` across `92` primary frames and `144`
+  probes (`0` diffs, `0/24` misses, `0` focus steals); external recoveries
+  `1377 ms` (`BEACON`), `1415 ms` (`LANTERN`), `1581 ms` (`BEACON`);
+  `ae1Spoke=1, ae2Spoke=1`, `0` orphans.
+- **Phase 5B.1 cooperative (`Alt+1` 30 s + `Alt+H`):** Recovered `BEACON` in
+  `2437 ms` (`Recoveries 1`, `Discarded OCR replies 1`, `0/2` misses, `VAD 31.3/s`);
+  `Alt+H` stopped in `2979 ms`, `0` orphans.
+- **20 s NVDA isolation (Independent, `11` utterances, pre/post tone verified):**
+  `No audio above floor. 960000 frames, peak 1, 0 samples at or above 8.`
+  (`Rejected: 0, 0`, `OCR 20 timed, Mean 980, p95 1281 ms, 0/21 misses`, `VAD 31.2/s, peak 0.004`).
+- **20 s HoyoVoice `speech_probe.py` isolation (Independent, Kokoro played `9933 ms`, pre/post tone verified):**
+  `No audio above floor. 960000 frames, peak 1, 0 samples at or above 8.`
+  (`Rejected: 0, 0`, `OCR 19 timed, Mean 1012, p95 1359 ms, 0/20 misses`, `VAD 31.2/s, peak 0.002`).
+- **Concurrent SAPI OCR + VAD (Independent):**
+  `OCR 32 timed after warmup. Mean 987, p95 1281, max 1437 ms. Marker misses 0 of 33.` |
+  `VAD 1094 blocks, 30.6/s, mean 0.86 ms, max 6.32 ms, peak 1.000.`
+  (`Rejected: 0, 0`, `0` NVDA watchdog freezes, `0` orphans).
+
+## Remaining Limitations & Recommended Next Priorities
+
+1. **P0/S0 — Phase 5A publisher policy hold:** Written clarification from
+   HoYoverse (`genshin_cs@hoyoverse.com`) remains the gating blocker before any
+   game integration, live game testing, or single-PC release.
+2. **P1 — Shared DWM compositor limitation & non-WinForms GPU swapchain targets:**
+   Both WGC sessions share DWM (so a compositor-level freeze cannot be detected
+   by matching probe images), and testing so far covers a WinForms synthetic
+   window rather than a synthetic D3D11/DXGI hardware swapchain target.
+3. **P2 — Manual spot-checks & prototype acceptance items:** Visually check yellow
+   WGC border flicker during 3 s probes; test multi-process child audio trees,
+   accessible window-selection consent UI (rejecting display capture), local-only
+   dashboard isolation, and HDMI regression checks if/when policy permits.
+
+---
+
 # Phase 5B.2 Windows 11 Lab Results (commit `07a635f` + primary-pool & `Alt+E` fixes)
 
 Runs completed on `2026-12-20T21:30Z`–`21:56-08:00` (`2026-12-21T05:30Z`–`05:56Z`).
