@@ -59,6 +59,30 @@ def article(*extra):
     return [TITLE] + BODY + list(extra) + CHROME
 
 
+# A page of short lines, as measured (see the frame below): the block is
+# centered, so its left edge is wherever the widest line puts it.
+POEM_TITLE = centered("Among the Almanac Leaves", 0.924, w=0.263)
+POEM = [row("A Gathering of Verses by Young Readers", 0.861, x=0.325, w=0.274, h=0.033),
+        row('"Low Tide"', 0.827, x=0.326, w=0.106, h=0.032),
+        row("The ferry bell fades into the harbor,", 0.794, x=0.325, w=0.275, h=0.032),
+        row("a gull turns slow above the lighthouse.", 0.761, x=0.326, w=0.269),
+        row("Wet ropes creak along the mooring posts,", 0.730, x=0.327, w=0.282, h=0.033),
+        row("an old boat leans against the wind beside the pier.", 0.696, x=0.326, w=0.339),
+        row("Pale shells scatter the sand beneath the morning haze,", 0.663, x=0.327, w=0.349, h=0.029),
+        row("leading children home along the harbor wall.", 0.633, x=0.326, w=0.282, h=0.029)]
+# what the same capture had in its hint strip: the Return hint with its
+# glyphs merged in, and the dialogue box's own auto-play toggle behind it
+POEM_CHROME = [row("• Return m", 0.074, x=0.885, w=0.060, h=0.034),
+               row("• Auto", 0.067, x=0.808, w=0.051, h=0.029), UID]
+DIALOGUE_BEHIND = [row("Marisel", 0.225, x=0.471, w=0.058, h=0.026),
+                   row("Is that... the last of the clues? Where was it hidden?",
+                       0.182, x=0.320, w=0.359, h=0.034)]
+
+
+def poem(*extra):
+    return [POEM_TITLE] + POEM + list(extra) + POEM_CHROME
+
+
 # (name, frame, expected read — None means "not a readable")
 FRAMES = [
     ("the article as opened", article(),
@@ -148,6 +172,37 @@ FRAMES = [
       UID],
      lambda got: ("The Northerly Courier." in got and "lantern keeper" in got
                   and "into fog." in got and "1/3" not in got)),
+
+    # --- a page of short lines ---------------------------------------
+    # The panel centers its text BLOCK on the widest line, so a page of
+    # short lines — a poem — starts its column well right of a full-width
+    # article's 0.266. Measured off rec_20261225_173355 at 1080p: eight
+    # rows sharing a left edge at x=0.323-0.327, the widest 0.349 across
+    # (center 0.50). A fixed edge read none of it for the nine seconds the
+    # page sat open.
+    ("a page of short lines centered in the panel",
+     poem(),
+     "Among the Almanac Leaves. " + " ".join(b["text"] for b in POEM)),
+    # That page was opened in the middle of a conversation, and the dimmed
+    # dialogue box OCRs straight through the panel at full confidence: the
+    # centered plate at cy=0.225 and under it a line whose left edge
+    # (0.320) lands on the poem's column. It is not part of the page.
+    ("the dialogue behind the panel is not read as a row",
+     poem(*DIALOGUE_BEHIND),
+     lambda got: ("ferry bell" in got and "harbor wall." in got
+                  and "Marisel" not in got and "last of the clues" not in got)),
+    # Rows on a shared edge right of the article column are only a page
+    # when they stay inside the block that edge implies — mirrored about
+    # the panel's center. A list running out past it is some other screen.
+    ("rows on an inset edge that overrun the centered block",
+     [POEM_TITLE,
+      row("A young lighthouse keeper of the outer shoals who has kept", 0.861,
+          x=0.325, w=0.47),
+      row("the lamp since her mother took to the mainland and who now", 0.827,
+          x=0.325, w=0.47),
+      row("trims the wick each dusk and counts the boats back in again", 0.794,
+          x=0.325, w=0.47)] + CHROME,
+     None),
 
     # --- things that are not articles --------------------------------
     # A menu: same title-over-column shape, same Return hint, but two rows

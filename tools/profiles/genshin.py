@@ -308,6 +308,23 @@ class Genshin(Profile):
     # Measured at x=0.264-0.267 across both captures; the tolerance is for
     # OCR's own left-edge jitter, not for a different column somewhere else.
     READABLE_LEFT_EDGE = (0.24, 0.30)
+    # That edge is a FULL-WIDTH article's. The panel centers its text block
+    # on the widest line, so a page of short lines — a poem — starts its
+    # column further right: rec_20261225_173355 has eight rows on a left
+    # edge of x=0.323-0.327, the widest 0.349 across, and a fixed edge read
+    # none of them. For such a page the edge is found rather than assumed:
+    # the left edge most rows share, anywhere from the article edge in to
+    # INSET_MAX. Rows on it agree to 0.004 in that capture; TOL is twice
+    # that either side.
+    READABLE_INSET_MAX = 0.45
+    READABLE_EDGE_TOL = 0.010
+    # What stands in for the fixed edge is the block's SYMMETRY: a block
+    # centered on its widest line never reaches past its own left edge
+    # mirrored about the panel's center (measured: edge 0.327, widest row
+    # ends at 0.676 against a mirror of 0.673). Rows that overrun it are a
+    # list on some other screen. Checked against the right end only, so a
+    # scrolled page whose widest line is off screen still reads.
+    READABLE_MIRROR_TOL = 0.02
     # Rows on that edge before this is an article. One or two lines sharing
     # a left margin is just a menu; several rows of prose is a page. This
     # replaces the "nothing else on screen" rule, so it carries the weight
@@ -405,9 +422,40 @@ class Genshin(Profile):
                 if in_region(b, self.READABLE_BODY)
                 and self._readable_unclipped(b)]
         body, n_rows = self._column(band, self.READABLE_LEFT_EDGE)
+        if n_rows < self.READABLE_MIN_ROWS:
+            body, n_rows = self._inset_column(band, blocks)
         if n_rows < self.READABLE_MIN_ROWS or not self._is_prose(body):
             return None
         return [self._heading(title)] + [b["text"] for b in body]
+
+    def _inset_column(self, band, blocks):
+        """(blocks, row count) of a centered block of short lines: the rows
+        sharing the most common left edge right of the article column, if
+        they stay inside the block that edge implies.
+
+        A page opened mid-conversation has the dimmed dialogue box behind
+        it, and that OCRs at full confidence: a centered line can land its
+        left edge on the block's by accident (0.320 against 0.325 in the
+        capture). The dialogue path names those blocks itself — a plate
+        with a line under it — so they are taken out before the edge is
+        looked for. A full-width article never gets here, and its hint
+        strip makes classify() see a menu anyway."""
+        state = self.classify(blocks)
+        if state["speaker"] and state["dialogue"]:
+            behind = {id(b) for b in state["boxes"]}
+            band = [b for b in band if id(b) not in behind]
+        lo, hi = self.READABLE_LEFT_EDGE[1], self.READABLE_INSET_MAX
+        tol = self.READABLE_EDGE_TOL
+        lefts = [row[0]["x"] for row in self._reading_rows(band)
+                 if lo < row[0]["x"] <= hi]
+        if not lefts:
+            return [], 0
+        edge = max(lefts, key=lambda x: sum(abs(x - o) <= tol for o in lefts))
+        body, n_rows = self._column(band, (edge - tol, edge + tol))
+        reach = 1.0 - edge + self.READABLE_MIRROR_TOL
+        if any(b["x"] + b["w"] > reach for b in body):
+            return [], 0
+        return body, n_rows
 
     def _column(self, band, left_edge):
         """(blocks, row count) of the rows in `band` that START on a column
