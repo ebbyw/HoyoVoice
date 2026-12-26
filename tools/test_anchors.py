@@ -220,6 +220,21 @@ def test_crop_frame_refuses_torn_and_degenerate():
     shutil.rmtree(d, ignore_errors=True)
 
 
+def test_genshin_auto_never_crops():
+    """Genshin's auto-play toggle stays on screen, dimmed, behind a
+    readable opened mid-conversation, and still matches (0.98 in the
+    2026-12-25 17:54 session). While it cropped OCR to the dialogue region
+    the page above it was seen one frame in thirteen, the panel-closed
+    timer ran out between sightings and the read was cut off seconds in.
+    The anchor still matches and logs; it just implies no region."""
+    import json
+    spec = json.loads((Path(__file__).parent / "profiles" / "anchors"
+                       / "genshin.json").read_text(encoding="utf-8"))
+    auto = [a for a in spec["anchors"] if a["name"] == "auto"]
+    assert auto, "the auto anchor is still shipped"
+    assert all(not a.get("roi") for a in spec["anchors"]), spec["anchors"]
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):

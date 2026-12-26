@@ -239,6 +239,14 @@ byte-identity was the wrong bar), the Windows `ocr_ms` half passed in the
   strip (0–0.10), dialogue (0.10–0.21), plate (0.204–0.28), comms plate
   band, choices (0.22–0.66 ceiling). Both are "the bottom two-thirds",
   which is where the ~35–40% detector-cut expectation comes from.
+- *(Withdrawn for Genshin 2026-12-25: `auto` no longer carries an ROI. The
+  toggle stays on screen, dimmed, behind a readable opened mid-conversation
+  and still matched at 0.98, so OCR was cropped to the dialogue region and
+  the page above it was seen only on the forced full read — one frame in
+  thirteen, 3.4 s apart at 262 ms a frame, against a 2 s panel-closed
+  timer. The read was cut off seconds in. Genshin dialogue is back to
+  full-frame OCR; the anchor still matches and logs. HSR `continue` keeps
+  its ROI. Pinned by `test_genshin_auto_never_crops`.)*
 - *(Superseded 2026-10-27: the region now rides on the daemon request line
   and no crop file is written. The notes below record what the PNG path
   measured, because the pixels the daemons see are still the same ones.)*

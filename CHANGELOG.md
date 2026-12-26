@@ -27,6 +27,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Genshin pages opened in the middle of a conversation are read to the
+  end.** A page of short lines, such as a poem, is centered in the panel
+  and was not recognised as a page. Once it was, the read stopped after a
+  few seconds: the dialogue's auto-play toggle still shows behind the
+  page, and it limited OCR to the dialogue area, where the page is out of
+  view. The Genshin toggle no longer limits OCR to a region, so Genshin
+  dialogue is read from the whole frame again. Star Rail is unchanged.
 - **Keep reading if the OCR worker stops answering.** A frame sweep
   stalled after 17 images for over 90 seconds. The live reader now
   replaces an unresponsive worker and checks for new frames before
