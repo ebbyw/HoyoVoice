@@ -1,8 +1,10 @@
 """Optional dialogue renderer. The capture process never imports torch or MLX."""
 import base64
+from collections import deque
 from functools import lru_cache
 import json
 import os
+import re
 import subprocess
 import sys
 from threading import Lock, Timer
@@ -13,6 +15,11 @@ import numpy as np
 from . import HOME, ROOT
 from .direction import CAST, CUES, QWEN, context_cue
 from .qwen_worker import PREFIX
+
+PACE = {
+    "Vivian": "Bright, clear and conversational, with a light, brisk pace.",
+    "Ono_Anna": "Bright, high and playful, with a light, quick conversational pace.",
+}
 
 # Stock voice IDs stay in voices.json. Reuse the four audition pairs.
 PAIRS = {c["kokoro"]: c["qwen"] for c in CAST.values()}
@@ -51,11 +58,57 @@ def delivery(text, sentiment):
     return CUES["neutral"]
 
 
+class Continuity:
+    """Capture-thread only. A speculative render can read, never commit, a cue."""
+
+    def __init__(self):
+        self.recent = deque(maxlen=3)
+
+    def clear(self):
+        self.recent.clear()
+
+    def played(self, name, cue, now):
+        # A neutral turn consumes an inherited cue, even if another actor
+        # spoke in between. Never retain dialogue text in this window.
+        self.recent.append((name, cue, now))
+
+    def plan(self, name, actor, text, sentiment, now):
+        previous = next((cue for who, cue, when in reversed(self.recent)
+                         if who == name and 0 <= now - when <= 30), None)
+        base = PACE.get(actor, "Clear and conversational, at a steady natural pace.")
+        words = text.casefold().replace("’", "'")
+        cue = None
+        if re.search(r"\b(?:look out|watch out|run|duck|take cover|get down)[!！]", words):
+            return CUES["urgent"], None
+        if re.search(r"\b(?:i (?:can't|cannot) (?:see|find|hear|figure|tell|focus)"
+                     r"|worried|struggling|in trouble)\b", words):
+            cue, note = "concerned", "Slightly concerned."
+        elif re.search(r"\b(?:wow|amazing|incredible|impressive)\b", words):
+            cue, note = "impressed", "Surprised and delighted."
+        elif actor == "Ono_Anna" and "?" in text and sentiment >= 0:
+            proud = re.search(r"\b(?:i|we)(?:'ve)? (?:found|won|did|made|finished)\b.*!", words)
+            note = "Proud and eager." if proud else "Curious."
+        elif "!" in text or "?" in text:
+            note = delivery(text, sentiment)
+        elif previous == "impressed":
+            note = "Still impressed, with a small smile."
+        elif previous == "concerned":
+            note = "Still slightly concerned."
+        elif sentiment > .5:
+            note = CUES["tender"]
+        else:
+            # An ellipsis alone is common at the end of game subtitles.
+            # It should not slow the whole line down.
+            note = ""
+        return (base + " " + note).strip(), cue
+
+
 class Qwen:
     """One request at a time, bounded RAM cache, no port or persistent dialogue log."""
 
     def __init__(self):
         self.proc = None
+        self.continuity = Continuity()
         self.lock = Lock()
         self.status = "Qwen3-TTS · preparing"
         self.failed = False

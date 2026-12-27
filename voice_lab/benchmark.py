@@ -10,7 +10,7 @@ from hv_platform import get_backend
 from . import HOME
 from .direction import CUES, QWEN
 from .engines import save_audio
-from .qwen import Qwen, actor_for
+from .qwen import Continuity, Qwen, actor_for
 
 # Each list is a line already divided at sentence boundaries.
 EXAMPLES = [
@@ -68,6 +68,37 @@ def benchmark(qwen, folder):
     print(f"Listen to the paired WAVs in {folder}")
 
 
+def scene(qwen, folder):
+    """A short scripted exchange with the same cue window as live reads."""
+    context = Continuity()
+    lines = [
+        ("Mira", "af_sky", "Did you see the mural upstairs?"),
+        ("Iris", "af_sarah", "Wow, the detail is incredible!"),
+        ("Mira", "af_sky", "I painted it myself!"),
+        ("Iris", "af_sarah", "That would have taken me all summer…"),
+        ("Iris", "af_sarah", "I can't find the artist's signature."),
+    ]
+    clips = []
+    for index, (name, voice, text) in enumerate(lines):
+        actor = actor_for(voice)
+        # Use scene time so a slow model load cannot age out the cue.
+        now = index * 5
+        # These samples use explicit cues. Keep the standalone lab
+        # independent of the reader's sentiment analyzer.
+        note, cue = context.plan(name, actor, text, sentiment=0., now=now)
+        print(f"{name} ({actor}) — {note}", flush=True)
+        audio = qwen.synth(text, actor, note)
+        if audio is None:
+            raise RuntimeError("No Qwen audio. Check the worker error above.")
+        if clips:
+            clips.append(np.zeros(12000, np.float32))
+        clips.append(audio)
+        context.played(name, cue, now)
+    path = folder / "scene.wav"
+    save_audio(path, np.concatenate(clips), 24000)
+    print(f"Listen to {path}")
+
+
 def audition(qwen, file, folder):
     # Optional, private batch audition. Never import a user's lines into git.
     for idx, row in enumerate(json.loads(file.read_text(encoding="utf-8")), 1):
@@ -81,7 +112,9 @@ def audition(qwen, file, folder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--batch", type=Path, help="optional JSON array with actor, line, note")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--batch", type=Path, help="optional JSON array with actor, line, note")
+    mode.add_argument("--scene", action="store_true", help="render a short two-person exchange")
     args = parser.parse_args()
     folder = HOME / ("batch" if args.batch else "benchmark")
     folder.mkdir(exist_ok=True, parents=True)
@@ -89,6 +122,8 @@ def main():
     try:
         if args.batch:
             audition(qwen, args.batch, folder)
+        elif args.scene:
+            scene(qwen, folder)
         else:
             benchmark(qwen, folder)
     finally:

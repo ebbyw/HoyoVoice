@@ -9,7 +9,8 @@ if /i "%~1"=="stop" goto stop
 if not exist ".voice-lab\rtx\model\speech_tokenizer\model.safetensors" goto missing
 if /i "%~1"=="start" goto start
 if /i "%~1"=="benchmark" goto benchmark
-echo Usage: Qwen.cmd setup ^| benchmark ^| start ^| stop
+if /i "%~1"=="scene" goto scene
+echo Usage: Qwen.cmd setup ^| benchmark ^| scene ^| start ^| stop
 pause
 exit /b 1
 
@@ -22,6 +23,10 @@ if not exist "%PY%" (
 if errorlevel 1 exit /b 1
 :benchmark
 "%PY%" -u -m voice_lab.benchmark
+exit /b %errorlevel%
+
+:scene
+"%PY%" -u -m voice_lab.benchmark --scene
 exit /b %errorlevel%
 
 :start

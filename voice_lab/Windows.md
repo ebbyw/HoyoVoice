@@ -24,6 +24,10 @@ Open **.voice-lab → benchmark** in Explorer. Play the same numbered WAVs from 
 - **Full** measures the entire line with the cache cleared. **RTF** is time to generate divided by audio duration. Less than 1 means faster than real time. Pauses can still occur when a long second sentence takes longer to generate than the first takes to play.
 - Repeat the benchmark with the game running to see how GPU contention changes both numbers.
 
+## Try a conversation without the game
+
+With the live reader stopped, run `.\Qwen.cmd scene` and open `.voice-lab\benchmark\scene.wav`. The five lines use Ono_Anna and Vivian. Listen for Vivian to stay impressed on line four after the other speaker interrupts, then shift to concern on line five. The console shows each acting note. This uses a scripted clock and original lines, so no capture card or private recording is needed. Run it again for a different take.
+
 ## Live test
 
 Finish any recording and stop the existing reader before switching. Connect the usual game feed and run `.\Qwen.cmd start`. Open the [dashboard](http://127.0.0.1:8470/), wait for the Qwen status under **Test TTS**, select a voice and press **Speak**. Choose video, audio and speaker output, then **Resume**. The latest Qwen status shows the preset and the last sentence's render time. A cache hit can be nearly instant. Watch for late starts and pauses, especially after short opening sentences.
@@ -31,7 +35,9 @@ Finish any recording and stop the existing reader before switching. Connect the 
 - Qwen handles normal dialogue, comms, Test TTS and spoken replays. Menus, choices, automatic page reads, screen reading and the voice designer stay on Kokoro. A worker failure switches the session back to Kokoro. Check `live.log` and restart to retry.
 - The dashboard shows the Qwen preset alongside the saved voice ID. Several IDs can share a preset. For example, Heart maps to Serena, Sarah to Vivian, Michael to Aiden and Onyx to Ryan. Saved Kokoro speed, pitch and effects only apply to Kokoro. Custom packs keep Kokoro unless explicitly mapped.
 - To override the mapping while stopped, add e.g. `"qwen_voices": {"af_bella": "Serena", "cu_my_pack": "Vivian"}` **inside** the existing `settings` object in your local `voices.json`. Substitute your own IDs. Available presets are Serena, Ryan, Aiden, Vivian, Dylan, Eric, Ono_Anna, Sohee and Uncle_Fu.
-- A lightweight rule uses punctuation, warnings and sentiment for direction. It can misread subtext. The more detailed Mac lab director and manual scene notes are separate. Generated speech may mispronounce or omit words.
+- To try the scene's pairing in game, choose **Ono_Anna · af_sky** and **Vivian · af_sarah** for the two characters in **Casting**. Selecting a row also changes its saved Kokoro voice. Use a separate checkout if you want to keep your everyday casting untouched.
+- Named dialogue gets a stable pace instruction. The last three named Qwen turns that started playback contribute only a character name, a cue and a timestamp. A clear sign of surprise or concern can color that character's next quiet line for up to 30 seconds. Questions and warnings take priority. An ellipsis alone no longer asks for a hesitant read.
+- Pausing, clearing the log, switching games or detecting a loading screen clears the cue window. Skips, Test TTS and repeats never advance it. This is an English heuristic and can misread subtext. The Mac lab director and manual scene notes are separate. Generated speech may mispronounce or omit words.
 - The worker stays loaded and caches up to 32 sentence, voice and direction combinations in memory. It uses local pipes and runs offline. The reader's normal log and recording settings still apply.
 
 Run `.\Qwen.cmd stop` to stop. Start the normal reader again with `.\.venv\Scripts\python.exe hoyovoice.py start` to use only Kokoro. There is no persistent engine switch. A second start command leaves an already-running reader alone.

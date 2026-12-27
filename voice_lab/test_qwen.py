@@ -9,7 +9,51 @@ import numpy as np
 from . import qwen_worker
 from .benchmark import measure
 from .direction import CAST, CUES, QWEN
-from .qwen import Qwen, actor_for, delivery
+from .qwen import Continuity, Qwen, actor_for, delivery
+
+
+class ContinuityTests(unittest.TestCase):
+    def setUp(self):
+        self.context = Continuity()
+
+    def plan(self, text, who="Mira", now=10):
+        return self.context.plan(who, "Vivian", text, 0, now)
+
+    def test_one_followup_per_character_without_transcript(self):
+        base, _ = self.plan("The path turns here…")
+        self.assertIn("brisk pace", base)
+        _, cue = self.plan("Wow, the lighthouse is working!")
+        self.assertEqual(cue, "impressed")
+        # Planning alone does not commit a speculative read.
+        self.assertEqual(self.plan("The path turns here.")[0], base)
+        self.context.played("Mira", cue, 1)
+        self.assertEqual(list(self.context.recent), [("Mira", "impressed", 1)])
+        self.assertEqual(self.plan("The path turns here.", "Nell")[0], base)
+        self.context.played("Nell", "concerned", 3)
+        note, cue = self.plan("The path turns here…")
+        self.assertEqual(note, base + " Still impressed, with a small smile.")
+        self.assertIsNone(cue)
+        self.context.played("Mira", cue, 10)
+        self.assertEqual(self.plan("The path turns here.")[0], base)
+
+    def test_expiry_and_capacity(self):
+        self.context.played("Mira", "impressed", 1)
+        self.assertIn("Still impressed", self.plan("We made it.", now=31)[0])
+        self.assertNotIn("impressed", self.plan("We made it.", now=31.1)[0])
+        for i, name in enumerate(("Ren", "Iris", "Nell")):
+            self.context.played(name, None, 2+i)
+        self.assertEqual(len(self.context.recent), 3)
+        self.assertNotIn("impressed", self.plan("We made it.")[0])
+
+    def test_new_direction_wins(self):
+        self.context.played("Mira", "impressed", 1)
+        self.assertEqual(self.plan("Look out!"), (CUES["urgent"], None))
+        self.assertNotIn("impressed", self.plan("Why is the door open?")[0])
+        note, cue = self.plan("I can’t see the shore.")
+        self.assertEqual(cue, "concerned")
+        self.assertIn("Slightly concerned", note)
+        self.context.clear()
+        self.assertFalse(self.context.recent)
 
 
 class WorkerTests(unittest.TestCase):

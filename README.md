@@ -10,7 +10,7 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 ### Try Qwen3-TTS on Windows RTX
 
-On this branch, run `./Qwen.cmd setup` in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Run `./Qwen.cmd start` to test dialogue in the live reader. See the [Windows prototype guide](voice_lab/Windows.md) for timing, voice selection and how to switch back.
+On this branch, run `.\Qwen.cmd setup` in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Try `.\Qwen.cmd scene` to hear two characters with short-term acting cues without launching the game. Run `.\Qwen.cmd start` to test dialogue in the live reader. See the [Windows prototype guide](voice_lab/Windows.md) for timing, voice selection and how to switch back.
 
 ### Optional voice comparison on Apple Silicon
 

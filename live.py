@@ -2540,7 +2540,7 @@ class Speech:
         return self.np.concatenate(
             [x for p in pieces for x in (p, gap)][:-1])
 
-    def try_synth(self, spk, text, voice, base_speed=1.0, *, dialogue=False):
+    def try_synth(self, spk, text, voice, base_speed=1.0, *, dialogue=False, note=None):
         """synth() for the callers on the orchestrator thread, where an
         exception is the whole session: the reading pump and the choice
         reader synthesize inline, and one chunk kokoro rejected took the
@@ -2549,7 +2549,7 @@ class Speech:
         the caller gets (None, None, 0) — the line is dropped, not the
         app."""
         try:
-            return self.synth(text, voice, base_speed, dialogue=dialogue)
+            return self.synth(text, voice, base_speed, dialogue=dialogue, note=note)
         except Exception as exc:
             err = f"{type(exc).__name__}: {exc}"
             add_event(f"synth failed — {err[:80]}", "yield", spk, text,
@@ -2557,20 +2557,20 @@ class Speech:
             print(f"[synth failed — {err}] {text[:60]}", flush=True)
             return None, None, 0
 
-    def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False):
+    def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False, note=None):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
         actor = None
         if dialogue and getattr(self, "qwen", None) and not self.qwen.failed:
             from voice_lab.qwen import actor_for
             actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
         audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
-                                             stream=stream, actor=actor)
+                                             stream=stream, actor=actor, note=note)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
     def _render(self, text, voice, base_speed, design, *, preview=False,
-                literal=False, stream=None, actor=None):
+                literal=False, stream=None, actor=None, note=None):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
         speed = kokoro_speed = round(base_speed * pace * self.sentiment_speed(text), 3)
@@ -2578,7 +2578,7 @@ class Speech:
         audible = False
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
-        if actor:
+        if actor and note is None:
             from voice_lab.qwen import delivery
             note = delivery(text, self.sia.polarity_scores(text)["compound"])
         for kind, val in parts:
@@ -3121,6 +3121,7 @@ class Story:
     options: list[str] | None
     dialogue: bool
     repeated: bool = False
+    note: str | None = None
 
 
 # Log entries are clipped at 160 characters. A seven-option list needs the
@@ -3153,7 +3154,8 @@ def repeat_story(speech):
         spoken = text
     voice, base = pick_voice(speaker)
     if story.dialogue:
-        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True)
+        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
+                                          note=story.note)
     else:
         audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
     if audio is None or not len(audio):
@@ -3163,9 +3165,15 @@ def repeat_story(speech):
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken)
 
 
+def clear_direction(speech):
+    if getattr(speech, "qwen", None):
+        speech.qwen.continuity.clear()
+
+
 def set_observing(speech, on):
     observing["on"] = on
     if not on:
+        clear_direction(speech)
         screen_read.cancel(speech)
         speech.stop()
     print(f"[observation {'resumed' if on else 'paused'}]", flush=True)
@@ -3410,6 +3418,7 @@ def handle_commands(speech, recent_lines):
             # so pressing Clear can't make the app start talking at you.
             events.clear()
             last_story.clear()
+            clear_direction(speech)
             n = len(recent_lines)
             recent_lines.clear()
             save_spoken_cache(recent_lines)
@@ -3541,6 +3550,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print("loading Kokoro…", flush=True)
     speech = Speech()
+    active_game = game.profile.name
     print("model ready", flush=True)
 
     FRAME.parent.mkdir(exist_ok=True)
@@ -4010,6 +4020,9 @@ def main():
             # A dashboard game change takes effect even on a blank frame.
             # Only nonempty reads can vote for an automatic profile switch.
             screens = game.observe(blocks) if blocks else game.profile
+            if screens.name != active_game:
+                clear_direction(speech)
+                active_game = screens.name
             if hud.cues or hud_enabled():
                 hud.configure(screens.name, accessibility_on)
                 if full_read and blocks is not None:
@@ -4539,6 +4552,7 @@ def main():
             # are told apart instead of all reading as "spoken"
             screen_kind = "spoken"
             if loading:
+                clear_direction(speech)
                 # loading-screen lore: read as narration, never as dialogue
                 state = {"speaker": None, "dialogue": loading, "choices": []}
                 screen_kind = "loading screen"
@@ -4858,6 +4872,19 @@ def main():
             following_prefix = continues_spoken_line(
                 ext_base, yield_state["last_spoken_norm"])
             voice, base_speed = pick_voice(state["speaker"])
+            # Plan once, before adding accessibility prefixes or splitting
+            # sentences. A render can still be suppressed by the VO gate.
+            note = cue = None
+            qwen = getattr(speech, "qwen", None)
+            name = state["speaker"]
+            if (dialogue and qwen and not qwen.failed and name
+                    and name in VOICES["characters"] and name.casefold() != "narrator"):
+                from voice_lab.qwen import actor_for
+                actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
+                if actor:
+                    sentiment = speech.sia.polarity_scores(speak_text)["compound"]
+                    note, cue = qwen.continuity.plan(
+                        name, actor, speak_text, sentiment, time.monotonic())
             render = DialogueRender()
             # this speaker's VO has consistently been detected before, so
             # weak evidence is enough to hold our tongue (the gate below)
@@ -4874,7 +4901,7 @@ def main():
                       and voice not in VOICES.get("custom_voices", {}))
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
-                kwargs={"dialogue": dialogue},
+                kwargs={"dialogue": dialogue, "note": note},
                 daemon=True)
             speculative = speculate_synth(state["speaker"], candidate_t0)
             if speculative:
@@ -5030,7 +5057,12 @@ def main():
                             listen_since=listen_since, stream=None if done else render)
                 if not done:
                     start_ms = (speech.t_play - confirmed_at) * 1000
-                remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
+                story = remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
+                if note is not None and not qwen.failed:
+                    story.note = note
+                    # A typewriter continuation is part of the same turn.
+                    if not following_prefix:
+                        qwen.continuity.played(name, cue, speech.t_play)
                 speed = render.speed
                 stats["spoken"] += 1
                 last_handled_norm = new_norm
