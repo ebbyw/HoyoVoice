@@ -4,6 +4,7 @@ import queue
 import sys
 import tempfile
 import threading
+import time
 from collections import deque
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import live
 from test_genshin_interaction import box
 from test_genshin_readable import GENSHIN, article, row
-from test_hsr_choice_speaker import CUTSCENE
+from test_hsr_choice_speaker import CUTSCENE, PROMPT, block
 from test_hsr_messages import SHOT_2
 
 
@@ -54,6 +55,62 @@ def run_frames():
         live.main()
     except StopIteration:  # exhausted the fixed frame sequence
         pass
+
+
+def dialogue(text, speaker="Mira", choices=False):
+    return ([block(speaker, .443, .222, w=.115, h=.034),
+             block(text, .276, .173, w=.448, h=.029), PROMPT[-1]]
+            + (PROMPT[:2] if choices else []))
+
+
+@contextmanager
+def conversation(frames, **features):
+    with reader("hsr", frames, **features) as speech, patch.multiple(
+            live, vad_history=deque([(time.monotonic() - 10, .0)]),
+            voiced_history={}, voiced_recent={}, VAD_WAIT=0,
+            center_burst=lambda *args: (0., 0., 0.)):
+        live.VOICES["characters"] = {
+            name: {"voice": "af_heart", "speed": 1.}
+            for name in ("Mira", "Nell", "Trailblazer")}
+        speech.synth.side_effect = lambda text, voice, speed, **kw: (text, speed, 0)
+        yield speech
+
+
+def test_static_dialogue_keeps_the_voiced_decision():
+    voiced = True
+
+    def frames():
+        nonlocal voiced
+        for _ in range(3):
+            yield dialogue("My senjor!"), True, None
+        voiced = False
+        for text in ("My senior!", "Myseniorl", "Mysenjor!", "My senior!"):
+            for _ in range(3):
+                yield dialogue(text, choices=True), True, None
+
+    with conversation(frames()) as speech, patch.object(
+            live, "is_voiced", side_effect=lambda *a, **kw: voiced):
+        run_frames()
+        assert [e["action"] for e in live.events] == [
+            "skipped (voiced)", "choice (read)"], live.events
+        assert live.voiced_history["Mira"] == [1, 0]
+        assert speech.play.call_count == 1
+
+
+def test_static_dialogue_releases_on_new_line_and_speaker():
+    line = "Remember the old harbor."
+    flicker = "Remember the old harhor."
+    rows = ([dialogue(line)] * 3 + [dialogue(flicker, "Nell")] * 3
+            + [dialogue(line)] * 3 + [dialogue("Rem", "Nell")]
+            + [dialogue(line, "Nell")] * 3
+            + [dialogue("Phew… Never mind.")] * 3
+            + [dialogue("Phew… Néver mind. The ferry is here.")] * 3)
+    with conversation([(row, True, None) for row in rows]) as speech:
+        run_frames()
+        assert [call.args[0] for call in speech.play.call_args_list] == [
+            line, line, "Phew… Never mind.", "The ferry is here."]
+        assert [e["speaker"] for e in live.events if e["cls"] == "spoken"] == [
+            "Mira", "Nell", "Mira", "Mira"]
 
 
 def test_muted_reads():
@@ -166,6 +223,8 @@ def test_repeat_while_next_item_renders():
 
 
 if __name__ == "__main__":
+    test_static_dialogue_keeps_the_voiced_decision()
+    test_static_dialogue_releases_on_new_line_and_speaker()
     test_muted_reads()
     test_switch_during_blank_frame()
     test_repeat_mid_article()

@@ -146,6 +146,23 @@ class ChangeGate:
         allowance = max(MOVED_FLOOR, min(MOVED_CAP, self.frac * n))
         return "same" if moved <= allowance else "differs"
 
+    def still_visible(self, before, after, old_blocks, new_blocks):
+        """Check a settled read against its original image, without moving
+        the frame-to-frame baseline. A new row can fall outside every old
+        box. A missing row can fall outside every new one."""
+        if (not self.enabled or before is None or after is None
+                or before.shape != after.shape or not old_blocks or not new_blocks):
+            return False
+        height, width = before.shape
+        boxes = {self._box(b, width, height) for b in (*old_blocks, *new_blocks)}
+        if None in boxes:
+            return False
+        for x0, y0, x1, y1 in boxes:
+            if self._box_verdict(before[y0:y1, x0:x1],
+                                 after[y0:y1, x0:x1]) != "same":
+                return False
+        return True
+
     def unchanged(self, path, blocks, *, force=False):
         """True only when the text under every block matches the last frame.
 

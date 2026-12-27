@@ -235,7 +235,7 @@ The catalog includes American and British English voices, plus voices from Spani
 
 ## How it stays out of the way
 
-HoyoVoice samples the feed at six frames per second. It reuses a stable screen read, waits for text to settle and can start a complete sentence while the rest types out. A changing nameplate alone cannot replay the same line left on screen.
+HoyoVoice samples the feed at six frames per second. It reuses a stable screen read, waits for text to settle and can start a complete sentence while the rest types out. While a line stays on screen, the reader checks for small OCR changes so a flickering nameplate or a misread letter won't restart the line.
 
 The voice activity detector (VAD) listens to stereo game audio before the reader speaks. It learns which speakers the game usually voices, holds back synthesis for them and stops playback if voiceover starts late. Once the reader starts a line, a sound effect in the center of the stereo mix can no longer silence the remaining sentences on its own.
 

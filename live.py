@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
@@ -191,6 +192,7 @@ READER_CLOSE_AFTER = 2.0
 # the exact-match fired key and an empty window and was spoken again —
 # twice in the 2026-08-12 Snezhnaya sessions, right after choice reads.
 DEDUP_WINDOW = 4
+EXTENSION_MIN = 8             # shorter trailing scraps have always been jitter
 # the persisted window only guards against a restart mid-scene; older than
 # this, the same text is a new encounter (a loading screen seen every
 # session was being skipped as a repeat). voiced_history is NOT aged out —
@@ -1857,6 +1859,49 @@ def option_tail(s):
     return normalize_text(" ".join(s.split()[1:]))
 
 
+def same_spelling(a, b):
+    """Compare in place so an accent correction never moves the split
+    point used for a spoken prefix. Leave the text and cast keys alone."""
+    if a == b:
+        return True
+    if len(a) != len(b) or (a.isascii() and b.isascii()):
+        return False
+
+    def plain(s):
+        return "".join(c for c in unicodedata.normalize("NFD", s)
+                       if not unicodedata.combining(c))
+
+    return plain(a) == plain(b)
+
+
+@dataclass
+class HeldDialogue:
+    """The observation that fired, never the last variant of that read."""
+    norm: str
+    gray: object
+    boxes: tuple
+
+    def matches(self, norm, gray, boxes):
+        old = self.norm
+        if not norm or len(norm) - len(old) >= EXTENSION_MIN:
+            return False
+        if same_spelling(old, norm) or same_line(old, norm):
+            return True
+        # "My senior!" / "Mysenjor!" alternated four times in ten seconds
+        # after a voiced skip. At eight letters a single i/j swap scores
+        # 0.875. The same prompt also read its trailing ! as an l. Don't
+        # lower the cutoff for all short replies or numbers.
+        short, long = sorted((old, norm), key=len)
+        if len(short) >= 8 and long[len(short):] in ("", "l", "i"):
+            diff = [(a, b) for a, b in zip(short, long) if a != b]
+            if len(diff) == 1 and all(c in "ijl" for c in diff[0]):
+                return True
+        # In the unstable OCR band, require unchanged pixels in both sets
+        # of boxes. Layout alone can't distinguish two successive replies.
+        return (same_line(old, norm, .70)
+                and gate.still_visible(self.gray, gray, self.boxes, boxes))
+
+
 def refire_blocked(key, fired_key, text_left):
     """True if a settled (speaker, norm) key is the line that already went
     through the gate, and must not go through it again.
@@ -1925,8 +1970,8 @@ def window_verdict(new_norm, speaker, recent_lines):
         # so before that gate covered extensions too, Paimon's "And then?"
         # made Leyla's own "And then I…" answer look
         # like a continuation of it, and Leyla was cut off at the front.
-        if new_norm != o and new_norm.startswith(o):
-            if len(new_norm) - len(o) < 8:   # trivial tail = jitter
+        if len(new_norm) > len(o) and same_spelling(new_norm[:len(o)], o):
+            if len(new_norm) - len(o) < EXTENSION_MIN:
                 return True, None
             if ext_base is None or len(o) > len(ext_base):
                 ext_base = o
@@ -3590,6 +3635,7 @@ def main():
     # from saying the same words — a real scene, two characters answering
     # with one identical line, and the second stayed silent.
     fired_key = None
+    held_dialogue = None
     # whether the fired line's TEXT has left the screen since it fired — see
     # refire_blocked() for why the speaker only counts once it has
     fired_text_left = False
@@ -4134,6 +4180,9 @@ def main():
                 continue
 
             state = screens.classify(blocks)
+            # A skipped OCR still decoded the current frame for the pixel
+            # gate. Never fetch a second frame just for repeat detection.
+            dialogue_gray = frame_gray if fresh_read else gate.last_gray
             # Narrow the gate to the blocks this line was built from. Handed
             # every block on the frame it watches the HUD and the UID too,
             # which sit over open world — see tools/change_gate.py.
@@ -4263,9 +4312,12 @@ def main():
                 # through while we're still reading the line under it, and
                 # dropping the option then would mean it is almost never
                 # read at a natural pace.
+                below = pending_choice["line"]
                 if (not pending_choice["armed"]
-                        and same_line(fired_key and fired_key[1],
-                                      pending_choice["line"])):
+                        and (same_line(fired_key and fired_key[1], below)
+                             or (held_dialogue and not fired_text_left
+                                 and held_dialogue.matches(
+                                     below, dialogue_gray, state.get("boxes"))))):
                     pending_choice["armed"] = True
                     pending_choice["t"] = time.monotonic()
                 # While the option is still ON SCREEN the read cannot be
@@ -4471,6 +4523,14 @@ def main():
                     # instead of waiting out the patient mid-sentence hold
                     state["dialogue"] = head
             key = (state["speaker"], normalize_text(state["dialogue"]))
+            dialogue = screen_kind in ("spoken", "comms")
+            if (dialogue and held_dialogue and not fired_text_left
+                    and key[1] != held_dialogue.norm
+                    and held_dialogue.matches(key[1], dialogue_gray, state.get("boxes"))):
+                # Keep the original decision, including a voiced skip, even
+                # if the nameplate and the line both flicker. A real gap or
+                # retyping releases it through fired_text_left below.
+                continue
             same_text = candidate is not None and key[1] == candidate[1]
             # a strict prefix is the typewriter growing, not jitter
             growing = (candidate is not None and not same_text
@@ -4565,6 +4625,9 @@ def main():
                 continue
             fired_key = key
             fired_text_left = False
+            held_dialogue = (HeldDialogue(key[1], dialogue_gray,
+                                          tuple(state.get("boxes") or ()))
+                             if dialogue else None)
             candidate_growing = False
             # Speak the BEST read of this line, not whichever frame happened
             # to trip the threshold. Includes 0.95-similar jitter variants so
@@ -4668,7 +4731,6 @@ def main():
             # and the render can wait for the verdict (just here)
             soft = usually_voiced(state["speaker"])
 
-            dialogue = screen_kind in ("spoken", "comms")
             rendered = dialogue_synthesis_text(
                 state["speaker"] if dialogue else None, speak_text, bool(ext_base))
             features = ("speaker_names",) if rendered != speak_text else ()

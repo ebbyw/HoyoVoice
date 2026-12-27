@@ -98,6 +98,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **An idle dialogue box keeps its first voiceover decision.** In a Windows
+  session the game voiced a short reply. After the choices appeared, OCR
+  alternated between two spellings of an eight-letter line and even read
+  the exclamation mark as a letter. HoyoVoice read the reply four times in
+  ten seconds. The reader now checks variations against the original line
+  while it stays visible. Larger spelling changes need matching text pixels.
+  It still lets another speaker echo the line after it clears. A stray
+  accent in an opening sentence also no longer makes the reader start over
+  when the rest arrives.
+
 - **Genshin pages opened in the middle of a conversation are read to the
   end.** A page of short lines, such as a poem, is centered in the panel
   and was not recognised as a page. Once it was, the read stopped after a
