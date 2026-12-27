@@ -9,7 +9,7 @@ from . import HOME, MODELS
 from .direction import CAST
 
 
-def save_audio(path, samples, rate):
+def normalize_audio(samples, rate):
     """Make a level-matched, mono audition copy without compressing the performance."""
     audio = np.asarray(samples, dtype=np.float32).reshape(-1)
     if not 8000 <= rate <= 96000 or not .12 * rate <= audio.size <= 60 * rate:
@@ -20,7 +20,11 @@ def save_audio(path, samples, rate):
     chunks = np.array_split(audio, max(1, len(audio) // (rate // 50)))
     power = np.array([np.mean(chunk ** 2) for chunk in chunks])
     rms = np.sqrt(np.mean(power[power > power.max() * .001]))
-    audio = audio * min(.105 / rms, .96 / np.max(np.abs(audio)))
+    return audio * min(.105 / rms, .96 / np.max(np.abs(audio)))
+
+
+def save_audio(path, samples, rate):
+    audio = normalize_audio(samples, rate)
     dest = Path(path)
     temp = dest.with_suffix(".part")
     sf.write(temp, audio, rate, format="WAV", subtype="PCM_16")

@@ -2387,6 +2387,12 @@ class Speech:
         import soundfile as sf
         self.np, self.sf = np, sf
         self.tts = backend.create_tts()
+        self.qwen = None
+        if (os.environ.get("HOYOVOICE_DIALOGUE") == "qwen"
+                and os.environ.get("HOYOVOICE_BACKEND") != "replay"):
+            from voice_lab.qwen import Qwen
+            self.qwen = Qwen()
+            print("Qwen3-TTS enabled for dialogue and Test TTS", flush=True)
         self.player = backend.create_player(DEVICES)
         self._stream = None
         self.sia = SentimentIntensityAnalyzer()
@@ -2406,6 +2412,8 @@ class Speech:
         try:
             if not observing["on"]:
                 self.tts.synth("Ready.", "af_heart", 1.0)
+                if getattr(self, "qwen", None):
+                    self.qwen.synth("Ready.", "Serena", "Speak naturally.")
         except Exception as exc:
             # A cold read can still succeed after a transient load error.
             print(f"[speech warm-up skipped: {exc}]", flush=True)
@@ -2532,7 +2540,7 @@ class Speech:
         return self.np.concatenate(
             [x for p in pieces for x in (p, gap)][:-1])
 
-    def try_synth(self, spk, text, voice, base_speed=1.0):
+    def try_synth(self, spk, text, voice, base_speed=1.0, *, dialogue=False):
         """synth() for the callers on the orchestrator thread, where an
         exception is the whole session: the reading pump and the choice
         reader synthesize inline, and one chunk kokoro rejected took the
@@ -2541,7 +2549,7 @@ class Speech:
         the caller gets (None, None, 0) — the line is dropped, not the
         app."""
         try:
-            return self.synth(text, voice, base_speed)
+            return self.synth(text, voice, base_speed, dialogue=dialogue)
         except Exception as exc:
             err = f"{type(exc).__name__}: {exc}"
             add_event(f"synth failed — {err[:80]}", "yield", spk, text,
@@ -2549,23 +2557,30 @@ class Speech:
             print(f"[synth failed — {err}] {text[:60]}", flush=True)
             return None, None, 0
 
-    def synth(self, text, voice, base_speed=1.0, *, stream=None):
+    def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
+        actor = None
+        if dialogue and getattr(self, "qwen", None) and not self.qwen.failed:
+            from voice_lab.qwen import actor_for
+            actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
         audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
-                                             stream=stream)
+                                             stream=stream, actor=actor)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
     def _render(self, text, voice, base_speed, design, *, preview=False,
-                literal=False, stream=None):
+                literal=False, stream=None, actor=None):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
-        speed = round(base_speed * pace * self.sentiment_speed(text), 3)
+        speed = kokoro_speed = round(base_speed * pace * self.sentiment_speed(text), 3)
         t0 = time.monotonic()
         audible = False
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
+        if actor:
+            from voice_lab.qwen import delivery
+            note = delivery(text, self.sia.polarity_scores(text)["compound"])
         for kind, val in parts:
             if kind == "play":
                 pieces.append(self.effect(val))
@@ -2579,8 +2594,13 @@ class Speech:
                 with self._lock("_synth_lock"):
                     if stream and stream.cancelled.is_set():
                         return None, speed, 0
-                    clip = self.trim(self.tts.synth(sentence, voice, speed))
-                clip = voice_design.process(clip, design)
+                    clip = self.qwen.synth(sentence, actor, note) if actor else None
+                    if clip is None:
+                        actor = None
+                        clip = self.tts.synth(sentence, voice, kokoro_speed)
+                # Qwen controls its own pace. Only Kokoro uses saved voice effects.
+                speed = 1. if actor else kokoro_speed
+                clip = voice_design.process(self.trim(clip), None if actor else design)
                 if streaming and not pieces:
                     streaming = clip is not None and len(clip) >= STREAM_MIN_SAMPLES
                 if streaming:
@@ -2665,7 +2685,7 @@ class Speech:
             return .01
 
     def say(self, text, voice, base_speed=1.0):
-        audio, speed, synth_ms = self.synth(text, voice, base_speed)
+        audio, speed, synth_ms = self.synth(text, voice, base_speed, dialogue=True)
         self.play(audio)
         return synth_ms, speed
 
@@ -3132,7 +3152,10 @@ def repeat_story(speech):
     else:
         spoken = text
     voice, base = pick_voice(speaker)
-    audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
+    if story.dialogue:
+        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True)
+    else:
+        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
     if audio is None or not len(audio):
         raise RuntimeError("Could not repeat this line. Check the reader log.")
     speech.play(audio, features=features)
@@ -3562,6 +3585,7 @@ def main():
     register_custom_voices(speech)
 
     port = start_webui({"events": events, "voices": VOICES,
+                        "qwen": getattr(speech, "qwen", None),
                         "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
                         "unknown": unknown_speakers, "metrics_fn": metrics,
@@ -4850,6 +4874,7 @@ def main():
                       and voice not in VOICES.get("custom_voices", {}))
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
+                kwargs={"dialogue": dialogue},
                 daemon=True)
             speculative = speculate_synth(state["speaker"], candidate_t0)
             if speculative:
@@ -5032,6 +5057,8 @@ def main():
         yield_state["stop"].set()
         screen_read.cancel(speech)
         speech.stop()
+        if getattr(speech, "qwen", None):
+            speech.qwen.close()
         # let an in-flight swap finish first: killing mid-swap leaves the
         # worker to respawn ffmpeg AFTER we quit, and an orphaned capture
         # keeps overwriting the frame file for the next run

@@ -8,6 +8,10 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 [Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
 
+### Try Qwen3-TTS on Windows RTX
+
+On this branch, run `./Qwen.cmd setup` in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Run `./Qwen.cmd start` to test dialogue in the live reader. See the [Windows prototype guide](voice_lab/Windows.md) for timing, voice selection and how to switch back.
+
 ### Optional voice comparison on Apple Silicon
 
 [Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.

@@ -11,7 +11,7 @@ PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.model", "*.jinja", "*.tiktoke
 
 def installed(key, repo):
     try:
-        manifest = json.loads((HOME / (key + ".files")).read_text())
+        manifest = json.loads((HOME / (key + ".files")).read_text(encoding="utf-8"))
         if manifest["repo"] != repo:
             return False
         root = Path(snapshot_download(repo, local_files_only=True, allow_patterns=PATTERNS))
@@ -35,7 +35,8 @@ def prepare():
                          for p in root.rglob("*") if p.is_file()}
                 if not any(name.endswith(".safetensors") for name in files):
                     raise RuntimeError("Missing model weights")
-                (HOME / (key + ".files")).write_text(json.dumps({"repo": repo, "files": files}))
+                (HOME / (key + ".files")).write_text(
+                    json.dumps({"repo": repo, "files": files}), encoding="utf-8")
                 break
             except Exception as exc:
                 if attempt == 3:

@@ -216,6 +216,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
       <select id="sayVoice" aria-label="Test voice"></select>
       <button onclick="say()">Speak</button>
+      <div id="qwenStatus" class="voice" hidden></div>
     </div>
     <div style="margin-top:8px">
       <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Voice designer &amp; audition studio →</a>
@@ -416,6 +417,9 @@ async function tick(){
   try{
     const s=await (await fetch('/api/state')).json();
     observing=s.observing;
+    const qwenStatus=document.getElementById('qwenStatus');
+    qwenStatus.hidden=!s.qwen_status;
+    qwenStatus.textContent=s.qwen_status||'';
     const announcement=document.getElementById('readerAnnouncement');
     const statusText=s.accessibility?.enabled && s.accessibility.status?s.reader_status:'';
     if(announcement.textContent!==statusText) announcement.textContent=statusText;
@@ -457,6 +461,8 @@ async function tick(){
        'anchor avg '+m.anchor_avg_ms+'ms','roi crops '+m.roi_crops,
        'lines/min '+m.lines_per_min].map(x=>'<span class="pill">'+x+'</span>').join('');
     const vname=x=>{const i=x.indexOf('_');
+      const actor=s.qwen_voices?.[x];
+      if(actor) return actor+' · '+x;
       return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
     const row=(ch,voice,assigned,auto)=>{
@@ -475,7 +481,7 @@ async function tick(){
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
       '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
       '<td></td><td></td><td></td></tr>';
-    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults]);
+    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices]);
     if(castFp!==lastCastFp&&!interacting('casting')){
       lastCastFp=castFp;
       let rows='';
@@ -488,7 +494,7 @@ async function tick(){
       document.querySelector('#casting tbody').innerHTML=rows;
       filterCast();   // rebuild wipes row visibility — re-apply the search
     }
-    const voicesFp=s.voices.join(',');
+    const voicesFp=JSON.stringify([s.voices,s.qwen_voices]);
     for(const id of ['sayVoice','newVoice']){
       const el=document.getElementById(id);
       // rebuilt when a voice is installed or removed; the current pick survives
@@ -842,6 +848,12 @@ def start_webui(shared, port=DASHBOARD_PORT):
 
     @app.get("/api/state")
     def state():
+        qwen = shared.get("qwen")
+        actors = {}
+        if qwen and not qwen.failed:
+            from voice_lab.qwen import actor_for
+            overrides = shared["voices"].get("settings", {}).get("qwen_voices")
+            actors = {v: actor_for(v, overrides) for v in catalog()}
         return jsonify({
             "events": list(shared["events"]),
             "characters": shared["voices"]["characters"],
@@ -850,6 +862,8 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "always_read": shared["voices"].get("always_read", []),
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
+            "qwen_status": getattr(qwen, "status", ""),
+            "qwen_voices": actors,
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),
             "custom_sources": {
                 k: v.get("source", "") for k, v in

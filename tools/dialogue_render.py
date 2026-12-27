@@ -22,11 +22,11 @@ class DialogueRender:
                 self._clips.append(audio)
                 self.ready.set()
 
-    def run(self, speech, text, voice, base_speed, stream):
+    def run(self, speech, text, voice, base_speed, stream, *, dialogue=True):
         audio = None
         try:
             audio, speed, _ = speech.synth(
-                text, voice, base_speed, stream=self if stream else None)
+                text, voice, base_speed, stream=self if stream else None, dialogue=dialogue)
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             if self.ready.is_set() and not self.cancelled.is_set():

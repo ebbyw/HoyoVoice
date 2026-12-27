@@ -3,3 +3,6 @@
 
 # Dashboard screenshots must stay byte-for-byte intact across platforms.
 *.png binary
+
+# Windows command launcher
+*.cmd text eol=crlf

@@ -1,0 +1,38 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+set "PYTHONUTF8=1"
+set "PY=.venv\Scripts\python.exe"
+if /i "%~1"=="setup" goto setup
+if not exist "%PY%" goto missing
+if /i "%~1"=="stop" goto stop
+if not exist ".voice-lab\rtx\model\speech_tokenizer\model.safetensors" goto missing
+if /i "%~1"=="start" goto start
+if /i "%~1"=="benchmark" goto benchmark
+echo Usage: Qwen.cmd setup ^| benchmark ^| start ^| stop
+pause
+exit /b 1
+
+:setup
+if not exist "%PY%" (
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\setup.ps1"
+    if errorlevel 1 exit /b 1
+)
+"%PY%" -m voice_lab.setup_rtx
+if errorlevel 1 exit /b 1
+:benchmark
+"%PY%" -u -m voice_lab.benchmark
+exit /b %errorlevel%
+
+:start
+set "HOYOVOICE_DIALOGUE=qwen"
+"%PY%" hoyovoice.py start
+exit /b %errorlevel%
+
+:stop
+"%PY%" hoyovoice.py stop
+exit /b %errorlevel%
+
+:missing
+echo Run Qwen.cmd setup in this folder first.
+exit /b 1

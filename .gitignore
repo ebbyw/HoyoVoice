@@ -81,3 +81,6 @@ after.json
 # Isolated audition environment, downloaded models, generated speech and casts
 .voice-lab/
 /HoyoVoice Lab.app/
+
+# Private local playback references, logs and comparison exports
+/*-reference-20??-??-??/

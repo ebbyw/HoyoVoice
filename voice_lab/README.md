@@ -28,6 +28,8 @@ All models, packages, generated references, takes and logs live in the ignored `
 
 The browser interface, director and take manager are independent of MLX. Inference uses [Kokoro](https://huggingface.co/prince-canuma/Kokoro-82M), [Qwen3-TTS CustomVoice](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit), [VoxCPM2](https://huggingface.co/mlx-community/VoxCPM2-8bit) and [Qwen3](https://huggingface.co/mlx-community/Qwen3-1.7B-4bit). Weights and third-party packages retain their respective licenses and are downloaded separately.
 
-The lab currently supports Apple Silicon only. A Windows port needs an equivalent to `MacEngines.predict` and `MacEngines.render`, native model downloads and device tests. The existing Windows reader remains available unchanged. Live streaming, game capture and automatic conversation history are outside this standalone experiment.
+The three-engine studio is for Apple Silicon. Run **BenchmarkVoices.command** after setup for a separate, repeatable comparison of Kokoro and Qwen on five short lines. Paired WAVs and timings go to `.voice-lab/benchmark`. The [Windows RTX prototype](Windows.md) runs the same benchmark and offers Qwen in the live reader. It uses PyTorch in its own environment.
+
+On a Mac with both the normal reader and Voice Lab installed, the same optional dialogue path can be selected with `HOYOVOICE_DIALOGUE=qwen .venv/bin/python hoyovoice.py start`. Stop the previous reader first. A normal start restores Kokoro.
 
 Run offline tests from the project root with `.voice-lab/venv/bin/python -m unittest voice_lab.test_lab`. The tests use synthetic signals and do not exercise the MLX hardware. To verify model behavior, audition the output in the studio.
