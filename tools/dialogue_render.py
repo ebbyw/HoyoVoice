@@ -14,11 +14,16 @@ class DialogueRender:
         self._done = False
         self.error = None
         self.speed = None
+        self.event = None
+        self.actor = None
+        self.mixed = False
+        self._actors = set()
 
-    def publish(self, audio, speed):
+    def publish(self, audio, speed, actor):
         with self._lock:
             if not self.cancelled.is_set() and audio is not None and len(audio):
                 self.speed = speed
+                self._actors.add(actor)
                 self._clips.append(audio)
                 self.ready.set()
 
@@ -44,4 +49,9 @@ class DialogueRender:
         """Drain in order, batching sentences already ready for one play."""
         with self._lock:
             clips, self._clips = self._clips, []
+            # Only count clips handed to the player. A failure on a later
+            # sentence can add Kokoro (None) after a Qwen opening.
+            if clips and self._actors:
+                self.actor = next((a for a in self._actors if a), None)
+                self.mixed = len(self._actors) > 1
             return clips, self._done

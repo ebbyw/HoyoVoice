@@ -137,6 +137,20 @@ a.btn:hover{border-color:#7ec97e}
 .pill{display:inline-block;background:#1e2027;border-radius:10px;padding:2px 10px;margin:2px 6px 2px 0;font-size:12px}
 #log.hidden{display:none}.muted{color:#778}.voice{color:#8ab4f8}
 .live{color:#7ec97e}.paused{color:#e0605e}
+#enginePanel{background:#1b1e26;border:1px solid #383e4c;border-radius:10px;padding:12px 14px;margin:0 0 15px}
+#enginePanel h2{margin:0;color:#f1f3f9;font-size:15px}
+#engineRow{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;justify-content:space-between}
+#engineButtons{display:flex;gap:3px;background:#12141a;padding:3px;border-radius:8px}
+#engineButtons button{padding:7px 13px;background:transparent;color:#c8cdd9;border:1px solid transparent;font-weight:600}
+#engineButtons button[aria-pressed=true]{background:#afceff;color:#112447}
+#engineButtons button:enabled:hover{border-color:#afceff}
+#engineButtons button:disabled{cursor:default}
+#engineInfo,#engineError,#engineHelp{margin:7px 0 0;line-height:1.45;overflow-wrap:anywhere}
+#engineHelp{color:#bac1d0;font-size:13px}
+#engineInfo{color:#a1e2bc;font-weight:600}
+#engineInfo[data-state=loading]{color:#afceff}
+#engineInfo[data-state=fallback],#engineError{color:#ffd479}
+#enginePanel a{color:#afceff}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -172,6 +186,19 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <div class="cols">
   <div>
     <div id="status" class="muted" style="font-size:16px;margin-bottom:10px"></div>
+    <section id="enginePanel" aria-labelledby="engineTitle">
+      <div id="engineRow">
+        <h2 id="engineTitle">Dialogue engine</h2>
+        <div id="engineButtons" role="group" aria-labelledby="engineTitle">
+          <button id="useQwen" type="button" aria-pressed="false" disabled onclick="switchEngine('qwen')">Qwen3-TTS</button>
+          <button id="useKokoro" type="button" aria-pressed="false" disabled onclick="switchEngine('kokoro')">Kokoro</button>
+        </div>
+      </div>
+      <p id="engineInfo" role="status">Checking the reader…</p>
+      <p id="engineError" role="alert" hidden></p>
+      <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
+        Menus, choices and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
+    </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
     <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
     <div style="margin-bottom:6px">
@@ -219,7 +246,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <div id="qwenStatus" class="voice" hidden></div>
     </div>
     <div style="margin-top:8px">
-      <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Voice designer &amp; audition studio →</a>
+      <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Kokoro voice designer &amp; audition studio →</a>
     </div>
   </div>
   <div>
@@ -296,6 +323,42 @@ function interacting(id){const el=document.getElementById(id);
   const a=document.activeElement;   // block only for open controls, not mere hover
   return a&&el.contains(a)&&(a.tagName==='SELECT'||a.tagName==='INPUT');}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+let switching=false, engineVersion=0;
+function showEngine(s){
+  const info=document.getElementById('engineInfo'), qw=document.getElementById('useQwen'),
+        ko=document.getElementById('useKokoro');
+  const state=s.dialogue_engine, isQwen=state==='qwen'||state==='loading';
+  const text=state==='fallback'?s.qwen_status:
+    state==='loading'?'Loading Qwen3-TTS…':
+    isQwen?'Qwen3-TTS ready':s.setup_hint?'Kokoro active. '+s.setup_hint:'Kokoro active';
+  info.dataset.state=state;
+  if(info.textContent!==text) info.textContent=text;
+  qw.setAttribute('aria-pressed',String(isQwen));
+  ko.setAttribute('aria-pressed',String(!isQwen));
+  const label=state==='fallback'?'Retry Qwen3-TTS':'Qwen3-TTS';
+  if(qw.textContent!==label) qw.textContent=label;
+  qw.disabled=switching||!s.can_switch_engine||isQwen||!!s.setup_hint;
+  ko.disabled=switching||!s.can_switch_engine||state==='kokoro';
+}
+async function switchEngine(engine){
+  if(switching) return;
+  switching=true;
+  engineVersion++;
+  const err=document.getElementById('engineError');
+  err.hidden=true;
+  document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  try{
+    const res=await post('/api/dialogue-engine',{engine});
+    if(!res.ok) throw new Error((await res.json()).error);
+  }catch(e){
+    err.textContent=e.message||'Could not change the engine. Check the reader.';
+    err.hidden=false;
+  }finally{
+    switching=false;
+    engineVersion++;
+    refreshDashboard();
+  }
+}
 function toggleObserve(){post('/api/observe',{on:!observing});}
 function toggleLog(){hidden=!hidden;document.getElementById('log').classList.toggle('hidden',hidden);
   document.getElementById('toggleLog').textContent=hidden?'Show':'Hide';}
@@ -413,13 +476,21 @@ document.addEventListener('click',e=>{
     post('/api/delete',{character:decodeURIComponent(e.target.dataset.ch)});
   }
 });
+let nextPoll;
+function refreshDashboard(){
+  clearTimeout(nextPoll);
+  tick();
+}
 async function tick(){
+  const version=engineVersion;
   try{
     const s=await (await fetch('/api/state')).json();
+    if(switching||version!==engineVersion) return;
+    showEngine(s);
     observing=s.observing;
     const qwenStatus=document.getElementById('qwenStatus');
     qwenStatus.hidden=!s.qwen_status;
-    qwenStatus.textContent=s.qwen_status||'';
+    qwenStatus.textContent=s.dialogue_engine==='qwen'?'Last render: '+s.qwen_status:s.qwen_status||'';
     const announcement=document.getElementById('readerAnnouncement');
     const statusText=s.accessibility?.enabled && s.accessibility.status?s.reader_status:'';
     if(announcement.textContent!==statusText) announcement.textContent=statusText;
@@ -518,13 +589,18 @@ async function tick(){
       lastLogFp=logFp;
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
-      '<td class="voice">'+esc(e.actor?e.actor+' (qw)':e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
+      '<td class="voice">'+esc(e.actor?e.actor+' (qw)'+(e.mixed?' → '+e.voice+' (ko)':''):e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
       '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
-  }catch(err){document.getElementById('status').textContent='· disconnected';}
-  setTimeout(tick,1000);
+  }catch(err){
+    if(switching||version!==engineVersion) return;
+    document.getElementById('status').textContent='· disconnected';
+    document.getElementById('engineInfo').textContent='Waiting for the reader…';
+    document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  }
+  nextPoll=setTimeout(tick,1000);
 }
 document.getElementById('sayText').value='';
 tick();
@@ -737,8 +813,11 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 # "which shot ids?" was previously unanswerable from the
                 # log alone
                 shot = f"  shot #{e['id']}" if e.get("shot") else ""
+                voice = f"{e['voice']} (ko)" if e.get("voice") else ""
+                if e.get("actor"):
+                    voice = f"{e['actor']} (qw)" + (f" → {voice}" if e.get("mixed") else "")
                 out.append(f"  {e['t']}  {(e['speaker'] or '—'):20.20s} "
-                           f"{e['action']:34.34s} {(e['voice'] or ''):10s}"
+                           f"{e['action']:34.34s} {voice:10s}"
                            f"{speed}{shot}")
                 out.append(f"            {e['text']}")
                 if e.get("spoken"):   # the line as the synthesizer heard it
@@ -848,14 +927,32 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="This control is disabled. Check your settings."), 403
         return reader_command("reader_action", data["action"], data.get("shortcut", False))
 
+    @app.post("/api/dialogue-engine")
+    def dialogue_engine():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("engine") not in ("qwen", "kokoro"):
+            return jsonify(error="Choose Qwen3-TTS or Kokoro."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("dialogue_engine", data["engine"])
+
     @app.get("/api/state")
     def state():
-        qwen = shared.get("qwen")
+        speech = shared.get("speech")
+        qwen = getattr(speech, "qwen", None)
+        engine = "kokoro"
+        hint = ""
         actors = {}
-        if qwen and not qwen.failed:
+        if qwen and qwen.failed:
+            engine = "fallback"
+        elif qwen:
             from voice_lab.qwen import actor_for
+            engine = "qwen" if qwen.ready else "loading"
             overrides = shared["voices"].get("settings", {}).get("qwen_voices")
             actors = {v: actor_for(v, overrides) for v in catalog()}
+        elif speech is not None:
+            from voice_lab.qwen import setup_hint
+            hint = setup_hint()
         return jsonify({
             "events": list(shared["events"]),
             "characters": shared["voices"]["characters"],
@@ -864,6 +961,9 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "always_read": shared["voices"].get("always_read", []),
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
+            "dialogue_engine": engine,
+            "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",
+            "setup_hint": hint,
             "qwen_status": getattr(qwen, "status", ""),
             "qwen_voices": actors,
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),

@@ -30,7 +30,7 @@ if errorlevel 1 (
     echo Could not save HOYOVOICE_DIALOGUE. Use Qwen.cmd start instead.
     exit /b 1
 )
-echo Qwen dialogue is now on for hoyovoice.py start. Open a new PowerShell window first.
+echo Start HoyoVoice normally. Check Dialogue engine above Analytics on the dashboard.
 exit /b 0
 
 :benchmark

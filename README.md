@@ -10,7 +10,9 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 ### Try Qwen3-TTS on Windows RTX
 
-On this branch, run `.\Qwen.cmd setup` in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Try `.\Qwen.cmd scene` to hear two characters with short-term acting cues without launching the game. Run `.\Qwen.cmd start` to test dialogue in the live reader. A successful setup also saves `HOYOVOICE_DIALOGUE=qwen` for your Windows user, so later plain starts from a new PowerShell window use Qwen for dialogue. See the [Windows prototype guide](voice_lab/Windows.md) for timing, voice selection and how to switch back.
+Run `.\Qwen.cmd setup` once in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Then start HoyoVoice normally. On Windows this branch detects Qwen in the current checkout and starts it for dialogue and **Test TTS**. If the reader was already running, finish any recording and restart it once after updating.
+
+Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue engine** above **Analytics**. Wait for **Qwen3-TTS ready** or select **Kokoro** for this session. The log shows which voice spoke each line. For a two-character audition without the game, run `.\Qwen.cmd scene`. See the [Windows guide](voice_lab/Windows.md) for casting, timing and startup overrides.
 
 ### Optional voice comparison on Apple Silicon
 

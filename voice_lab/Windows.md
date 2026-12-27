@@ -16,7 +16,7 @@ cd HoyoVoice-Qwen
 
 If you're already on the feature branch, run only the last command. If there is no reader environment, it first runs the usual [Windows setup](../setup.ps1), which can install Python and FFmpeg through winget. If Python was just installed, reopen PowerShell in this folder and rerun setup. Existing readers keep their own Python packages, Kokoro models and cast. Repair a partial reader installation with the normal setup before continuing.
 
-Qwen has a separate environment under `.voice-lab\rtx`. The installer checks CUDA, downloads a pinned model revision and runs a five-line benchmark. No paid API, FlashAttention build or separate language model is needed. The benchmark fails visibly if Qwen can't generate speech. When it passes, setup saves `HOYOVOICE_DIALOGUE=qwen` for your Windows user. Later `hoyovoice.py start` commands from a new PowerShell window then use Qwen for dialogue. See [Switching back to Kokoro](#switching-back-to-kokoro) to turn that off.
+Qwen has a separate environment under `.voice-lab\rtx`. The installer checks CUDA, downloads a pinned model revision and runs a five-line benchmark. No paid API, FlashAttention build or separate language model is needed. A successful benchmark saves `HOYOVOICE_DIALOGUE=qwen` for your Windows user. The reader also detects the worker and model files in this checkout, so earlier installs work without repeating setup or opening a new terminal. A checkout missing these files starts on Kokoro and shows the setup command.
 
 Open **.voice-lab → benchmark** in Explorer. Play the same numbered WAVs from Kokoro and Qwen. Files are level matched. Rerun with `.\Qwen.cmd benchmark` while the reader is stopped. Each run replaces the previous benchmark WAVs and `timings.json`.
 
@@ -30,12 +30,16 @@ With the live reader stopped, run `.\Qwen.cmd scene` and open `.voice-lab\benchm
 
 ## Live test
 
-Finish any recording and stop the existing reader before switching. Connect the usual game feed and run `.\Qwen.cmd start`. It works in any window, including the one that ran setup. Open the [dashboard](http://127.0.0.1:8470/), wait for the Qwen status under **Test TTS**, select a voice and press **Speak**. Choose video, audio and speaker output, then **Resume**. The latest Qwen status shows the preset and the last sentence's render time. A cache hit can be nearly instant. Watch for late starts and pauses, especially after short opening sentences.
+Connect the usual game feed. Start HoyoVoice normally with `.\.venv\Scripts\python.exe hoyovoice.py start`. If you're updating a running copy, finish any recording and use `restart` once instead. The optional `.\Qwen.cmd start` shortcut still works.
 
-- Qwen handles normal dialogue, comms, Test TTS and spoken replays. Menus, choices, automatic page reads, screen reading and the voice designer stay on Kokoro. A worker failure switches the session back to Kokoro. Check `live.log` and restart to retry.
+1. Open the [reader dashboard](http://127.0.0.1:8470/#enginePanel) on the PC and look just below **Pause/Resume**, above **Analytics**. Refresh the page after an update.
+2. Under **Dialogue engine**, wait for **Qwen3-TTS ready**. The reader silently generates a short sample before reporting success. Choose the speaker output and a voice marked `(qw)` under **Test TTS**, then press **Speak**. Check the newest log entry for the preset that spoke.
+3. Select **Kokoro** or **Qwen3-TTS** between lines to compare the same text. The buttons affect this session and leave the saved cast intact. Choose video and audio inputs and press **Resume** when ready.
+
+- Qwen handles mapped dialogue, comms, Test TTS and spoken replays. Menus, choices, automatic page reads, screen reading and designer previews use Kokoro. A worker failure activates Kokoro. Check the dashboard message and `live.log`, then select **Retry Qwen3-TTS**. A buffered line restarts in Kokoro. If the opening already streamed, the log shows both voices in order.
 - The dashboard shows the Qwen preset alongside the saved voice ID. Each voice name is tagged with its own engine. A **Casting** entry such as `Serena (qw) · af_heart (ko)` means Qwen's Serena speaks that character's dialogue and Kokoro's `af_heart` reads everything else. A voice with only a `(ko)` name stays on Kokoro. The line log shows the voice that spoke each line, such as `Serena (qw)` or `af_heart (ko)`. Several IDs can share a preset. For example, Heart maps to Serena, Sarah to Vivian, Michael to Aiden and Onyx to Ryan. Saved Kokoro speed, pitch and effects only apply to Kokoro. Custom packs keep Kokoro unless explicitly mapped.
 - To override the mapping while stopped, add e.g. `"qwen_voices": {"af_bella": "Serena", "cu_my_pack": "Vivian"}` **inside** the existing `settings` object in your local `voices.json`. Substitute your own IDs. Available presets are Serena, Ryan, Aiden, Vivian, Dylan, Eric, Ono_Anna, Sohee and Uncle_Fu. Use `"kokoro"` as the value to keep a voice on Kokoro for dialogue too, e.g. `"bm_george": "kokoro"` for a British stock voice that would otherwise map to a preset with a different accent. Its label then shows only the `(ko)` name.
-- To try the scene's pairing in game, choose **Ono_Anna · af_sky** and **Vivian · af_sarah** for the two characters in **Casting**. Selecting a row also changes its saved Kokoro voice. Use a separate checkout if you want to keep your everyday casting untouched.
+- To try the scene's pairing in game, choose **Ono_Anna (qw) · af_sky (ko)** and **Vivian (qw) · af_sarah (ko)** for the two characters in **Casting**. Changing a character's selection also changes its saved Kokoro voice.
 - Named dialogue gets a stable pace instruction. The last three named Qwen turns that started playback contribute only a character name, a cue and a timestamp. A clear sign of surprise or concern can color that character's next quiet line for up to 30 seconds. Questions and warnings take priority. An ellipsis alone no longer asks for a hesitant read.
 - Pausing, clearing the log, switching games or detecting a loading screen clears the cue window. Skips, Test TTS and repeats never advance it. This is an English heuristic and can misread subtext. The Mac lab director and manual scene notes are separate. Generated speech may mispronounce or omit words.
 - The worker stays loaded and caches up to 32 sentence, voice and direction combinations in memory. It uses local pipes and runs offline. The reader's normal log and recording settings still apply.
@@ -44,14 +48,14 @@ Run `.\Qwen.cmd stop` to stop. A second start command leaves an already-running 
 
 ## Switching back to Kokoro
 
-After a successful setup, `.\.venv\Scripts\python.exe hoyovoice.py start` from a new PowerShell window also uses Qwen. The saved setting belongs to your Windows user, so it applies to every checkout of this branch. Checkouts of `main` ignore it.
+For a quick comparison, choose **Kokoro** in **Dialogue engine**. A normal restart selects Qwen again when installed. To start with Kokoro from the current PowerShell window, set `$env:HOYOVOICE_DIALOGUE = "kokoro"` before starting the reader.
 
-To use only Kokoro again, stop the reader, remove the setting and open a new PowerShell window before the next start.
+To default to Kokoro for your Windows user across checkouts of this branch, run the following command and start the reader from a new PowerShell window.
 
 ```powershell
-[Environment]::SetEnvironmentVariable("HOYOVOICE_DIALOGUE", $null, "User")
+[Environment]::SetEnvironmentVariable("HOYOVOICE_DIALOGUE", "kokoro", "User")
 ```
 
-For a single Kokoro session that keeps the setting, run `$env:HOYOVOICE_DIALOGUE = ""` in the current window before starting the reader. Running `.\Qwen.cmd setup` again turns Qwen back on.
+To restore automatic detection, replace `"kokoro"` with `$null` in that command and open a new window. Running `.\Qwen.cmd setup` again also turns Qwen back on.
 
 For CUDA errors, check `nvidia-smi`, update the driver and free GPU memory before repeating setup. If setup reports a missing reader package or Kokoro model, run `powershell -ExecutionPolicy Bypass -File .\setup.ps1` and retry. Keep recordings, logs and personal casting files out of Git.

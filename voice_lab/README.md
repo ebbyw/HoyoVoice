@@ -30,6 +30,6 @@ The browser interface, director and take manager are independent of MLX. Inferen
 
 The three-engine studio is for Apple Silicon. Run **BenchmarkVoices.command** after setup for a separate, repeatable comparison of Kokoro and Qwen on five short lines. Paired WAVs and timings go to `.voice-lab/benchmark`. The [Windows RTX prototype](Windows.md) runs the same benchmark and offers Qwen in the live reader. It uses PyTorch in its own environment.
 
-On a Mac with both the normal reader and Voice Lab installed, the same optional dialogue path can be selected with `HOYOVOICE_DIALOGUE=qwen .venv/bin/python hoyovoice.py start`. Stop the previous reader first. A normal start restores Kokoro.
+With both the Mac reader and Voice Lab installed, open **Dialogue engine** above **Analytics** in the [reader dashboard](http://127.0.0.1:8470/#enginePanel). Select **Qwen3-TTS** for this session or launch with `HOYOVOICE_DIALOGUE=qwen .venv/bin/python hoyovoice.py start`. A normal Mac start restores Kokoro. The separate Voice Lab on port 8471 runs its own auditions.
 
 Run offline tests from the project root with `.voice-lab/venv/bin/python -m unittest voice_lab.test_lab`. The tests use synthetic signals and do not exercise the MLX hardware. To verify model behavior, audition the output in the studio.

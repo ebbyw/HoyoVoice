@@ -677,7 +677,7 @@ def take_screenshot():
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
               can_replay=False, shot=False, extend=False, synth_text=None,
-              actor=None):
+              actor=None, mixed=False):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -709,7 +709,7 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
         # from a session log — the one question a bug report has to settle.
         "speaker": speaker, "text": text[:160], "voice": voice,
         # The Qwen preset that spoke instead of the saved Kokoro voice.
-        "actor": actor,
+        "actor": actor, "mixed": mixed,
         "spoken": said if said != text[:160] else None,
         "speed": round(speed, 2) if speed else None,
         "action": action, "cls": cls, "can_replay": can_replay,
@@ -2390,12 +2390,12 @@ class Speech:
         import soundfile as sf
         self.np, self.sf = np, sf
         self.tts = backend.create_tts()
-        self.qwen = None
-        if (os.environ.get("HOYOVOICE_DIALOGUE") == "qwen"
-                and os.environ.get("HOYOVOICE_BACKEND") != "replay"):
-            from voice_lab.qwen import Qwen
-            self.qwen = Qwen()
+        from voice_lab.qwen import Qwen, start_with_qwen
+        self.qwen = Qwen() if start_with_qwen() else None
+        if self.qwen:
             print("Qwen3-TTS enabled for dialogue and Test TTS", flush=True)
+        else:
+            print("Kokoro enabled for dialogue and Test TTS", flush=True)
         self.player = backend.create_player(DEVICES)
         self._stream = None
         self.sia = SentimentIntensityAnalyzer()
@@ -2408,6 +2408,35 @@ class Speech:
         self._synth_lock = threading.Lock()
         self._play_lock = threading.RLock()
 
+    def switch_dialogue(self, engine):
+        """Change only the running reader, without altering the saved cast."""
+        from voice_lab.qwen import Qwen, setup_hint
+        if os.environ.get("HOYOVOICE_BACKEND") == "replay":
+            raise RuntimeError("Engine changes are unavailable during replay.")
+        if engine not in ("qwen", "kokoro"):
+            raise ValueError("Choose Qwen3-TTS or Kokoro.")
+        old = self.qwen
+        if engine == "qwen":
+            if old and not old.failed:
+                return
+            hint = setup_hint()
+            if hint:
+                raise RuntimeError(hint)
+        if self.playing:
+            raise RuntimeError("Wait for the current line to finish or pause the reader.")
+        self.qwen = Qwen() if engine == "qwen" else None
+        if old:
+            old.close()
+        print(f"[dialogue engine] {engine}", flush=True)
+        self.warm_qwen()
+
+    def warm_qwen(self):
+        # The worker has its own lock. Loading the GPU model should neither
+        # block Kokoro menus nor depend on the reader starting paused.
+        if self.qwen:
+            threading.Thread(target=self.qwen.synth,
+                             args=("Ready.", "Serena", "Speak naturally."), daemon=True).start()
+
     def warm_up(self):
         """Do the first inference while paused. Don't queue behind a real read."""
         if not self._synth_lock.acquire(blocking=False):
@@ -2415,8 +2444,6 @@ class Speech:
         try:
             if not observing["on"]:
                 self.tts.synth("Ready.", "af_heart", 1.0)
-                if getattr(self, "qwen", None):
-                    self.qwen.synth("Ready.", "Serena", "Speak naturally.")
         except Exception as exc:
             # A cold read can still succeed after a transient load error.
             print(f"[speech warm-up skipped: {exc}]", flush=True)
@@ -2563,17 +2590,18 @@ class Speech:
     def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False, note=None):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
         actor = None
-        if dialogue and getattr(self, "qwen", None) and not self.qwen.failed:
+        qwen = getattr(self, "qwen", None) if dialogue else None
+        if qwen and not qwen.failed:
             from voice_lab.qwen import actor_for
             actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
         audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
-                                             stream=stream, actor=actor, note=note)
+                                             stream=stream, actor=actor, note=note, qwen=qwen)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
     def _render(self, text, voice, base_speed, design, *, preview=False,
-                literal=False, stream=None, actor=None, note=None):
+                literal=False, stream=None, actor=None, note=None, qwen=None):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
         speed = kokoro_speed = round(base_speed * pace * self.sentiment_speed(text), 3)
@@ -2597,17 +2625,23 @@ class Speech:
                 with self._lock("_synth_lock"):
                     if stream and stream.cancelled.is_set():
                         return None, speed, 0
-                    clip = self.qwen.synth(sentence, actor, note) if actor else None
-                    if clip is None:
+                    clip = qwen.synth(sentence, actor, note) if actor else None
+                    retry_line = bool(actor and clip is None and pieces and not streaming)
+                    if clip is None and not retry_line:
                         actor = None
                         clip = self.tts.synth(sentence, voice, kokoro_speed)
+                if retry_line:
+                    # Nothing has been published. Redo the whole line in one
+                    # voice after releasing the lock, including the opening.
+                    audio, speed, _ = self._render(text, voice, base_speed, design, stream=stream)
+                    return audio, speed, int((time.monotonic() - t0) * 1000)
                 # Qwen controls its own pace. Only Kokoro uses saved voice effects.
                 speed = 1. if actor else kokoro_speed
                 clip = voice_design.process(self.trim(clip), None if actor else design)
                 if streaming and not pieces:
                     streaming = clip is not None and len(clip) >= STREAM_MIN_SAMPLES
                 if streaming:
-                    stream.publish(clip, speed)
+                    stream.publish(clip, speed, actor)
                 pieces.append(clip)
                 if preview and clip is not None and self.np.any(self.np.abs(clip) > SILENCE):
                     audible = True
@@ -2679,6 +2713,8 @@ class Speech:
             # Keep the original t_play, VO window, log entry and Repeat.
             due = self._next_clip
             started = self._play_clip(self.join(clips))
+            if self._stream.event is not None:
+                self._stream.event["mixed"] = self._stream.mixed
             if started - due > .1:  # two watcher ticks beyond the planned gap
                 print(f"[dialogue stream] next clip {(started - due) * 1000:.0f} ms late",
                       flush=True)
@@ -3195,6 +3231,9 @@ def set_observing(speech, on):
 
 
 def reader_command(speech, cmd):
+    if cmd[0] == "dialogue_engine":
+        speech.switch_dialogue(cmd[1])
+        return {"ok": True}
     if cmd[0] == "accessibility":
         prefs = accessibility.validate(cmd[1])
         # Compare inside the queue. Another tab may have disabled a feature
@@ -3233,7 +3272,7 @@ def handle_commands(speech, recent_lines):
     stopped = False
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] in ("accessibility", "reader_action"):
+        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
                 continue
@@ -3612,9 +3651,10 @@ def main():
             pass
 
     register_custom_voices(speech)
+    speech.warm_qwen()
 
     port = start_webui({"events": events, "voices": VOICES,
-                        "qwen": getattr(speech, "qwen", None),
+                        "speech": speech,
                         "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
                         "unknown": unknown_speakers, "metrics_fn": metrics,
@@ -5090,7 +5130,10 @@ def main():
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
-                    actor=qwen_actor(speech, voice, dialogue))
+                    actor=render.actor or qwen_actor(speech, voice, dialogue),
+                    mixed=render.mixed)
+                if not done:
+                    render.event = events[-1]
             if not done:
                 print(f"[dialogue stream] {start_ms:.0f} ms after confirmation,"
                       f" {len(audio) / 24000:.2f}s buffered", flush=True)

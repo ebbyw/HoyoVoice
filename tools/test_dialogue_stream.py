@@ -57,6 +57,12 @@ class Player:
 
 
 def make_speech(engine):
+    # Keep timing tests on the simulated Kokoro engine on Qwen-enabled PCs.
+    with patch("voice_lab.qwen.start_with_qwen", return_value=False):
+        return make_reader(engine)
+
+
+def make_reader(engine):
     with patch.multiple(live.backend, create_tts=lambda: engine,
                         create_player=lambda devices: Player()):
         return live.Speech()

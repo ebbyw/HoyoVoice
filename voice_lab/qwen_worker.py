@@ -9,6 +9,8 @@ from . import HOME
 MODEL = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 REVISION = "0c0e3051f131929182e2c023b9537f8b1c68adfe"
 WEIGHTS = HOME / "rtx" / "model"
+MODEL_FILES = ("config.json", "model.safetensors", "speech_tokenizer/config.json",
+               "speech_tokenizer/model.safetensors")
 PREFIX = "HV_AUDIO "
 
 
@@ -27,8 +29,7 @@ def prepare():
     from huggingface_hub import snapshot_download
     snapshot_download(MODEL, revision=REVISION, local_dir=WEIGHTS, max_workers=3,
                       allow_patterns=["*.safetensors", "*.json", "*.txt", "speech_tokenizer/*"])
-    for name in ("config.json", "model.safetensors", "speech_tokenizer/config.json",
-                 "speech_tokenizer/model.safetensors"):
+    for name in MODEL_FILES:
         if not (WEIGHTS / name).is_file():
             raise RuntimeError(f"Missing {name}. Run Qwen.cmd setup again.")
 

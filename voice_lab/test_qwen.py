@@ -1,6 +1,9 @@
 """Hardware-free checks for the optional Windows worker and performance test."""
 import io
 import json
+import os
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -9,7 +12,40 @@ import numpy as np
 from . import qwen_worker
 from .benchmark import measure
 from .direction import CAST, CUES, QWEN
-from .qwen import Continuity, Qwen, actor_for, delivery
+from .qwen import Continuity, Qwen, actor_for, delivery, setup_hint, start_with_qwen
+
+
+class StartupTests(unittest.TestCase):
+    def test_windows_needs_local_worker_and_model_even_with_user_setting(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.platform", "win32"), \
+                patch.dict(os.environ, HOYOVOICE_BACKEND="", HOYOVOICE_DIALOGUE="qwen"), \
+                patch("voice_lab.qwen.worker_python", return_value=Path(tmp) / "python.exe"), \
+                patch("voice_lab.qwen.WEIGHTS", Path(tmp)):
+            self.assertIn("Qwen.cmd setup", setup_hint())
+            self.assertFalse(start_with_qwen())
+            for name in qwen_worker.MODEL_FILES:
+                path = Path(tmp) / name
+                path.parent.mkdir(exist_ok=True)
+                path.touch()
+            self.assertFalse(start_with_qwen())
+            (Path(tmp) / "python.exe").touch()
+            self.assertTrue(start_with_qwen())
+            del os.environ["HOYOVOICE_DIALOGUE"]
+            self.assertTrue(start_with_qwen())
+            os.environ["HOYOVOICE_DIALOGUE"] = "kokoro"
+            self.assertFalse(start_with_qwen())
+            os.environ["HOYOVOICE_DIALOGUE"] = ""
+            (Path(tmp) / "speech_tokenizer/model.safetensors").unlink()
+            self.assertFalse(start_with_qwen())
+
+    def test_mac_opt_in_and_replay(self):
+        with patch("sys.platform", "darwin"), patch.dict(
+                os.environ, HOYOVOICE_BACKEND="", HOYOVOICE_DIALOGUE=""):
+            self.assertFalse(start_with_qwen())
+            os.environ["HOYOVOICE_DIALOGUE"] = "qwen"
+            self.assertTrue(start_with_qwen())
+            os.environ["HOYOVOICE_BACKEND"] = "replay"
+            self.assertFalse(start_with_qwen())
 
 
 class ContinuityTests(unittest.TestCase):

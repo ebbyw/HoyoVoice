@@ -14,7 +14,47 @@ import numpy as np
 
 from . import HOME, ROOT
 from .direction import CAST, CUES, QWEN, context_cue
-from .qwen_worker import PREFIX
+from .qwen_worker import MODEL_FILES, PREFIX, WEIGHTS
+
+
+def worker_python():
+    return HOME / ("venv/bin/python" if sys.platform == "darwin" else "rtx/venv/Scripts/python.exe")
+
+
+def setup_hint():
+    """Check this checkout only. Never download or start a worker from an HTTP poll."""
+    if sys.platform == "darwin":
+        if not worker_python().is_file():
+            return "Run SetupVoiceLab.command in this HoyoVoice folder."
+    elif not worker_python().is_file() or any(not (WEIGHTS / name).is_file() for name in MODEL_FILES):
+        return r"Run .\Qwen.cmd setup in this HoyoVoice folder, then try again."
+    return ""
+
+
+def start_with_qwen():
+    """Normal Windows starts use the installed worker in this checkout."""
+    if os.environ.get("HOYOVOICE_BACKEND") == "replay":
+        return False
+    override = os.environ.get("HOYOVOICE_DIALOGUE", "").strip().lower()
+    if sys.platform == "win32":
+        # setx from another checkout is insufficient without local weights.
+        return override in ("", "qwen") and not setup_hint()
+    return override == "qwen"
+
+
+def failure_hint(exc):
+    # Keep paths, transcripts and raw exception details out of the status banner.
+    message = str(exc).lower()
+    if "out of memory" in message or "outofmemory" in message:
+        return "GPU memory is full. Close GPU-heavy apps and retry."
+    if "cuda" in message or "nvidia" in message:
+        return "Check the NVIDIA driver and CUDA installation, then retry."
+    if "metal" in message:
+        return "Check access to the Mac GPU, then retry."
+    if "timed out" in message:
+        return "The speech worker stopped or timed out. Check live.log and retry."
+    return setup_hint() or "Check live.log for the worker error, then retry."
+
 
 PACE = {
     "Vivian": "Bright, clear and conversational, with a light, brisk pace.",
@@ -114,13 +154,13 @@ class Qwen:
         self.continuity = Continuity()
         self.lock = Lock()
         self.status = "Qwen3-TTS · preparing"
+        self.ready = False
         self.failed = False
         self.closed = False
         self.cached = lru_cache(maxsize=32)(self._request)
 
     def _start(self):
-        mac = sys.platform == "darwin"
-        py = HOME / ("venv/bin/python" if mac else "rtx/venv/Scripts/python.exe")
+        py = worker_python()
         if not py.is_file():
             raise RuntimeError("Missing Qwen environment. Run setup first.")
         env = dict(os.environ, PYTHONUTF8="1", HF_HOME=str(HOME / "huggingface"),
@@ -134,6 +174,8 @@ class Qwen:
         cold = self.proc is None
         if cold:
             self._start()
+        if self.closed:
+            raise RuntimeError("Qwen worker closed.")
         proc = self.proc
         # A failed driver or a runaway generation must not hang the reader.
         deadline = Timer(120 if cold else 30, proc.kill)
@@ -164,10 +206,13 @@ class Qwen:
                 audio = self.cached(text, speaker, note)
                 ms = round(1000 * (perf_counter() - start))
                 self.status = f"Qwen3-TTS · {speaker} · {ms} ms for {len(audio) / 24000:.1f}s"
+                self.ready = True
                 print(f"[{self.status}]", flush=True)
                 return audio
             except Exception as exc:
-                self.status = "Qwen3-TTS unavailable · using Kokoro · see live.log"
+                if self.closed:
+                    return None
+                self.status = "Qwen3-TTS unavailable · using Kokoro. " + failure_hint(exc)
                 print(f"[{self.status}] {exc}", flush=True)
                 self.failed = True
                 self._stop()
