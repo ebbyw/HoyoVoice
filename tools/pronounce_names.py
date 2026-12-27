@@ -115,6 +115,27 @@ FIXES = {
     # the reading asked for by ear. "Gilgah-mesh" keeps the schwa
     # (ɡˈɪlɡəmˈɛʃ on both) and was rejected for it.
     "Gilgamesh": "Gil-gah-mesh",
+    # A Fontaine NPC, and French: both engines read the name by English
+    # rules — lˈɛpInpˈɔlɪn, "LEP-ine-PAW-lin", an /aɪ/ in the first half and
+    # the "au" of "Paul" in the second. The gloss is the user's,
+    # "Leh-peen-Po-leen", and its first chunk is the one that cannot ship
+    # as written: a chunk-final "eh" is /eɪ/ on both engines (the trap this
+    # file's header records), so that spelling is lˈApˈinpˈOlˈin,
+    # "LAY-peen-poh-leen". The p moves across the hyphen to close the
+    # vowel, the "Okhema" → "ah-kem-ah" move: "Lep-een-Po-leen" is
+    # lˈɛpˈinpˈOlˈin on both, the four syllables as glossed. "Lepeen-Po-leen"
+    # is the same segments with the first half's stress pulled back
+    # (lˈɛpinpˈOlˈin, "LEP-een") and is there to swap in if four even
+    # stresses sound chanted. Keyed on the hyphenated name as the game
+    # writes it; "Pauline" on its own is not respelled.
+    "Lepine-Pauline": "Lep-een-Po-leen",
+    # Fontaine again: nInˈɛt on both — "nye-NET", the /aɪ/ of "eye" for a
+    # plain i, the same fault as "Lynette" below. The user's gloss is
+    # "Nihn-eht", and neither chunk survives as written: "Nihn" sounds its
+    # h and a chunk-initial "eh" is /eɪ/ (nˈɪhnˈAt, "NIH-hn-ATE" — see
+    # "Enjou" above). "Nih-net" is nˈɪnˈɛt on both, the two sounds the
+    # gloss asks for, spelled the way "Lynette" → "Lih-net" already is.
+    "Ninette": "Nih-net",
     # --- Genshin: pinyin ---
     "Baizhu": "Bye-joo",
     "Beidou": "Bay-doe",
