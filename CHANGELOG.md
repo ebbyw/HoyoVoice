@@ -212,6 +212,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Changing headphones leaves the capture card alone.** If the card was
   missing, the device picker showed the first camera or microphone in
   its place. It now retains missing choices and sends only the changes.
+- **Lepine-Pauline and Ninette are read as French names.** Both engines
+  read the two Fontaine NPCs as "LEP-ine-PAW-lin" and "nye-NET". They
+  are now respelled "Lep-een-Po-leen" and "Nih-net", which measure
+  lˈɛpˈinpˈOlˈin and nˈɪnˈɛt on both. The spellings "Leh-peen" and
+  "Nihn-eht" were tried first and read "LAY-peen" and "NIH-hn-ATE".
+  This lives in `voices.json` too, so on each machine:
+
+  ```sh
+  python tools/pronounce_names.py --write
+  ```
 
 ## [0.14.0] - 2026-12-19
 
