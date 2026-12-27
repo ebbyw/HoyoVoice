@@ -1960,6 +1960,24 @@ def remember_line(recent_lines, speaker, norm, stack=False):
     recent_lines.append({"speaker": speaker, "norm": norm})
 
 
+def extension_speaker(speaker, ext_base, recent_lines):
+    """Who speaks the remainder of a line that grew.
+
+    The typewriter never changes speaker mid-line, so a remainder whose
+    own nameplate read came back empty belongs to whoever spoke the
+    prefix. window_verdict already lets an unread plate continue a named
+    speaker's line; without this the remainder was then cast from the
+    empty plate, and one line went out in two voices — the speaker's,
+    then the narrator's (2026-12-27 15:42). A plate that DID read is never
+    overruled."""
+    if speaker or not ext_base:
+        return speaker
+    for e in recent_lines:
+        if e["norm"] == ext_base and e["speaker"]:
+            return e["speaker"]
+    return speaker
+
+
 def window_verdict(new_norm, speaker, recent_lines):
     """Judge a settled line against the recent window. Returns
     (dup, ext_base):
@@ -4788,6 +4806,9 @@ def main():
                 last_dup_logged = new_norm
                 continue
 
+            # before the window entry below takes the grown text
+            state["speaker"] = extension_speaker(state["speaker"], ext_base,
+                                                 recent_lines)
             speak_text = state["dialogue"]
             if ext_base:
                 # map the normalized prefix length back to a raw split point

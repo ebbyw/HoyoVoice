@@ -99,6 +99,25 @@ def test_prefix_accent_correction_does_not_restart_the_line():
                                "Mira", win) == (False, None)
 
 
+def test_remainder_keeps_the_speaker_when_the_plate_is_lost():
+    n = live.normalize_text
+    win = deque(maxlen=live.DEDUP_WINDOW)
+    base = n("Signal found… Please wait.")
+    live.remember_line(win, "Mira", base)
+    new = n("Signal found… Please wait. Sorting the lanterns…")
+    # the plate read dropped out while the line was still typing: the
+    # remainder is still Mira's, not the narrator's
+    assert live.window_verdict(new, None, win) == (False, base)
+    assert live.extension_speaker(None, base, win) == "Mira"
+    # a plate that did read is never overruled, and a new line has no
+    # earlier speaker to borrow
+    assert live.extension_speaker("Vera", base, win) == "Vera"
+    assert live.extension_speaker(None, None, win) is None
+    narrated = deque(maxlen=live.DEDUP_WINDOW)
+    live.remember_line(narrated, None, base)
+    assert live.extension_speaker(None, base, narrated) is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
