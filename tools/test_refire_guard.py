@@ -14,6 +14,9 @@ Run directly or under pytest:
 """
 import os
 import sys
+from collections import deque
+
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -47,6 +50,53 @@ def test_different_text_never_blocked():
         assert not live.refire_blocked(("Ebby", OTHER), ("Ebby", LINE),
                                        text_left=left)
     assert not live.refire_blocked(("Ebby", LINE), None, text_left=False)
+
+
+def test_held_dialogue_variants():
+    # Eight letters with i/j jitter scored 0.875. The original voiced
+    # verdict was followed by four reads in ten seconds (Windows, Nov 12).
+    n = live.normalize_text
+    held = live.HeldDialogue(n("My senior!"), None, ())
+    for text in ("Mysenjor!", "My senior!", "My senjor!", "Myseniorl"):
+        assert held.matches(n(text), None, ()), text
+    for text in ("My junior!", "My senior! Come back.", "My senator!"):
+        assert not held.matches(n(text), None, ()), text
+    assert not live.HeldDialogue("route12", None, ()).matches("route13", None, ())
+    assert not live.HeldDialogue("wait", None, ()).matches("want", None, ())
+    assert not live.HeldDialogue(LINE * 4, None, ()).matches(
+        LINE * 4 + "gohomenow", None, ())
+
+
+def test_pixels_support_a_noisy_read_but_not_a_new_line():
+    # The same OCR box can contain two entirely different lines. Compare
+    # both the original and the newly detected rows, never just the layout.
+    box = dict(x=.2, y=.45, w=.35, h=.1)
+    gray = np.zeros((240, 400), dtype=np.float32)
+    gray[112:126, 91:193:3] = 210
+    held = live.HeldDialogue("attheport", gray, [box])
+    assert held.matches("atthepon", gray.copy(), [box])
+    assert not held.matches("atthepon", None, [box])
+    assert not held.matches("atthepon", gray, [])
+    assert not held.matches("atthepon", gray[:180], [box])
+    changed = gray.copy()
+    changed[112:126, 173:193] = 0
+    assert not held.matches("atthepon", changed, [box])
+    changed = gray.copy()
+    changed[165:180, 91:193:3] = 210
+    assert not held.matches("atthepon", changed, [box, dict(box, y=.25)])
+    assert not held.matches("anotherday", gray, [box])
+
+
+def test_prefix_accent_correction_does_not_restart_the_line():
+    n = live.normalize_text
+    win = deque(maxlen=live.DEDUP_WINDOW)
+    base = n("Phew… Never mind.")
+    live.remember_line(win, "Mira", base)
+    new = n("Phew… Néver mind. We found the lantern.")
+    assert live.window_verdict(new, "Mira", win) == (False, base)
+    assert live.window_verdict(new, "Vera", win) == (False, None)
+    assert live.window_verdict(n("Phew… Never mine. The claim expired."),
+                               "Mira", win) == (False, None)
 
 
 if __name__ == "__main__":

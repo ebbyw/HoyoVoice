@@ -30,7 +30,7 @@ Both capture paths must deliver **48 kHz stereo signed 16-bit PCM**, 192,000 byt
 |---|---|
 | `vad` | Recent speech probability and input level. `NO AUDIO` means no recent VAD chunks. `LAG` appears when the reader trails the feed by more than half a second. A backlog over one second is dropped to catch up. |
 | `spoken`, `skipped(voiced)`, `yielded` | Reads started, lines left to the game and reads cut short by late voiceover. The log tells you which character and line each decision affected. |
-| `synth avg`, `synth saved` | Time spent synthesizing and renders avoided because the speaker was usually voiced and the game spoke again. |
+| `synth avg`, `synth saved` | Time spent synthesizing and renders avoided when the speaker is usually voiced or the game is already clearly speaking. |
 | `ocr avg`, `ocr saved` | Cost of actual OCR calls and calls avoided by reusing unchanged blocks. The startup probe tests a different workload. |
 | `anchor avg`, `roi crops` | Time spent matching screen markers and number of OCR calls limited to a region of interest. |
 | `lost frames`, `fused reads` | Unusable reads include torn frames and rows merged into an unreadable block. Fused reads count toward both totals. |
@@ -61,6 +61,8 @@ When near-identical reads disagree, the vote includes the earlier variants. One 
 4. **Resolve the speaker.** A fuzzy match with a cutoff of 0.8 corrects small variations in known names. Quoted names stay separate, so `"Narrator"` can be a character. For partial nameplates of at least four normalized characters, the longest matching known name can recover a dropped title. An implausible speaker label generally falls back to the narrator, avoiding a new cast entry for screen clutter.
 5. **Check repeats.** A nameplate that flickers while the text stays put cannot trigger a second read. After the text leaves, two different characters can echo the same words. Ordinary dialogue counts as a repeat only if both speaker and line match the previous entry. A choice keeps each option beside the preceding dialogue so a selected answer repeated by the game can be recognized. The recent history survives a restart for ten minutes. **Clear** forgets it without firing the current screen again.
 
+The first settled dialogue read stays the reference while its text remains on screen. This includes a line the game voiced. On a short reply, a misread `i` or `j` can change the spelling enough to sound new. For a less certain match the reader compares the original and current text pixels in both sets of boxes. A genuine continuation still goes through voice detection, and a corrected accent in an earlier sentence keeps the same starting point for the remainder.
+
 One or two story options wait until the line underneath has been handled and speech has stopped. Two are joined by an ellipsis. A menu of three or more is logged and stays silent. The [screen guide](../README.md#what-it-recognizes) distinguishes these prompts from chat reply buttons and lists the panels supported by each profile.
 
 ## Detecting game voiceover
@@ -69,7 +71,11 @@ One or two story options wait until the line underneath has been handled and spe
 
 **Does the game usually voice this character?** The normal gate accepts one decisive spike, two strong chunks or about a quarter second of moderate speech. At least three voiced observations and a voiced share of 75% or more across the last eight observations enable a more sensitive check. Each line HoyoVoice reads counts against that share. A new speaker gets the benefit of the doubt when the evidence is ambiguous.
 
-For most speakers, Kokoro prepares the line while the gate listens. For a usually voiced speaker synthesis waits for the verdict. In one session, 25 of the last 30 voiced skips used that more sensitive check. Waiting saved work on those 25 lines at the cost of one synthesis delay on an occasional silent line. The dashboard counts the avoided renders under `synth saved`.
+While the reader starts paused, Kokoro renders a short phrase silently to pay the first-use cost before the scene. The phrase never enters playback, recordings or statistics. An immediate resume can still encounter a cold engine.
+
+For most speakers, Kokoro prepares the line while the gate listens. A usually voiced speaker or already decisive game speech lets synthesis wait for the verdict. The preliminary check only schedules work. It ignores audio before the line appeared and keeps the ordinary render if audio is still warming up. The same detector makes the final decision and the dashboard counts avoided renders under `synth saved`.
+
+The normal listening window extends 200 ms past stabilization. When a new dialogue render takes longer, the reader checks for speech again before playback. The late watcher picks up from that check, including the opening of the line. A typed continuation keeps its own decision while it waits for an earlier sentence to finish. A later character's voice could otherwise silence it. If the watcher interrupts that earlier sentence for voiceover, it cancels the waiting continuation too.
 
 **Processed voices.** Dialogue often rises in the stereo center relative to the sides. A burst needs supporting evidence such as faint speech, a voiced track record or a known exception. An unqualified center burst let engine rumble suppress four silent NPC lines in a train scene.
 
@@ -123,7 +129,9 @@ Most replacements ignore case. Put names that double as everyday words in `setti
 ### Delivery and voice design
 
 - **Interjections and stammers.** `Shh` once came out as individual letters and `W-what` began with “double-you.” The spoken form uses `shush` and `Wuh-what`. The stammer repair checks the following word, leaving `X-ray` and `T-shirt` intact.
-- **Sentences.** A long utterance beginning with `Huh!?` hissed into the next word. Changing punctuation and the name respelling made no audible difference. Synthesizing each sentence separately fixed the opening. The player joins the clips with an 80 ms gap. A second invocation cost about 50 ms in that test.
+- **Sentences.** A long utterance beginning with `Huh!?` hissed into the next word. Changing punctuation and the name respelling made no audible difference. Synthesizing each sentence separately fixed the opening. The player aims for an 80 ms gap between sentences and waits for the output device to finish each clip.
+- **Starting a confirmed line.** With a built-in voice, the reader can play the first complete sentence while the others render. One 817 ms opening ran out of audio during a busy timing run. Requiring at least a second of trimmed opening audio covered all 60 eligible lines in two replays of 263 samples. This checks the length of audio already prepared. Shorter openings, custom voices, announced names, sound effects and typed continuations stay in a single buffer.
+- **Checking timing.** In a downloaded log, `[dialogue stream]` gives the time from text confirmation to the player call and the duration already buffered. A second message flags a subsequent clip over 100 ms late. These times exclude speaker output latency. The whole line shares one voice, pace, Repeat entry and voiceover check. Stop or a late interruption cancels pending audio. Recordings keep each clip's actual start and any early stop.
 - **Stage directions.** Map the inside of `*cough*` to an audio path in `settings.sound_effects`, a phrase to speak, or `""` for silence. Unmapped directions are read as words. Audio files are converted to the speech format and spliced in place.
 - **Pace.** The sentiment adjustment uses the original line before respelling, with a multiplier bounded between 0.90 and 1.12. It multiplies the cast speed and the design's speed. This is why the same voice can deliver a quiet line at a different pace from an exclamation.
 - **Blending.** Kokoro represents a voice with a style tensor. Relative weights are normalized to sum to one. A 3:1 blend and a 75:25 blend give the same result. The saved tensor lives in `voices_custom/` and its controls and source references live in `voices.json`. Only the synthesized pieces receive the design's processing. See [auditions](../README.md#designing-and-auditioning-voices) and [moving recipes](../README.md#moving-a-cast-between-machines).
@@ -178,6 +186,7 @@ All paths are relative to the repository root.
 | Path | Responsibility |
 |---|---|
 | [`live.py`](../live.py) | Capture loop, stabilization, casting, voiceover decisions, synthesis, recordings and playback |
+| [`tools/dialogue_render.py`](../tools/dialogue_render.py) | Hands completed sentences from the synthesizer to the player in order |
 | [`hv_platform/`](../hv_platform/) | Backend contracts in `base.py` and implementations for Mac, Windows and replay |
 | [`tools/ocrd.swift`](../tools/ocrd.swift), [`tools/ocrd_win.py`](../tools/ocrd_win.py) | Apple Vision and Windows OCR daemons using the same line protocol |
 | [`tools/classify.py`](../tools/classify.py), [`tools/profiles/`](../tools/profiles/) | Shared classification entry point and game-specific layout rules |

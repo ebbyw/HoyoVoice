@@ -89,6 +89,26 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Changed
 
+- **Longer replies can start after the first sentence.** When a confirmed
+  line has at least a second of opening audio ready, the reader can play it
+  while Kokoro finishes the rest. A shorter opening ran dry in a busy test.
+  In two Mac runs of 263 dialogue samples from Windows logs, 60 lines
+  qualified. Those reached the silent player a median 165 ms before the
+  full render finished, or 216 ms with OCR running. Joining the clips
+  reproduced the original samples on every line. Stop and late game
+  speech cancel the rest, including an ending still waiting for its turn.
+  The downloaded log shows the time to the player under `[dialogue stream]`.
+
+- **Less waiting on the first line and on voiced scenes.** While the app
+  starts paused, Kokoro makes one silent test render. On an M1 Max this
+  took 1.65 seconds and the next three reads took 166–190 ms. The reader
+  also avoids starting a render when the game is already clearly speaking.
+  Two passes over the same 85 seconds of Star Rail agreed on all 13
+  dialogue decisions, including three late interruptions. Calls to the
+  synthesizer fell from 13 to six. The 200 ms listen stays in place.
+  If synthesis takes longer, the reader checks for new speech before
+  handing a new dialogue line to the player.
+
 - **Safer public examples and reports.** The cutscene test uses an
   invented choice at the measured coordinates. A new check catches
   player IDs in test files even when OCR drops the UID label.
@@ -97,6 +117,18 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   The reporting guide asks for a redacted excerpt first.
 
 ### Fixed
+
+- **An idle dialogue box keeps its first voiceover decision.** In a Windows
+  session the game voiced a short reply. After the choices appeared, OCR
+  alternated between two spellings of an eight-letter line and even read
+  the exclamation mark as a letter. HoyoVoice read the reply four times in
+  ten seconds. The reader now checks variations against the original line
+  while it stays visible. Larger spelling changes need matching text pixels.
+  In a separate test, holding a recorded frame still for 23 seconds and
+  alternating the OCR after playback produced five starts before the fix
+  and one afterward. Another speaker can still echo the line after it
+  clears. A stray accent in an opening sentence also no longer makes the
+  reader start over when the rest arrives.
 
 - **Genshin pages opened in the middle of a conversation are read to the
   end.** A page of short lines, such as a poem, is centered in the panel

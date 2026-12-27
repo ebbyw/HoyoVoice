@@ -611,8 +611,8 @@ class Tts:
 
 class Player:
     """sounddevice playback on devices["output"] ("" = system default).
-    sd.play/sd.stop keep a module-level stream; all calls happen on the
-    orchestrator thread."""
+    sd.play/sd.stop keep a module-level stream. The main loop and late
+    voiceover watcher serialize those calls under Speech._play_lock."""
 
     def __init__(self, devices=None):
         self.sd = _sd()
