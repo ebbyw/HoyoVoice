@@ -677,7 +677,7 @@ def take_screenshot():
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
               can_replay=False, shot=False, extend=False, synth_text=None,
-              engine=None):
+              actor=None):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -708,8 +708,8 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
         # else by design, which makes "is the fix even running?" unanswerable
         # from a session log — the one question a bug report has to settle.
         "speaker": speaker, "text": text[:160], "voice": voice,
-        # "qw" only where the caller rendered dialogue through Qwen.
-        "engine": engine or ("ko" if voice else None),
+        # The Qwen preset that spoke instead of the saved Kokoro voice.
+        "actor": actor,
         "spoken": said if said != text[:160] else None,
         "speed": round(speed, 2) if speed else None,
         "action": action, "cls": cls, "can_replay": can_replay,
@@ -3166,18 +3166,18 @@ def repeat_story(speech):
     speech.play(audio, features=features)
     story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
-              engine=engine_tag(speech, voice, story.dialogue))
+              actor=qwen_actor(speech, voice, story.dialogue))
 
 
-def engine_tag(speech, voice, dialogue=True):
-    """The dashboard's engine label for a line this voice has just spoken.
-    Read after the render: a worker failure has already set `failed`."""
+def qwen_actor(speech, voice, dialogue=True):
+    """The Qwen preset that has just spoken a line cast to this voice, or
+    None for Kokoro. Read after the render: a worker failure has already
+    set `failed`."""
     qwen = getattr(speech, "qwen", None)
     if dialogue and qwen and not qwen.failed:
         from voice_lab.qwen import actor_for
-        if actor_for(voice, VOICES.get("settings", {}).get("qwen_voices")):
-            return "qw"
-    return "ko"
+        return actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
+    return None
 
 
 def clear_direction(speech):
@@ -3274,7 +3274,7 @@ def handle_commands(speech, recent_lines):
                     speech.say(e["text"], voice,
                                VOICES["characters"][char].get("speed", 1.0))
                     add_event("re-read", "spoken", char, e["text"], voice,
-                              engine=engine_tag(speech, voice))
+                              actor=qwen_actor(speech, voice))
                     break
         elif cmd[0] == "setdefault":
             # narrator / female / male slots, from the dashboard's pinned
@@ -3298,7 +3298,7 @@ def handle_commands(speech, recent_lines):
                 if last:
                     speech.say(last["text"], voice)
                     add_event("re-read", "spoken", None, last["text"], voice,
-                              engine=engine_tag(speech, voice))
+                              actor=qwen_actor(speech, voice))
                 else:
                     speech.say(SMOKE_LINE, voice)
         elif cmd[0] == "replay":
@@ -3307,14 +3307,14 @@ def handle_commands(speech, recent_lines):
                 voice, base = pick_voice(e["speaker"])
                 speech.say(e["text"], voice, base)
                 add_event("re-read", "spoken", e["speaker"], e["text"], voice,
-                          engine=engine_tag(speech, voice))
+                          actor=qwen_actor(speech, voice))
         elif cmd[0] == "say":
             _, text, voice = cmd
             if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
                 continue
             speech.say(text, voice)
             add_event("test", "spoken", None, text, voice,
-                      engine=engine_tag(speech, voice))
+                      actor=qwen_actor(speech, voice))
         elif cmd[0] == "mute":
             _, char, muted = cmd
             av = VOICES.setdefault("always_voiced", [])
@@ -5090,7 +5090,7 @@ def main():
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
-                    engine=engine_tag(speech, voice, dialogue))
+                    actor=qwen_actor(speech, voice, dialogue))
             if not done:
                 print(f"[dialogue stream] {start_ms:.0f} ms after confirmation,"
                       f" {len(audio) / 24000:.2f}s buffered", flush=True)
