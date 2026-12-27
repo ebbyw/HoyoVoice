@@ -2,8 +2,8 @@
 """Game layout profiles — registry and auto-detection.
 
 `settings.game` in voices.json picks one by name; "auto" (the default)
-starts on the last-used profile and switches when a frame carries chrome
-unique to another game.
+starts on the default profile, takes the first game whose chrome it sees,
+and after that switches only on a sustained run of another game's.
 """
 from .base import Profile, in_region, narration_self_certain, split_camel  # noqa: F401
 from .genshin import Genshin
@@ -46,6 +46,17 @@ class ProfileSelector:
         self.profile = get_profile(DEFAULT if self.auto else setting)
         self.on_switch = on_switch
         self._votes = {}
+        # Whether the active profile was ever backed by its own game's
+        # chrome. The stickiness above defends a profile that has earned
+        # its place; the one a session opens on is a bare default, and
+        # holding it for SWITCH_AFTER frames reads the other game with the
+        # wrong layout meanwhile. Frames are not a clock, either: the loop
+        # that feeds them waits on each line's render, so with a slow
+        # voice engine nine frames took 36 s and three Genshin lines were
+        # spoken with the NPC's role line as their opening words (Star
+        # Rail has no role line and reads that row as dialogue). Until a
+        # profile is confirmed, the first chrome of either game decides.
+        self._confirmed = False
 
     def observe(self, blocks):
         """Feed a frame's OCR blocks; returns the profile to classify with."""
@@ -53,29 +64,38 @@ class ProfileSelector:
             return self.profile
         if self.profile.fingerprint(blocks) > 0:
             self._votes.clear()          # current game confirmed
+            self._confirmed = True
             return self.profile
+        need = self.SWITCH_AFTER if self._confirmed else 1
         for name, other in _INSTANCES.items():
             if name == self.profile.name:
                 continue
             if other.fingerprint(blocks) > 0:
                 self._votes[name] = self._votes.get(name, 0) + 1
-                if self._votes[name] >= self.SWITCH_AFTER:
-                    self.switch(name)
+                if self._votes[name] >= need:
+                    return self.switch(name)
             else:
                 self._votes.pop(name, None)
         return self.profile
 
     def switch(self, name):
+        """Change games on that game's own chrome — which confirms it."""
         self.profile = get_profile(name)
         self._votes.clear()
+        self._confirmed = True
         if self.on_switch:
             self.on_switch(self.profile)
         return self.profile
 
     def set_setting(self, setting):
         """Apply a game choice from the dashboard."""
+        was_auto = self.auto
         self.auto = (setting or "auto").lower() == "auto"
         self._votes.clear()
         if not self.auto:
             self.profile = get_profile(setting)
+        elif not was_auto:
+            # back from a pinned game: the profile left behind is the
+            # user's pick, not something detected
+            self._confirmed = False
         return self.profile
