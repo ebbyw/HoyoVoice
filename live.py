@@ -39,6 +39,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
+from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
@@ -203,6 +204,10 @@ SILENCE = 0.012               # below this amplitude is padding, not speech
 # Silence spliced between sentences. The trim keeps ~33ms of Kokoro's own
 # padding either side, so the audible pause is roughly this plus 66ms.
 SENTENCE_GAP = 0.08
+# Of 94 multi-sentence samples, an 817 ms opening ran out before the
+# next render. A full second covered all 60 qualifying reads even with
+# OCR running. This is audio duration, never a delay to add.
+STREAM_MIN_SAMPLES = 24000
 
 VAD_THRESHOLD = 0.5
 VAD_LOOKBACK = 2.0
@@ -971,9 +976,8 @@ def speculate_synth(speaker, appeared=None):
     only on the rare line of theirs the game left silent: by the soft
     gate's own definition (SOFT_GATE_RATIO) that is at most a quarter of
     their lines, and the price on each is one synth, ~200 ms on the Mac.
-    Everyone else keeps the speculative render, because for them an
-    unvoiced line is the common case and the synth would have to happen
-    anyway."""
+    For everyone else, start the render unless the audio we already
+    have for this line clears the usual voiceover threshold."""
     if usually_voiced(speaker):
         return False
     # On the Star Rail replay, seven renders could be avoided before
@@ -1897,6 +1901,9 @@ class HeldDialogue:
     gray: object
     boxes: tuple
 
+    def same_pixels(self, gray, boxes):
+        return gate.still_visible(self.gray, gray, self.boxes, boxes)
+
     def matches(self, norm, gray, boxes):
         old = self.norm
         if not norm or len(norm) - len(old) >= EXTENSION_MIN:
@@ -1914,8 +1921,7 @@ class HeldDialogue:
                 return True
         # In the unstable OCR band, require unchanged pixels in both sets
         # of boxes. Layout alone can't distinguish two successive replies.
-        return (same_line(old, norm, .70)
-                and gate.still_visible(self.gray, gray, self.boxes, boxes))
+        return same_line(old, norm, .70) and self.same_pixels(gray, boxes)
 
 
 def refire_blocked(key, fired_key, text_left):
@@ -2382,6 +2388,7 @@ class Speech:
         self.np, self.sf = np, sf
         self.tts = backend.create_tts()
         self.player = backend.create_player(DEVICES)
+        self._stream = None
         self.sia = SentimentIntensityAnalyzer()
         self.t_play = None
         self._qr = False
@@ -2407,7 +2414,8 @@ class Speech:
 
     @property
     def playing(self):
-        return self.player.playing
+        # A choice, HUD prompt or extension must not steal a sentence gap.
+        return getattr(self, "_stream", None) is not None or self.player.playing
 
     @property
     def qr_playing(self):
@@ -2446,6 +2454,9 @@ class Speech:
 
     def stop(self):
         with self._lock("_play_lock", reentrant=True):
+            if getattr(self, "_stream", None) is not None:
+                self._stream.cancelled.set()
+                self._stream = None
             interrupted = self.player.stop()
             self._features = ()
             self.hud_cue = None
@@ -2538,14 +2549,16 @@ class Speech:
             print(f"[synth failed — {err}] {text[:60]}", flush=True)
             return None, None, 0
 
-    def synth(self, text, voice, base_speed=1.0):
+    def synth(self, text, voice, base_speed=1.0, *, stream=None):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
-        audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"))
+        audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
+                                             stream=stream)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
-    def _render(self, text, voice, base_speed, design, *, preview=False, literal=False):
+    def _render(self, text, voice, base_speed, design, *, preview=False,
+                literal=False, stream=None):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
         speed = round(base_speed * pace * self.sentiment_speed(text), 3)
@@ -2557,12 +2570,21 @@ class Speech:
             if kind == "play":
                 pieces.append(self.effect(val))
                 continue
-            for sentence in sentences(val):
-                if not _PRONOUNCEABLE.search(sentence):
-                    continue
+            lines = [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
+            # An effect, a split stage direction, or a short opening keeps
+            # the old single-buffer path. Pace was computed for the whole
+            # utterance above and never changes at sentence boundaries.
+            streaming = stream is not None and len(parts) == 1 and len(lines) > 1
+            for sentence in lines:
                 with self._lock("_synth_lock"):
+                    if stream and stream.cancelled.is_set():
+                        return None, speed, 0
                     clip = self.trim(self.tts.synth(sentence, voice, speed))
                 clip = voice_design.process(clip, design)
+                if streaming and not pieces:
+                    streaming = clip is not None and len(clip) >= STREAM_MIN_SAMPLES
+                if streaming:
+                    stream.publish(clip, speed)
                 pieces.append(clip)
                 if preview and clip is not None and self.np.any(self.np.abs(clip) > SILENCE):
                     audible = True
@@ -2590,7 +2612,23 @@ class Speech:
         self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None):
+    def _play_clip(self, audio):
+        audio = self.trim(audio)
+        self.sf.write(WAV, audio, 24000)
+        self.player.play(WAV, audio, 24000)
+        started = time.monotonic()
+        self._next_clip = started + len(audio) / 24000 + SENTENCE_GAP
+        if recording["on"]:
+            offset = started - recording["t0"]
+            clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
+            import shutil
+            shutil.copy(WAV, clip)
+            recording["clips"].append(
+                {"file": str(clip), "start": offset, "end": None})
+        return started
+
+    def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None,
+             stream=None):
         if audio is None or not len(audio):
             return
         with self._lock("_play_lock", reentrant=True):
@@ -2599,19 +2637,32 @@ class Speech:
             self._features = features
             self._prompt = prompt
             self._prompt_missed = False
-            # trim Kokoro's silence padding: snappier starts, tight handoffs
-            audio = self.trim(audio)
-            self.sf.write(WAV, audio, 24000)
-            self.player.play(WAV, audio, 24000)
-            self.t_play = time.monotonic()
+            self.t_play = self._play_clip(audio)
+            self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
-            if recording["on"]:
-                offset = self.t_play - recording["t0"]
-                clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
-                import shutil
-                shutil.copy(WAV, clip)
-                recording["clips"].append(
-                    {"file": str(clip), "start": offset, "end": None})
+
+    def advance_dialogue(self):
+        """Called after the late VO check under the same lock. Never wait
+        for the render here, or the watcher couldn't interrupt playback."""
+        if self._stream is None:
+            return
+        remaining = self._next_clip - time.monotonic()
+        if remaining > 0:
+            return min(.05, remaining)
+        if self.player.playing:
+            return .01
+        clips, done = self._stream.take()
+        if clips:
+            # Keep the original t_play, VO window, log entry and Repeat.
+            due = self._next_clip
+            started = self._play_clip(self.join(clips))
+            if started - due > .1:  # two watcher ticks beyond the planned gap
+                print(f"[dialogue stream] next clip {(started - due) * 1000:.0f} ms late",
+                      flush=True)
+        if done:
+            self._stream = None
+        elif not clips:
+            return .01
 
     def say(self, text, voice, base_speed=1.0):
         audio, speed, synth_ms = self.synth(text, voice, base_speed)
@@ -3757,11 +3808,22 @@ def main():
                   f"{', firm' if yield_firm else ''}]", flush=True)
 
     def yield_watcher():
-        while not yield_state["stop"].wait(0.05):
-            try:
-                check_late_yield()
-            except Exception:
-                pass
+        delay = .05
+        while not yield_state["stop"].wait(delay):
+            with speech._play_lock:
+                delay = .05
+                try:
+                    check_late_yield()
+                except Exception:
+                    # Retry the VO check before handing off another clip.
+                    continue
+                try:
+                    # The next sentence must start even during slow OCR,
+                    # but only after newly arrived VO had a chance to win.
+                    delay = speech.advance_dialogue() or .05
+                except Exception as exc:
+                    print(f"[dialogue playback failed: {exc}]", flush=True)
+                    speech.stop()
 
     threading.Thread(target=yield_watcher, daemon=True).start()
     qr_absent = 99                      # Quick Read incremental-reading state
@@ -3881,13 +3943,15 @@ def main():
                                 break
                             time.sleep(0.1)
                     s0 = AUDIO_PCM.stat().st_size if AUDIO_PCM.exists() else 0
-                    recording.update(on=True, t0=time.monotonic(), clips=[],
-                                     raw=str(raw), s0=s0, scratch=scratch,
-                                     parts=[{"file": str(raw), "t": 0.0}])
+                    with speech._play_lock:
+                        recording.update(on=True, t0=time.monotonic(), clips=[],
+                                         raw=str(raw), s0=s0, scratch=scratch,
+                                         parts=[{"file": str(raw), "t": 0.0}])
                     last_frame_change = time.monotonic()
                     print("[recording started]", flush=True)
                 elif not want and recording["on"]:
-                    finish_recording(video)
+                    with speech._play_lock:
+                        finish_recording(video)
                     last_frame_change = time.monotonic()
                     print("[recording stopped — finalizing]", flush=True)
 
@@ -4563,6 +4627,10 @@ def main():
                 # Keep the original decision, including a voiced skip, even
                 # if the nameplate and the line both flicker. A real gap or
                 # retyping releases it through fired_text_left below.
+                if candidate != fired_key:
+                    # An isolated outlier on either side of this match
+                    # must not count as two consecutive observations.
+                    candidate, candidate_count = None, 0
                 continue
             same_text = candidate is not None and key[1] == candidate[1]
             # a strict prefix is the typewriter growing, not jitter
@@ -4591,9 +4659,14 @@ def main():
                 candidate_count += 1
                 candidate_variants.append((state["dialogue"], conf))
             else:
-                if fired_key is not None and not same_line(key[1],
-                                                           fired_key[1]):
-                    fired_text_left = True
+                if (fired_key is not None and not fired_text_left
+                        and not same_line(key[1], fired_key[1])):
+                    # One bad read can be too garbled to match the line.
+                    # Let it try to settle, but unchanged text pixels are
+                    # evidence the original line hasn't left the screen.
+                    fired_text_left = not (
+                        dialogue and held_dialogue
+                        and held_dialogue.same_pixels(dialogue_gray, state.get("boxes")))
                 candidate_variants = deque([(state["dialogue"], conf)],
                                            maxlen=CANDIDATE_VARIANTS_MAX)
                 # if the text GREW from the previous candidate, the typewriter
@@ -4656,6 +4729,7 @@ def main():
             if candidate_count < required or refire_blocked(
                     key, fired_key, fired_text_left):
                 continue
+            confirmed_at = time.monotonic()
             fired_key = key
             fired_text_left = False
             held_dialogue = (HeldDialogue(key[1], dialogue_gray,
@@ -4757,8 +4831,10 @@ def main():
             # Speculative synthesis: render audio while the VAD gate listens;
             # discarded if the line turns out to be voiced. Not for a
             # speaker the game usually voices — see speculate_synth().
+            following_prefix = continues_spoken_line(
+                ext_base, yield_state["last_spoken_norm"])
             voice, base_speed = pick_voice(state["speaker"])
-            spec = {}
+            render = DialogueRender()
             # this speaker's VO has consistently been detected before, so
             # weak evidence is enough to hold our tongue (the gate below)
             # and the render can wait for the verdict (just here)
@@ -4768,19 +4844,15 @@ def main():
                 state["speaker"] if dialogue else None, speak_text, bool(ext_base))
             features = ("speaker_names",) if rendered != speak_text else ()
 
-            def synth_into(spec=spec, text=rendered, voice=voice,
-                           base_speed=base_speed):
-                # an exception here dies with the thread; without
-                # catching it, play() got None, said nothing, and the log
-                # still recorded the line as spoken
-                try:
-                    spec.update(zip(("audio", "speed", "ms"),
-                                    speech.synth(text, voice, base_speed)))
-                except Exception as exc:
-                    spec["error"] = f"{type(exc).__name__}: {exc}"
-            synth_thread = None
-            if speculate_synth(state["speaker"], candidate_t0):
-                synth_thread = threading.Thread(target=synth_into)
+            # A voice pack can be removed by the dashboard while the
+            # remainder renders. Keep its whole render on the joined path.
+            stream = (dialogue and not ext_base and not features
+                      and voice not in VOICES.get("custom_voices", {}))
+            synth_thread = threading.Thread(
+                target=render.run, args=(speech, rendered, voice, base_speed, stream),
+                daemon=True)
+            speculative = speculate_synth(state["speaker"], candidate_t0)
+            if speculative:
                 synth_thread.start()
 
             # --- VAD gate ---
@@ -4850,14 +4922,17 @@ def main():
                           f"— speaking] mid+{mid_up:.1f}dB "
                           f"side+{side_up:.1f}dB peak={vad_peak:.2f} "
                           f"sustain={sustain:.2f}s", flush=True)
-            if synth_thread is not None:
-                synth_thread.join()
-            elif voiced:
-                stats["synth_saved"] += 1       # the render nobody would hear
+            if voiced:
+                if not speculative:
+                    stats["synth_saved"] += 1
+                elif stream:
+                    render.cancelled.set()
+                else:
+                    synth_thread.join()
             else:
-                # a usually-voiced speaker's line the game left silent:
-                # the one case that pays for waiting, and it pays once
-                synth_into()
+                if not speculative:
+                    synth_thread.start()
+                render.ready.wait()
             if ext_base and not voiced:
                 # the remainder continues a line we're still speaking —
                 # let the prefix finish instead of cutting it off
@@ -4873,6 +4948,14 @@ def main():
                     time.sleep(0.05)
                 if stopped_norm == new_norm or not observing["on"] or screen_read.active:
                     continue
+                # The watcher can cut the prefix after the extension has
+                # passed its gate. That cut belongs to this whole line.
+                # Don't count it twice or resume at the next typed word.
+                with speech._play_lock:
+                    if (following_prefix and not forced
+                            and yield_state["last_spoken_norm"] is None):
+                        stopped_norm = new_norm
+                        continue
             listen_since = None
             if dialogue and not ext_base and not voiced and not forced:
                 # Synthesis can outlast the gate. Check available audio once
@@ -4881,6 +4964,8 @@ def main():
                 # past the start of someone else's line.
                 listen_since = time.monotonic()
                 voiced = is_voiced(gate_since, soft)
+                if voiced:
+                    render.cancelled.set()
             if not forced:
                 # a forced read says nothing about whether the game voiced
                 # the line, so it must not move the speaker's record
@@ -4905,18 +4990,23 @@ def main():
                       f"{state['dialogue'][:60]}", flush=True)
                 continue
 
-            if spec.get("error") or spec.get("audio") is None:
-                err = spec.get("error") or "synthesizer returned no audio"
+            clips, done = render.take()
+            if not clips:
+                err = render.error or "synthesizer returned no audio"
                 last_handled_norm = new_norm
                 add_event(f"synth failed — {err[:80]}", "yield",
                           state["speaker"], speak_text, voice, shot=True)
                 print(f"[synth failed — {err}] {speak_text[:60]}",
                       flush=True)
                 continue
+            audio = speech.join(clips)
             with speech._play_lock:
-                speech.play(spec["audio"], features=features, listen_since=listen_since)
+                speech.play(audio, features=features,
+                            listen_since=listen_since, stream=None if done else render)
+                if not done:
+                    start_ms = (speech.t_play - confirmed_at) * 1000
                 remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
-                speed = spec.get("speed")
+                speed = render.speed
                 stats["spoken"] += 1
                 last_handled_norm = new_norm
                 yield_state["last_spoken_norm"] = new_norm
@@ -4924,6 +5014,9 @@ def main():
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered)
+            if not done:
+                print(f"[dialogue stream] {start_ms:.0f} ms after confirmation,"
+                      f" {len(audio) / 24000:.2f}s buffered", flush=True)
             gate_max = max((p for t, p in list(vad_history)
                             if t >= gate_since), default=-1.0)
             tag = "" if screen_kind == "spoken" else f"{screen_kind}: "

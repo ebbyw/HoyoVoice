@@ -89,6 +89,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Changed
 
+- **Longer replies can start after the first sentence.** When a confirmed
+  line has at least a second of opening audio ready, the reader can play it
+  while Kokoro finishes the rest. A shorter opening ran dry in a busy test.
+  In two Mac runs of 263 dialogue samples from Windows logs, 60 lines
+  qualified. Those reached the silent player a median 165 ms before the
+  full render finished, or 216 ms with OCR running. Joining the clips
+  reproduced the original samples on every line. Stop and late game
+  speech cancel the rest, including an ending still waiting for its turn.
+  The downloaded log shows the time to the player under `[dialogue stream]`.
+
 - **Less waiting on the first line and on voiced scenes.** While the app
   starts paused, Kokoro makes one silent test render. On an M1 Max this
   took 1.65 seconds and the next three reads took 166–190 ms. The reader
@@ -114,9 +124,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   the exclamation mark as a letter. HoyoVoice read the reply four times in
   ten seconds. The reader now checks variations against the original line
   while it stays visible. Larger spelling changes need matching text pixels.
-  It still lets another speaker echo the line after it clears. A stray
-  accent in an opening sentence also no longer makes the reader start over
-  when the rest arrives.
+  In a separate test, holding a recorded frame still for 23 seconds and
+  alternating the OCR after playback produced five starts before the fix
+  and one afterward. Another speaker can still echo the line after it
+  clears. A stray accent in an opening sentence also no longer makes the
+  reader start over when the rest arrives.
 
 - **Genshin pages opened in the middle of a conversation are read to the
   end.** A page of short lines, such as a poem, is centered in the panel

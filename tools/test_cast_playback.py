@@ -31,6 +31,8 @@ def reader(game, frames, **features):
                                "accessibility": dict(enabled=True, **features)}}
         speech = Mock(playing=False, qr_playing=False, hud_cue=None,
                       _play_lock=threading.RLock())
+        speech.advance_dialogue.return_value = None
+        speech.join.side_effect = "".join
         speech.try_synth.side_effect = lambda spk, text, voice, speed: (text, speed, 0)
         ticks = itertools.count(1)
         frame = SimpleNamespace(parent=state, stat=lambda: SimpleNamespace(
