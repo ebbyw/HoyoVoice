@@ -372,15 +372,17 @@ sealed class GpuTargetWindow : Form
 
     void RenderLoop(nint hwnd)
     {
-        nint device = 0, context = 0, dxgiDevice = 0, adapter = 0, factory = 0, swapChain = 0, staging = 0;
+        nint device = 0, context = 0, dxgiDevice = 0, adapter = 0, factory = 0, swapChain = 0;
         try
         {
             D3D11CreateDevice(0, 1, 0, 0x20, 0, 0, 7, out device, out _, out context);
             Marshal.ThrowExceptionForHR(Marshal.QueryInterface(device, in IID_IDXGIDevice, out dxgiDevice));
             Marshal.ThrowExceptionForHR(VTable<GetParentFn>(dxgiDevice, 6)(dxgiDevice, in IID_IDXGIAdapter, out adapter));
             Marshal.ThrowExceptionForHR(VTable<GetParentFn>(adapter, 6)(adapter, in IID_IDXGIFactory2, out factory));
-            VTable<MakeWindowAssociationFn>(factory, 8)(factory, hwnd, DXGI_MWA_NO_ALT_ENTER);
+            Marshal.ThrowExceptionForHR(VTable<MakeWindowAssociationFn>(factory, 8)(
+                factory, hwnd, DXGI_MWA_NO_ALT_ENTER));
 
+            resizeRequested = false;
             int curW = Math.Max(64, reqWidth);
             int curH = Math.Max(64, reqHeight);
             uint curDpi = Math.Max(96u, reqDpi);
@@ -402,11 +404,14 @@ sealed class GpuTargetWindow : Form
             };
             Marshal.ThrowExceptionForHR(VTable<CreateSwapChainForHwndFn>(factory, 15)(
                 factory, device, hwnd, in scDesc, 0, 0, out swapChain));
-            staging = CreateStaging(device, curW, curH);
-
             var present = VTable<PresentFn>(swapChain, 8);
             var getBuffer = VTable<GetBufferFn>(swapChain, 9);
             var resizeBuffers = VTable<ResizeBuffersFn>(swapChain, 13);
+            using var surface = new GpuSurface(curW, curH,
+                (w, h) => CreateStaging(device, w, h),
+                texture => Marshal.Release(texture),
+                (w, h) => resizeBuffers(swapChain, 2, (uint)w, (uint)h, DXGI_FORMAT_B8G8R8A8_UNORM, 0),
+                () => present(swapChain, 1, 0));
             var map = VTable<MapFn>(context, 14);
             var unmap = VTable<UnmapFn>(context, 15);
             var copyResource = VTable<CopyResourceFn>(context, 47);
@@ -415,8 +420,6 @@ sealed class GpuTargetWindow : Form
             byte[] lanternBand = RenderHeaderBand(curW, bandH, curDpi, "LANTERN", curBorderless);
             byte[] beaconBand = RenderHeaderBand(curW, bandH, curDpi, "BEACON", curBorderless);
             byte[] rowBuf = new byte[curW * 4];
-            resizeRequested = false;
-
             int animFrame = 0;
             while (running)
             {
@@ -436,12 +439,9 @@ sealed class GpuTargetWindow : Form
                     bool nextBorderless = borderless;
                     if (nextW != curW || nextH != curH)
                     {
-                        if (staging != 0) { Marshal.Release(staging); staging = 0; }
-                        int hr = resizeBuffers(swapChain, 2, (uint)nextW, (uint)nextH, DXGI_FORMAT_B8G8R8A8_UNORM, 0);
-                        if (hr < 0) { Thread.Sleep(30); continue; }
+                        surface.Resize(nextW, nextH);
                         curW = nextW;
                         curH = nextH;
-                        staging = CreateStaging(device, curW, curH);
                         rowBuf = new byte[curW * 4];
                     }
                     curDpi = nextDpi;
@@ -453,9 +453,10 @@ sealed class GpuTargetWindow : Form
 
                 bool advancing = !(frozen || holdCounter);
                 if (advancing) animFrame++;
-                byte[] header = currentMarker == "BEACON" ? beaconBand : lanternBand;
                 needPresent = false;
+                byte[] header = currentMarker == "BEACON" ? beaconBand : lanternBand;
 
+                nint staging = surface.Texture;
                 Marshal.ThrowExceptionForHR(map(context, staging, 0, D3D11_MAP_WRITE, 0, out var mapped));
                 try
                 {
@@ -497,14 +498,23 @@ sealed class GpuTargetWindow : Form
                 try { copyResource(context, backBuffer, staging); }
                 finally { Marshal.Release(backBuffer); }
 
-                int phr = present(swapChain, 1, 0);
-                if (phr < 0) Thread.Sleep(16);
+                surface.Present();
             }
         }
-        catch { /* Window closed or D3D11 device unavailable. */ }
+        catch (Exception ex)
+        {
+            // A responsive window with a dead renderer looks like a verified
+            // still scene. Close it so the controller stops both streams.
+            // Never block here: FormClosed joins this thread.
+            Debug.WriteLine(ex);
+            if (running)
+            {
+                try { BeginInvoke(Close); }
+                catch (InvalidOperationException) when (!running || !IsHandleCreated) { }
+            }
+        }
         finally
         {
-            if (staging != 0) Marshal.Release(staging);
             if (swapChain != 0) Marshal.Release(swapChain);
             if (factory != 0) Marshal.Release(factory);
             if (adapter != 0) Marshal.Release(adapter);

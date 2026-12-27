@@ -597,7 +597,7 @@ Independent capture. Marker found. LANTERN.
 Independent mode.
 Monitoring. Tone present.
 Primary frames 5, identical 0, last frame 78 ms ago. Probes 0, differences 0.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 4, probes 0.
 OCR 1 timed after warmup. Mean 1375, p95 1375, max 1375 ms. Marker misses 0 of 2.
 VAD 106 blocks, 31.2/s, mean 1.00 ms, max 2.97 ms, peak 0.003.
@@ -655,7 +655,7 @@ Stopped. Window changed without a matching primary update.
 Independent mode.
 Waiting for primary update. Tone present.
 Primary frames 5, identical 0, last frame 4641 ms ago. Probes 1, differences 1.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 3, probes 0.
 OCR 1 timed after warmup. Mean 1391, p95 1391, max 1391 ms. Marker misses 0 of 2.
 VAD 250 blocks, 31.3/s, mean 0.89 ms, max 7.33 ms, peak 0.003.
@@ -669,7 +669,7 @@ Stopped. Window changed without a matching primary update.
 Independent mode.
 Waiting for primary update. Tone present.
 Primary frames 13, identical 1, last frame 10546 ms ago. Probes 3, differences 1.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 2, probes 0.
 OCR 2 timed after warmup. Mean 1539, p95 1687, max 1687 ms. Marker misses 0 of 3.
 VAD 432 blocks, 31.3/s, mean 1.25 ms, max 31.49 ms, peak 0.003.
@@ -683,7 +683,7 @@ Independent capture. Marker found. LANTERN.
 Independent mode.
 Monitoring. Tone absent.
 Primary frames 40, identical 1, last frame 125 ms ago. Probes 0, differences 0.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 8, probes 0.
 OCR 19 timed after warmup. Mean 873, p95 1219, max 1219 ms. Marker misses 0 of 20.
 VAD 720 blocks, 31.1/s, mean 1.02 ms, max 9.65 ms, peak 0.003.
@@ -697,7 +697,7 @@ Independent capture. Marker found. LANTERN.
 Independent mode.
 Monitoring. Tone absent.
 Primary frames 45, identical 2, last frame 0 ms ago. Probes 0, differences 0.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 4, probes 0.
 OCR 18 timed after warmup. Mean 885, p95 1313, max 1313 ms. Marker misses 0 of 19.
 VAD 703 blocks, 31.1/s, mean 1.03 ms, max 6.77 ms, peak 0.003.
@@ -711,7 +711,7 @@ Independent capture. Marker found. LANTERN.
 Independent mode.
 Monitoring. Voice selected.
 Primary frames 74, identical 1, last frame 359 ms ago. Probes 0, differences 0.
-Last recognized LANTERN. Heading changes 0. 
+Last recognized LANTERN. Heading changes 0.
 Rejected timestamps: primary 6, probes 0.
 OCR 33 timed after warmup. Mean 862, p95 1297, max 1313 ms. Marker misses 0 of 34.
 VAD 1191 blocks, 30.6/s, mean 0.94 ms, max 7.77 ms, peak 1.000.

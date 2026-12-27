@@ -4,13 +4,14 @@ from pathlib import Path
 import subprocess
 import sys
 
-import cv2
-import numpy as np
-
 worker = Path(__file__).resolve().parents[1] / "marker.py"
 
 
 def request(words):
+    # The macOS reader uses Vision. Only this lab's JPEG test needs OpenCV.
+    import cv2
+    import numpy as np
+
     frame = np.full((320, 720, 3), 245, dtype=np.uint8)
     for index, word in enumerate(words):
         cv2.putText(frame, word, (28, 65 + index * 88), cv2.FONT_HERSHEY_SIMPLEX,

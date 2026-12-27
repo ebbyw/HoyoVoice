@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="../Signals.cs" />
     <Compile Include="../FixturePulse.cs" />
+    <Compile Include="../GpuSurface.cs" />
     <Compile Include="../StaticScene.cs" />
     <Compile Include="../IndependentScene.cs" />
     <Compile Include="../PixelGate.cs" />

@@ -38,7 +38,10 @@ Keep games and the live reader closed. Optional flags on `run.py`:
   Supports `Alt+W` to toggle windowed and borderless fullscreen, `Alt+F` and
   `Alt+1/2/3` to pause swapchain presentation for static probing, `Alt+B` for
   rapid 9-flip bursts, `Alt+H` for an 8-second UI hang, and `Esc` / `Alt+T` to
-  stop. Implies independent mode.
+  stop. Implies independent mode. A rendering failure closes the fixture
+  so the controller stops both streams. Start a new run after resolving
+  the failure. The C# checks simulate failed resizes, texture allocation
+  and presentation without requiring a GPU.
 - **Child-audio process tree (`Alt+C` or `--child-audio`):** Keeps the target
   window itself silent and spawns a hidden `--audio-child` subprocess for tone
   and SAPI playback, proving WASAPI `IncludeTargetProcessTree` captures

@@ -9,6 +9,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Genshin field tutorials.** The narrator reads the caption beneath the
+  illustration as one passage, including a final word on a line of its own.
+  The monitoring-device recording had zero speech clips. Confirm also appears
+  in dialogue, so the reader checks that the caption starts above the
+  dialogue rows and stays centered. Replay queued one reading in nine seconds,
+  and RapidOCR returned the same complete passage on all nine sampled frames.
+
 - **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
   now launches its own target process. The first Windows run separated two
   tones, but that could not establish whether screen-reader speech leaked
@@ -34,15 +41,10 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   `IncludeTargetProcessTree` on child-process tone and SAPI speech with zero
   above-floor NVDA/HoyoVoice leakage and zero orphans on hung-UI teardown), and
   a keyboard-only NVDA-accessible synthetic target consent picker rejecting
-  same-title decoys, whole displays, closed handles and mismatched PIDs. The
-  live reader still requires a capture card.
-
-- **Genshin field tutorials.** The narrator reads the caption beneath the
-  illustration as one passage, including a final word on a line of its own.
-  The monitoring-device recording had zero speech clips. Confirm also appears
-  in dialogue, so the reader checks that the caption starts above the
-  dialogue rows and stays centered. Replay queued one reading in nine seconds,
-  and RapidOCR returned the same complete passage on all nine sampled frames.
+  same-title decoys, whole displays, closed handles and mismatched PIDs.
+  A failed GPU resize or presentation now closes the synthetic window.
+  Otherwise the controller could keep verifying the same frozen picture
+  after rendering had stopped. The live reader still requires a capture card.
 
 ### Changed
 
