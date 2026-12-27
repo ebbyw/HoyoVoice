@@ -64,6 +64,12 @@ class WorkerTests(unittest.TestCase):
         self.assertIsNone(actor_for("cu_custom"))
         self.assertEqual(actor_for("cu_custom", {"cu_custom": "Ryan"}), "Ryan")
         self.assertIsNone(actor_for("cu_custom", {"cu_custom": "not-a-voice"}))
+        # "kokoro" keeps one voice on Kokoro. Other voices and typos keep the default.
+        self.assertEqual(actor_for("bm_george"), "Uncle_Fu")
+        self.assertIsNone(actor_for("bm_george", {"bm_george": "kokoro"}))
+        self.assertIsNone(actor_for("bm_george", {"bm_george": "Kokoro"}))
+        self.assertEqual(actor_for("bm_george", {"af_heart": "kokoro"}), "Uncle_Fu")
+        self.assertEqual(actor_for("bm_george", {"bm_george": "not-a-voice"}), "Uncle_Fu")
 
     def test_cues(self):
         self.assertEqual(delivery("Look out!", -.7), CUES["urgent"])

@@ -28,8 +28,11 @@ PAIRS.update(af_bella="Serena", af_sky="Ono_Anna", af_nova="Sohee",
 
 
 def actor_for(voice, overrides=None):
-    if isinstance(overrides, dict) and overrides.get(voice) in QWEN:
-        return overrides[voice]
+    choice = overrides.get(voice) if isinstance(overrides, dict) else None
+    if choice in QWEN:
+        return choice
+    if isinstance(choice, str) and choice.casefold() == "kokoro":
+        return None  # this voice keeps Kokoro for dialogue too
     if voice in PAIRS:
         return PAIRS[voice]
     if len(voice) < 4 or voice[2] != "_" or voice[1] not in "fm":

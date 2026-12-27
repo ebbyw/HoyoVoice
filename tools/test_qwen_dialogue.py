@@ -56,6 +56,13 @@ def main():
         with patch.dict(live.VOICES["settings"], qwen_voices={"cu_test": "Vivian"}):
             speech.synth("Remapped.", "cu_test", dialogue=True)
         assert speech.qwen.cached.call_args.args[1] == "Vivian"
+        # A voice pinned to Kokoro never reaches the Qwen worker.
+        with patch.dict(live.VOICES["settings"], qwen_voices={"af_heart": "kokoro"}):
+            before = speech.qwen.cached.call_count, len(engine.calls)
+            speech.synth("Pinned.", "af_heart", dialogue=True)
+            assert (speech.qwen.cached.call_count, len(engine.calls)) == (
+                before[0], before[1] + 1)
+            assert live.qwen_actor(speech, "af_heart") is None
         shared = make_shared(Path(folder) / "live.log")
         shared["qwen"] = speech.qwen
         client = client_for(shared)
