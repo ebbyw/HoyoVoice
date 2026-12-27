@@ -57,6 +57,36 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   dialogue rows and stays centered. Replay queued one reading in nine seconds,
   and RapidOCR returned the same complete passage on all nine sampled frames.
 
+- **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
+  now launches its own target process. The first Windows run separated two
+  tones, but that could not establish whether screen-reader speech leaked
+  through. A timed silence check measures both channels while NVDA or
+  HoyoVoice speaks. Separate runs compare OCR with and without Silero voice
+  detection. The first static-window trial stopped after about eight seconds.
+  The lab now tests 30 seconds, two minutes and five minutes of deliberate
+  stillness and requires a changed heading to confirm recovery. All three
+  trials recovered on Windows with the fixture reporting when it was still.
+  An optional independent test now checks the same window for fresh pixels
+  without those reports. All 144 probes returned fresh timestamps on Windows.
+  A rapid-change test now checks whether slow OCR reports an obsolete heading.
+  A 30-minute trial tracks controller resource use across six cycles of motion
+  and stillness. On Windows 11, after allowing up to 50 ms of forward DWM
+  VBlank timestamp lead while keeping the one-second staleness limit intact,
+  the full 30-minute run completed all six transitions ending on LANTERN with
+  zero rejected timestamps across 815 primary frames and 461 probes, zero
+  marker misses across 342 OCR samples, steady 31.3 blocks/s VAD and zero
+  orphan processes. Follow-up synthetic lab checks added a 60 fps D3D11 DXGI
+  flip-model GPU target (passing windowed and 4K borderless fullscreen bursts,
+  30 s and 120 s static probing with 53/53 fresh probes and zero rejected
+  timestamps), a multi-process `--child-audio` tree mode (proving WASAPI
+  `IncludeTargetProcessTree` on child-process tone and SAPI speech with zero
+  above-floor NVDA/HoyoVoice leakage and zero orphans on hung-UI teardown), and
+  a keyboard-only NVDA-accessible synthetic target consent picker rejecting
+  same-title decoys, whole displays, closed handles and mismatched PIDs.
+  A failed GPU resize or presentation now closes the synthetic window.
+  Otherwise the controller could keep verifying the same frozen picture
+  after rendering had stopped. The live reader still requires a capture card.
+
 ### Changed
 
 - **Safer public examples and reports.** The cutscene test uses an
