@@ -1,4 +1,5 @@
 """Run via .venv Python. The live reader is real, devices and voices are simulated."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -85,6 +86,31 @@ def main():
             ("af_heart", "Serena"), ("af_heart", None)]
         report = client.get("/log.txt").get_data(as_text=True)
         assert "Serena (qw)" in report and "af_heart (ko)" in report
+        # The Casting picker pins or remaps one Kokoro voice through the reader queue.
+        shared["voices"]["settings"] = live.VOICES["settings"]
+        assert b"Qwen voice" in client.get("/").data
+        assert response["qwen_presets"][0] == "Serena"
+        assert response["qwen_auto"]["af_heart"] == "Serena"
+
+        def pick(voice, actor):
+            status = client.post("/api/qwen-voice",
+                                 json={"voice": voice, "actor": actor}).status_code
+            live.handle_commands(speech, [])
+            return status, client.get("/api/state").get_json()
+
+        status, state = pick("af_heart", "kokoro")
+        assert status == 200 and state["qwen_overrides"] == {"af_heart": "kokoro"}
+        assert state["qwen_voices"]["af_heart"] is None
+        assert live.qwen_actor(speech, "af_heart") is None
+        assert pick("af_heart", "Vivian")[1]["qwen_voices"]["af_heart"] == "Vivian"
+        status, state = pick("af_heart", "")
+        assert state["qwen_overrides"] == {} and state["qwen_voices"]["af_heart"] == "Serena"
+        # An emptied map is still written, or the saved pin would come back.
+        saved = json.loads(live.VOICES_PATH.read_text(encoding="utf-8"))
+        assert saved["settings"]["qwen_voices"] == {}
+        assert pick("af_heart", "Nobody")[0] == 400
+        assert pick("not_a_voice", "kokoro")[0] == 400
+        assert live.VOICES["settings"]["qwen_voices"] == {}
         old = speech.qwen
         old.cached.side_effect = RuntimeError("CUDA out of memory: private details")
         speech.synth("Fallback.", "af_heart", dialogue=True)

@@ -206,7 +206,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <span id="castCount" class="muted"></span>
     </div>
     <div class="castwrap">
-    <table id="casting"><thead><tr><th>character</th><th>voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="casting"><thead><tr><th>character</th><th>voice</th><th id="qwenCol" hidden title="The Qwen voice for dialogue. It belongs to the Kokoro voice, so it applies to every character cast to that voice. Kokoro keeps the voice on Kokoro.">Qwen voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
     </div>
     <div style="margin-top:8px">
       <span class="muted">Add cast</span>
@@ -458,6 +458,13 @@ document.addEventListener('change',e=>{
     post('/api/assign',{character:decodeURIComponent(t.dataset.ch),voice:t.value});
   if(t.dataset.role==='default'&&t.value)
     post('/api/default',{slot:t.dataset.slot,voice:t.value});
+  if(t.dataset.role==='qwen'){
+    // The choice belongs to the Kokoro voice. Show it on the other rows that
+    // share the voice now, since the focused picker holds off the re-render.
+    for(const el of document.querySelectorAll('#casting select[data-role="qwen"]'))
+      if(el.dataset.voice===t.dataset.voice) el.value=t.value;
+    post('/api/qwen-voice',{voice:t.dataset.voice,actor:t.value});
+  }
   if(t.dataset.role==='mute'||t.dataset.role==='always'){
     // the two are opposites: ticking one clears the other in the row now,
     // since the focused checkbox holds off the re-render (live.py clears
@@ -538,11 +545,21 @@ async function tick(){
       if(actor) return actor+' (qw) · '+x+' (ko)';
       return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+') (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
+    const qwenOn=s.dialogue_engine==='qwen'||s.dialogue_engine==='loading';
+    document.getElementById('qwenCol').hidden=!qwenOn;
+    const qwenPick=voice=>{
+      if(!qwenOn) return '';
+      if(!voice) return '<td></td>';
+      const cur=s.qwen_overrides[voice]||'';
+      const o=(v,label)=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(label)+'</option>';
+      return '<td><select data-role="qwen" data-voice="'+esc(voice)+'" aria-label="Qwen voice for '+esc(voice)+'">'+
+        o('','Auto: '+(s.qwen_auto[voice]||'Kokoro'))+s.qwen_presets.map(x=>o(x,x)).join('')+
+        o('kokoro','Kokoro')+'</select></td>';};
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
         always=s.always_read.includes(ch);
       return '<tr data-ch="'+enc+'"><td>'+esc(ch)+(assigned?(auto?' <span class="muted">(auto)</span>':''):' <span class="muted">(unassigned)</span>')+'</td>'+
-        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+
+        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+qwenPick(voice)+
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
         '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
@@ -552,9 +569,9 @@ async function tick(){
       male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
-      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
+      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+qwenPick(voice)+
       '<td></td><td></td><td></td></tr>';
-    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices]);
+    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices,s.qwen_overrides,qwenOn]);
     if(castFp!==lastCastFp&&!interacting('casting')){
       lastCastFp=castFp;
       let rows='';
@@ -936,6 +953,18 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="No live reader is available."), 409
         return reader_command("dialogue_engine", data["engine"])
 
+    @app.post("/api/qwen-voice")
+    def qwen_voice():
+        """Pick the Qwen voice for one Kokoro voice: a preset, "kokoro" to
+        keep the voice on Kokoro, or "" for the built-in mapping."""
+        from voice_lab.direction import QWEN
+        d = request.get_json(silent=True)
+        if (not isinstance(d, dict) or d.get("voice") not in catalog()
+                or d.get("actor") not in ("", "kokoro", *QWEN)):
+            return jsonify(error="Choose a listed voice."), 400
+        shared["commands"].put(("qwen_voice", d["voice"], d["actor"]))
+        return jsonify(ok=True)
+
     @app.get("/api/state")
     def state():
         speech = shared.get("speech")
@@ -943,13 +972,24 @@ def start_webui(shared, port=DASHBOARD_PORT):
         engine = "kokoro"
         hint = ""
         actors = {}
+        presets, picked, auto = [], {}, {}
         if qwen and qwen.failed:
             engine = "fallback"
         elif qwen:
             from voice_lab.qwen import actor_for
             engine = "qwen" if qwen.ready else "loading"
+            from voice_lab.direction import QWEN
             overrides = shared["voices"].get("settings", {}).get("qwen_voices")
-            actors = {v: actor_for(v, overrides) for v in catalog()}
+            voices = catalog()
+            actors = {v: actor_for(v, overrides) for v in voices}
+            # What the Casting picker offers, what was picked and what "Auto" means.
+            presets = list(QWEN)
+            auto = {v: actor_for(v) for v in voices}
+            for v, choice in (overrides.items() if isinstance(overrides, dict) else ()):
+                if choice in QWEN:
+                    picked[v] = choice
+                elif isinstance(choice, str) and choice.casefold() == "kokoro":
+                    picked[v] = "kokoro"
         elif speech is not None:
             from voice_lab.qwen import setup_hint
             hint = setup_hint()
@@ -966,6 +1006,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "setup_hint": hint,
             "qwen_status": getattr(qwen, "status", ""),
             "qwen_voices": actors,
+            "qwen_presets": presets, "qwen_overrides": picked, "qwen_auto": auto,
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),
             "custom_sources": {
                 k: v.get("source", "") for k, v in

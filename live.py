@@ -3354,6 +3354,25 @@ def handle_commands(speech, recent_lines):
             speech.say(text, voice)
             add_event("test", "spoken", None, text, voice,
                       actor=qwen_actor(speech, voice))
+        elif cmd[0] == "qwen_voice":
+            # The Casting picker. The webui validated both values; keep the
+            # guard, as for the default slots.
+            _, voice, actor = cmd
+            from voice_lab.direction import QWEN
+            if (voice in set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {}))
+                    and actor in ("", "kokoro", *QWEN)):
+                settings = VOICES.setdefault("settings", {})
+                picks = settings.get("qwen_voices")
+                if not isinstance(picks, dict):
+                    picks = settings["qwen_voices"] = {}
+                # Keep the key when it empties: save_voices restores any
+                # settings key that is missing here from the file.
+                if actor:
+                    picks[voice] = actor
+                else:
+                    picks.pop(voice, None)
+                save_voices()
+                print(f"[cast] Qwen voice for {voice} → {actor or 'auto'}", flush=True)
         elif cmd[0] == "mute":
             _, char, muted = cmd
             av = VOICES.setdefault("always_voiced", [])
