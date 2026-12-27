@@ -70,9 +70,11 @@ def main():
         shared = make_shared(Path(folder) / "live.log")
         shared.update(speech=speech, commands=live.commands, events=live.events)
         client = client_for(shared)
-        assert b"Dialogue engine" in client.get("/").data
+        page = client.get("/").data
+        assert b"Dialogue engine" in page and b"Combine sentences" in page
         response = client.get("/api/state").get_json()
         assert response["dialogue_engine"] == "qwen" and response["can_switch_engine"]
+        assert response["combine_sentences"] is False
         assert response["qwen_voices"]["af_heart"] == "Serena"
         assert response["qwen_status"].startswith("Qwen3-TTS")
         # The log names the Qwen preset only for mapped voices speaking dialogue.
@@ -129,6 +131,9 @@ def main():
         def switch(name):
             return client.post("/api/dialogue-engine", json={"engine": name}).status_code
 
+        def combine(enabled):
+            return client.post("/api/qwen-combine", json={"enabled": enabled}).status_code
+
         started, release = Event(), Event()
 
         def warm(*args):
@@ -139,6 +144,8 @@ def main():
         with patch.object(live.commands, "put", dispatch), \
                 patch("voice_lab.qwen.Qwen._request", side_effect=warm):
             assert switch("bad") == 400
+            assert combine("false") == 400 and combine(1) == 400
+            assert combine(True) == 409  # worker has failed
             assert switch("qwen") == 200 and old.closed and started.wait(3)
             assert client.get("/api/state").get_json()["dialogue_engine"] == "loading"
             release.set()
@@ -146,10 +153,16 @@ def main():
             with worker.lock:
                 assert worker.ready
             assert client.get("/api/state").get_json()["dialogue_engine"] == "qwen"
+            with patch.dict(os.environ, HOYOVOICE_BACKEND="replay"):
+                assert combine(True) == 409
+            assert combine(True) == 200
+            assert client.get("/api/state").get_json()["combine_sentences"] is True
+            assert speech.qwen is worker
             speech.player.playing = True
             assert switch("kokoro") == 409 and speech.qwen is worker
             speech.player.playing = False
             assert switch("kokoro") == 200 and worker.closed and speech.qwen is None
+            assert combine(True) == 409
             with patch("voice_lab.qwen.setup_hint", return_value="Run setup."):
                 assert switch("qwen") == 409
                 state = client.get("/api/state").get_json()
@@ -158,6 +171,76 @@ def main():
             with patch.dict(os.environ, HOYOVOICE_BACKEND="replay"):
                 assert switch("qwen") == 409
                 assert not client.get("/api/state").get_json()["can_switch_engine"]
+
+        # Test TTS, live playback and saved log labels use the same policy.
+        speech = make_reader(engine)
+        worker = speech.qwen
+        worker.cached = Mock(return_value=np.full(26000, .2, dtype="float32"))
+        client = client_for(dict(shared, speech=speech))
+        line = "Look out! The bridge is falling."
+        with patch.object(live.commands, "put", dispatch), patch.object(speech, "play"):
+            for enabled in (False, True, False):
+                assert combine(enabled) == 200
+                worker.cached.reset_mock()
+                assert client.post("/api/say", json={"voice": "af_heart", "text": line}).status_code == 200
+                expected = [line] if enabled else ["Look out!", "The bridge is falling."]
+                assert [c.args[0] for c in worker.cached.call_args_list] == expected
+                assert all(c.args[1:] == ("Serena", CUES["urgent"]) for c in worker.cached.call_args_list)
+            assert not worker.continuity.recent
+            modes = [e["sentence_mode"] for e in client.get("/api/state").get_json()["events"][-3:]]
+            assert modes == ["split", "combined", "split"]
+            report = client.get("/log.txt").get_data(as_text=True)
+            assert "[combined]" in report and "[split]" in report
+            assert combine(True) == 200
+
+        engine.calls.clear()
+        worker.cached.reset_mock()
+        with patch.dict(live.VOICES["settings"], qwen_voices={"af_heart": "kokoro"}):
+            speech.synth(line, "af_heart", dialogue=True)
+        speech.synth(line, "af_heart")
+        assert len(engine.calls) == 4 and not worker.cached.called
+        stream = live.DialogueRender()
+        stream.cancelled.set()
+        speech.synth(line, "af_heart", stream=stream, dialogue=True)
+        assert not worker.cached.called
+        long_line = "Wait! " + "The river is rising. " * 11
+        stream = live.DialogueRender()
+        stream.run(speech, long_line, "af_heart", 1., True)
+        assert len(stream.take()[0]) == 12
+        worker.cached.reset_mock()
+        speech._effects["bell.wav"] = np.ones(250, dtype="float32")
+        with patch.dict(live.VOICES["settings"], sound_effects={"bell": "bell.wav"}):
+            speech.synth("Wait! *bell* Let's go.", "af_heart", dialogue=True)
+            assert [c.args[0] for c in worker.cached.call_args_list] == ["Wait!", "Let's go."]
+        worker.cached.side_effect = OSError("lost GPU")
+        engine.calls.clear()
+        speech.synth(line, "af_heart", dialogue=True)
+        assert [c[0] for c in engine.calls] == ["Look out!", "The bridge is falling."]
+
+        # The first sentence briefly stabilizes before OCR sees the rest.
+        # Never play or remember the opening twice, even with a VO veto.
+        opening = "The harbor is quiet."
+        whole = opening + " Where did everyone go?"
+        for voiced in (False, True):
+            speech = make_reader(engine)
+            speech.combine_sentences = True
+            speech.qwen.cached = Mock(return_value=np.full(26000, .2, dtype="float32"))
+            text = ["The harbor", opening, opening, opening + " Whe", opening + " Where did",
+                    opening + " Where did everyone"] + [whole] * 4
+            with conversation([(dialogue(t), True, None) for t in text]), \
+                    patch.object(live, "Speech", return_value=speech), \
+                    patch.object(speech, "warm_qwen"), \
+                    patch.object(live, "speculate_synth", return_value=True), \
+                    patch.object(live, "is_voiced", return_value=voiced):
+                run_frames()
+                assert [c.args[0] for c in speech.qwen.cached.call_args_list] == [whole]
+                assert len(speech.player.clips) == len(speech.qwen.continuity.recent) == int(not voiced)
+                if not voiced:
+                    assert live.events[-1]["sentence_mode"] == "combined"
+                    assert len(speech.player.clips[0]) == 26000
+                    live.repeat_story(speech)
+                    assert speech.qwen.cached.call_args.args[0] == whole
+                    assert len(speech.qwen.continuity.recent) == 1
 
         # Replace a short, buffered opening on failure. If already streamed,
         # report that both engines contributed to the line.

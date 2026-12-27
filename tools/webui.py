@@ -151,6 +151,10 @@ a.btn:hover{border-color:#7ec97e}
 #engineInfo[data-state=loading]{color:#afceff}
 #engineInfo[data-state=fallback],#engineError{color:#ffd479}
 #enginePanel a{color:#afceff}
+#sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
+#sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+#combineSentences{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -198,6 +202,12 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <p id="engineError" role="alert" hidden></p>
       <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
         Menus, choices and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
+      <div id="sentenceRow" hidden>
+        <label><input type="checkbox" id="combineSentences" aria-describedby="sentenceHelp"
+          onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
+        <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
+          Uncheck to hear each sentence separately.</p>
+      </div>
     </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
     <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
@@ -339,19 +349,25 @@ function showEngine(s){
   if(qw.textContent!==label) qw.textContent=label;
   qw.disabled=switching||!s.can_switch_engine||isQwen||!!s.setup_hint;
   ko.disabled=switching||!s.can_switch_engine||state==='kokoro';
+  const combine=document.getElementById('combineSentences');
+  document.getElementById('sentenceRow').hidden=!isQwen;
+  combine.checked=!!s.combine_sentences;
+  combine.disabled=switching||!s.can_switch_engine||!isQwen;
 }
-async function switchEngine(engine){
+function switchEngine(engine){return updateEngine('/api/dialogue-engine',{engine});}
+async function updateEngine(url,body){
   if(switching) return;
   switching=true;
   engineVersion++;
   const err=document.getElementById('engineError');
   err.hidden=true;
   document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  document.getElementById('combineSentences').disabled=true;
   try{
-    const res=await post('/api/dialogue-engine',{engine});
+    const res=await post(url,body);
     if(!res.ok) throw new Error((await res.json()).error);
   }catch(e){
-    err.textContent=e.message||'Could not change the engine. Check the reader.';
+    err.textContent=e.message||'Could not change dialogue settings. Check the reader.';
     err.hidden=false;
   }finally{
     switching=false;
@@ -607,7 +623,7 @@ async function tick(){
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
       '<td class="voice">'+esc(e.actor?e.actor+' (qw)'+(e.mixed?' → '+e.voice+' (ko)':''):e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
-      '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
+      '<td class="act-'+e.cls+'">'+esc(e.action)+(e.sentence_mode?' · '+esc(e.sentence_mode):'')+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
@@ -615,6 +631,7 @@ async function tick(){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
     document.getElementById('engineInfo').textContent='Waiting for the reader…';
+    document.getElementById('combineSentences').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }
   nextPoll=setTimeout(tick,1000);
@@ -833,9 +850,10 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 voice = f"{e['voice']} (ko)" if e.get("voice") else ""
                 if e.get("actor"):
                     voice = f"{e['actor']} (qw)" + (f" → {voice}" if e.get("mixed") else "")
+                mode = f" [{e['sentence_mode']}]" if e.get("sentence_mode") else ""
                 out.append(f"  {e['t']}  {(e['speaker'] or '—'):20.20s} "
                            f"{e['action']:34.34s} {voice:10s}"
-                           f"{speed}{shot}")
+                           f"{mode}{speed}{shot}")
                 out.append(f"            {e['text']}")
                 if e.get("spoken"):   # the line as the synthesizer heard it
                     out.append(f"            ↳ synth heard: {e['spoken']}")
@@ -965,6 +983,15 @@ def start_webui(shared, port=DASHBOARD_PORT):
         shared["commands"].put(("qwen_voice", d["voice"], d["actor"]))
         return jsonify(ok=True)
 
+    @app.post("/api/qwen-combine")
+    def qwen_combine():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to combine sentences."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_combine", data["enabled"])
+
     @app.get("/api/state")
     def state():
         speech = shared.get("speech")
@@ -1002,6 +1029,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
             "dialogue_engine": engine,
+            "combine_sentences": getattr(speech, "combine_sentences", False),
             "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",
             "setup_hint": hint,
             "qwen_status": getattr(qwen, "status", ""),

@@ -47,6 +47,12 @@ Connect the usual game feed. Start HoyoVoice normally with `.\.venv\Scripts\pyth
 
 Run `.\Qwen.cmd stop` to stop. A second start command leaves an already-running reader alone.
 
+## Compare sentence delivery
+
+With **Qwen3-TTS** selected in **Dialogue engine**, leave **Combine sentences** unchecked for the first take. Under **Test TTS**, choose a voice marked `(qw)` and try “The harbor is quiet. Where did everyone go?” Press **Speak**, then check **Combine sentences** and play the same line again. The **Log** action shows **split** or **combined** for eligible lines. Test TTS plays fully rendered audio. Compare the same scene in game to check the timing of live playback.
+
+The checkbox starts off each time the reader launches. When checked, Qwen reads a single character's short dialogue box as one take, including the punctuation. This can improve phrasing and avoid a wait between sentences, at the cost of a later first word. When the text is still appearing, the reader briefly waits for more of the line. A late extension can still arrive separately. Lines over 200 characters after pronunciation adjustments, sound effects and Kokoro voices keep their usual handling. The toggle leaves the cast and acting cues intact.
+
 ## Switching back to Kokoro
 
 For a quick comparison, choose **Kokoro** in **Dialogue engine**. A normal restart selects Qwen again when installed. To start with Kokoro from the current PowerShell window, set `$env:HOYOVOICE_DIALOGUE = "kokoro"` before starting the reader.
