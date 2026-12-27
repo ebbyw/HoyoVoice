@@ -21,6 +21,18 @@ if not exist "%PY%" (
 )
 "%PY%" -m voice_lab.setup_rtx
 if errorlevel 1 exit /b 1
+"%PY%" -u -m voice_lab.benchmark
+if errorlevel 1 exit /b 1
+rem Save the switch for this Windows user only after Qwen has produced speech.
+rem setx reaches new terminals, not this one or a reader that is already running.
+setx HOYOVOICE_DIALOGUE qwen >nul
+if errorlevel 1 (
+    echo Could not save HOYOVOICE_DIALOGUE. Use Qwen.cmd start instead.
+    exit /b 1
+)
+echo Qwen dialogue is now on for hoyovoice.py start. Open a new PowerShell window first.
+exit /b 0
+
 :benchmark
 "%PY%" -u -m voice_lab.benchmark
 exit /b %errorlevel%
