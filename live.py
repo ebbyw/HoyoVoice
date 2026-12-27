@@ -949,7 +949,16 @@ def usually_voiced(speaker):
     return v >= SOFT_GATE_MIN_VOICED and v >= SOFT_GATE_RATIO * (v + s)
 
 
-def speculate_synth(speaker):
+def line_audio_start(now, appeared):
+    # Audio before this line first appeared belongs to the previous line.
+    return max(now - VAD_LOOKBACK, appeared - VAD_LINE_MARGIN)
+
+
+def audio_ready(now):
+    return bool(vad_history) and now - vad_history[0][0] >= VAD_LOOKBACK
+
+
+def speculate_synth(speaker, appeared=None):
     """Render a line's audio BEFORE the VAD verdict, or only after it?
 
     Synthesis normally runs on a thread while the gate listens, so a line
@@ -965,7 +974,14 @@ def speculate_synth(speaker):
     Everyone else keeps the speculative render, because for them an
     unvoiced line is the common case and the synth would have to happen
     anyway."""
-    return not usually_voiced(speaker)
+    if usually_voiced(speaker):
+        return False
+    # On the Star Rail replay, seven renders could be avoided before
+    # launching a single thread. This is only a scheduling hint. The gate
+    # still decides, and can request a render if its verdict is clear.
+    now = time.monotonic()
+    return (appeared is None or always_read(speaker) or not audio_ready(now)
+            or not is_voiced(line_audio_start(now, appeared)))
 
 
 def skip_muted(speaker, text):
@@ -2376,6 +2392,19 @@ class Speech:
         self._synth_lock = threading.Lock()
         self._play_lock = threading.RLock()
 
+    def warm_up(self):
+        """Do the first inference while paused. Don't queue behind a real read."""
+        if not self._synth_lock.acquire(blocking=False):
+            return
+        try:
+            if not observing["on"]:
+                self.tts.synth("Ready.", "af_heart", 1.0)
+        except Exception as exc:
+            # A cold read can still succeed after a transient load error.
+            print(f"[speech warm-up skipped: {exc}]", flush=True)
+        finally:
+            self._synth_lock.release()
+
     @property
     def playing(self):
         return self.player.playing
@@ -2561,7 +2590,7 @@ class Speech:
         self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def play(self, audio, qr=False, *, features=(), prompt=None):
+    def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None):
         if audio is None or not len(audio):
             return
         with self._lock("_play_lock", reentrant=True):
@@ -2575,6 +2604,7 @@ class Speech:
             self.sf.write(WAV, audio, 24000)
             self.player.play(WAV, audio, 24000)
             self.t_play = time.monotonic()
+            self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
             if recording["on"]:
                 offset = self.t_play - recording["t0"]
                 clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
@@ -3708,9 +3738,10 @@ def main():
             yield_soft = usually_voiced(spk) if spk else False
             yield_firm = bool(not yield_soft and spk and never_voiced(spk))
             t_play = speech.t_play
-            if not is_voiced(t_play + 0.2, soft=yield_soft, firm=yield_firm):
+            since = speech.listen_since
+            if not is_voiced(since, soft=yield_soft, firm=yield_firm):
                 return
-            s, w, pk = vad_evidence(t_play + 0.2, soft=yield_soft)
+            s, w, pk = vad_evidence(since, soft=yield_soft)
             speech.stop()
             stats["yielded"] += 1
             note_scene_vo()
@@ -3770,6 +3801,8 @@ def main():
     print("live — watching feed + listening for VO", flush=True)
 
     replay = os.environ.get("HOYOVOICE_BACKEND") == "replay"
+    if not replay and not observing["on"]:
+        threading.Thread(target=speech.warm_up, daemon=True).start()
     try:
         while not replay or not backend.finished():
             time.sleep(0.03)
@@ -4746,7 +4779,7 @@ def main():
                 except Exception as exc:
                     spec["error"] = f"{type(exc).__name__}: {exc}"
             synth_thread = None
-            if speculate_synth(state["speaker"]):
+            if speculate_synth(state["speaker"], candidate_t0):
                 synth_thread = threading.Thread(target=synth_into)
                 synth_thread.start()
 
@@ -4755,18 +4788,14 @@ def main():
             # period speak anyway rather than deadlocking the whole loop
             # (commands, record stop, pause all run on this thread)
             gate_deadline = time.monotonic() + 5.0
-            while (not vad_history
-                   or time.monotonic() - vad_history[0][0] < VAD_LOOKBACK):
+            while not audio_ready(time.monotonic()):
                 if time.monotonic() > gate_deadline:
                     print("[VAD gate: no audio stream — speaking ungated]",
                           flush=True)
                     break
                 time.sleep(0.1)
             t_stable = time.monotonic()
-            # never look back past the line's on-screen appearance: audio
-            # before that belongs to the PREVIOUS line's VO, not this one
-            gate_since = max(t_stable - VAD_LOOKBACK,
-                             candidate_t0 - VAD_LINE_MARGIN)
+            gate_since = line_audio_start(t_stable, candidate_t0)
             forced = always_read(state["speaker"])
             voiced = False if forced else is_voiced(gate_since, soft)
             deadline = t_stable + (0 if forced else VAD_WAIT)
@@ -4844,6 +4873,14 @@ def main():
                     time.sleep(0.05)
                 if stopped_norm == new_norm or not observing["on"] or screen_read.active:
                     continue
+            listen_since = None
+            if dialogue and not ext_base and not voiced and not forced:
+                # Synthesis can outlast the gate. Check available audio once
+                # more, then let the watcher cover the handoff and opening.
+                # A queued extension may have waited seconds for its prefix,
+                # past the start of someone else's line.
+                listen_since = time.monotonic()
+                voiced = is_voiced(gate_since, soft)
             if not forced:
                 # a forced read says nothing about whether the game voiced
                 # the line, so it must not move the speaker's record
@@ -4877,7 +4914,7 @@ def main():
                       flush=True)
                 continue
             with speech._play_lock:
-                speech.play(spec["audio"], features=features)
+                speech.play(spec["audio"], features=features, listen_since=listen_since)
                 remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
                 speed = spec.get("speed")
                 stats["spoken"] += 1

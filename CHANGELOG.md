@@ -89,6 +89,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Changed
 
+- **Less waiting on the first line and on voiced scenes.** While the app
+  starts paused, Kokoro makes one silent test render. On an M1 Max this
+  took 1.65 seconds and the next three reads took 166–190 ms. The reader
+  also avoids starting a render when the game is already clearly speaking.
+  Two passes over the same 85 seconds of Star Rail agreed on all 13
+  dialogue decisions, including three late interruptions. Calls to the
+  synthesizer fell from 13 to six. The 200 ms listen stays in place.
+  If synthesis takes longer, the reader checks for new speech before
+  handing a new dialogue line to the player.
+
 - **Safer public examples and reports.** The cutscene test uses an
   invented choice at the measured coordinates. A new check catches
   player IDs in test files even when OCR drops the UID label.

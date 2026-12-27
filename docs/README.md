@@ -71,7 +71,11 @@ One or two story options wait until the line underneath has been handled and spe
 
 **Does the game usually voice this character?** The normal gate accepts one decisive spike, two strong chunks or about a quarter second of moderate speech. At least three voiced observations and a voiced share of 75% or more across the last eight observations enable a more sensitive check. Each line HoyoVoice reads counts against that share. A new speaker gets the benefit of the doubt when the evidence is ambiguous.
 
-For most speakers, Kokoro prepares the line while the gate listens. For a usually voiced speaker synthesis waits for the verdict. In one session, 25 of the last 30 voiced skips used that more sensitive check. Waiting saved work on those 25 lines at the cost of one synthesis delay on an occasional silent line. The dashboard counts the avoided renders under `synth saved`.
+While the reader starts paused, Kokoro renders a short phrase silently to pay the first-use cost before the scene. The phrase never enters playback, recordings or statistics. An immediate resume can still encounter a cold engine.
+
+For most speakers, Kokoro prepares the line while the gate listens. A usually voiced speaker or already decisive game speech lets synthesis wait for the verdict. The preliminary check only schedules work. It ignores audio before the line appeared and keeps the ordinary render if audio is still warming up. The same detector makes the final decision and the dashboard counts avoided renders under `synth saved`.
+
+The normal listening window extends 200 ms past stabilization. When a new dialogue render takes longer, the reader checks for speech again before playback. The late watcher picks up from that check, including the opening of the line. A continuation waiting for an earlier sentence to finish keeps its own decision, since another character may have started speaking in the meantime.
 
 **Processed voices.** Dialogue often rises in the stereo center relative to the sides. A burst needs supporting evidence such as faint speech, a voiced track record or a known exception. An unqualified center burst let engine rumble suppress four silent NPC lines in a train scene.
 
