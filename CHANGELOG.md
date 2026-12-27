@@ -25,7 +25,9 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   helps locate the tracker but never triggers speech. Replaying five
   saved frames in sequence produced four distinct objectives. A separate
   video replay announced a pair of NPCs, then the guild receptionist, and
-  left the voiced greeting to the game.
+  left the voiced greeting to the game. Switching to Star Rail clears
+  Genshin announcements even if the first frame has no text. That blank
+  frame used to send the reader looking for a Genshin prompt in Star Rail.
 
 - **Read screen on demand.** Enable the button in Accessibility and, if
   useful, its Alt+Shift+D shortcut. Each request reads one full capture
@@ -43,7 +45,10 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   by default. With longer lists and numbering enabled, the reader sent all
   seven options to synthesis in order, including the top reward option.
   Repeat keeps the full list because the dashboard log cuts off at 160
-  characters, partway through that prompt.
+  characters, partway through that prompt. Repeating a page while its title
+  was playing used to read the whole page and then both remaining chunks
+  again. The reader now drops those chunks only once the repeat starts.
+  A newly scrolled row still plays next.
 
 - **Genshin field tutorials.** The narrator reads the caption beneath the
   illustration as one passage, including a final word on a line of its own.

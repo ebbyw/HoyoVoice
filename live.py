@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -2967,26 +2968,38 @@ def accessibility_on(key):
     return accessibility.active(VOICES.get("settings", {}).get("accessibility"), key)
 
 
+@dataclass
+class Story:
+    speaker: str | None
+    text: str
+    options: list[str] | None
+    dialogue: bool
+    repeated: bool = False
+
+
 # Log entries are clipped at 160 characters. A seven-option list needs the
 # complete text and its original boundaries, even after a test or a re-read.
 last_story = deque(maxlen=1)
 
 
 def remember_story(speaker, text, *, options=None, dialogue=False):
-    last_story.append((speaker, text, options, dialogue))
+    story = Story(speaker, text, options, dialogue)
+    last_story.append(story)
+    return story
 
 
 def repeat_story(speech):
     if not last_story:
         raise RuntimeError("No story line to repeat yet.")
-    speaker, text, options, dialogue = last_story[-1]
+    story = last_story[-1]
+    speaker, text, options = story.speaker, story.text, story.options
     features = ("repeat",)
     if options:
         if len(options) > 2 and not accessibility_on("longer_choices"):
             raise RuntimeError("Reading longer choice lists is disabled.")
         spoken = choice_synthesis_text(options)
         features += choice_features(options)
-    elif dialogue:
+    elif story.dialogue:
         spoken = dialogue_synthesis_text(speaker, text)
         if spoken != text:
             features += ("speaker_names",)
@@ -2997,6 +3010,7 @@ def repeat_story(speech):
     if audio is None or not len(audio):
         raise RuntimeError("Could not repeat this line. Check the reader log.")
     speech.play(audio, features=features)
+    story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken)
 
 
@@ -3684,12 +3698,17 @@ def main():
     # count and one dedupe entry — the chunks only govern how much text
     # each synth call waits on before there is sound.
     read_active = None                  # {chunks, spk, voice, speed, kind,
-                                        #  text, logged}
+                                        #  text, story}
     read_next = None                    # (audio, speed) synthesized ahead
     read_synth = None                   # in-flight background chunk synth job
     read_gen = 0                        # bumped on panel close to drop stale synth
     chat_senders = []                   # session canon: OCR jitters the tiny
                                         # sender labels (Ashveil/Ashvell/Ashval)
+
+    def discard_current_read():
+        nonlocal read_gen, read_active, read_next, read_synth
+        read_gen += 1
+        read_active = read_next = read_synth = None
 
     def canon_sender(name):
         """Snap a jittered sender label to this chat session's canonical
@@ -3713,8 +3732,7 @@ def main():
                 stopped_norm = last_handled_norm
                 pending_choice = None
                 read_queue.clear()
-                read_gen += 1
-                read_active = read_next = read_synth = None
+                discard_current_read()
             if lexicon_stale["flag"]:
                 # casting changed: rewrite the lexicon and, where the OCR
                 # engine actually reads it (Apple Vision), restart the
@@ -3822,22 +3840,18 @@ def main():
 
             blocks, fresh_read, frame_gray = read_frame(ocr)
             full_read = fresh_read and latest_ocr.get("full", True)
+            # A dashboard game change takes effect even on a blank frame.
+            # Only nonempty reads can vote for an automatic profile switch.
+            screens = game.observe(blocks) if blocks else game.profile
+            if hud.cues or hud_enabled():
+                hud.configure(screens.name, accessibility_on)
+                if full_read and blocks is not None:
+                    hud.observe(screens, blocks)
+                check_hud_playback()
             if not blocks:
-                if blocks == [] and full_read and hud.cues:
-                    hud.observe(game.profile, [])
-                    check_hud_playback()
                 if blocks is not None:
                     watch_prompt("")
                 continue
-
-            # which game's layout to read this frame with (sticky; only
-            # switches on sustained chrome from another game)
-            screens = game.observe(blocks)
-            if hud.cues or hud_enabled():
-                hud.configure(screens.name, accessibility_on)
-                if full_read:
-                    hud.observe(screens, blocks)
-                check_hud_playback()
 
             # Anchor self-calibration: template PNGs don't ship (the
             # games' pixels are HoYoverse's), so a pack with pending
@@ -4023,10 +4037,7 @@ def main():
                     # any audio synthesized ahead belong to the closed panel
                     if read_active is not None:
                         dropped += 1
-                    read_gen += 1
-                    read_active = None
-                    read_next = None
-                    read_synth = None
+                    discard_current_read()
                     if speech.qr_playing:
                         print(f"[reader panel closed — stopping mid-read, "
                               f"{dropped} queued dropped]", flush=True)
@@ -4054,11 +4065,15 @@ def main():
             # background thread while the current one is still sounding —
             # keeping the main loop (OCR, panel-close, commands) responsive
             # on Windows where CPU Kokoro takes ~1s per chunk.
-            if read_active and skip_muted(read_active["spk"], read_active["text"]):
+            # Repeat plays the whole item. Drop only that item's remaining
+            # chunks, including any rendered ahead. A failed repeat leaves
+            # the original reading intact, as does repeating an older item.
+            if read_active and read_active["story"] and read_active["story"].repeated:
+                discard_current_read()
+            elif read_active and skip_muted(read_active["spk"], read_active["text"]):
                 # A chat may already have a sentence playing and another
                 # rendered ahead when the user checks Mute.
-                read_gen += 1
-                read_active = read_next = read_synth = None
+                discard_current_read()
                 if speech.qr_playing:
                     speech.stop()
             if read_synth is not None and not read_synth["thread"].is_alive():
@@ -4077,7 +4092,7 @@ def main():
                     "kind": ("chat" if spk else
                              "chat notice" if chat is not None
                              else screens.READER_LABEL),
-                    "logged": False}
+                    "story": None}
             if (read_active is not None and read_next is None
                     and read_synth is None):
                 if read_active["chunks"]:
@@ -4102,13 +4117,12 @@ def main():
                 audio, speed = read_next
                 read_next = None
                 speech.play(audio, qr=True)
-                if not read_active["logged"]:
-                    read_active["logged"] = True
+                if read_active["story"] is None:
                     stats["spoken"] += 1
                     spk, text = read_active["spk"], read_active["text"]
                     kind, voice = read_active["kind"], read_active["voice"]
                     last_handled_norm = normalize_text(text)  # suppress repeats
-                    remember_story(spk, text)
+                    read_active["story"] = remember_story(spk, text)
                     add_event(kind, "spoken", spk, text, voice, speed,
                               can_replay=True, shot=True)
                     print(f"[{kind}{' ' + spk if spk else ''} → {voice}] "

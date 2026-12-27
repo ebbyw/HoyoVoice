@@ -128,8 +128,10 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
   columns. Automatic dialogue reading waits until narration finishes, so
   enable **Stop speaking** too if you want to interrupt a long page.
 - **Repeat last line** repeats the last story reading or choice list, even
-  if the log shortened it. A manual screen reading leaves that history
-  intact. **Stop speaking** cancels the current reading and queued speech.
+  if the log shortened it. During an article, Repeat restarts the current
+  passage and keeps newly scrolled text queued. A manual screen reading
+  leaves that history intact. **Stop speaking** cancels the current reading
+  and queued speech.
 - **Keyboard shortcuts** work while the Accessibility page has focus. Enable
   each binding separately, along with its playback button where applicable.
   Use Alt+Shift+D to read the screen, Alt+Shift+P to pause or resume,
