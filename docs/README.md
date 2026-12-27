@@ -129,6 +129,24 @@ Most replacements ignore case. Put names that double as everyday words in `setti
 - **Blending.** Kokoro represents a voice with a style tensor. Relative weights are normalized to sum to one. A 3:1 blend and a 75:25 blend give the same result. The saved tensor lives in `voices_custom/` and its controls and source references live in `voices.json`. Only the synthesized pieces receive the design's processing. See [auditions](../README.md#designing-and-auditioning-voices) and [moving recipes](../README.md#moving-a-cast-between-machines).
 - **Verification.** The pack reader validates the tensor and uses a restricted reader for PyTorch files. The engine must then produce audible speech. Shape checks alone cannot tell whether another model's data will speak. [Pack tests](../tools/test_voicepack.py) cover malformed files and the restricted reader.
 
+### Genshin HUD announcements
+
+With any automatic HUD or inventory announcement enabled in Genshin, at most two cropped
+or reused frames can pass before the next full OCR request. Otherwise a
+stationary dialogue box could hide an interaction changing elsewhere on
+screen. This can increase OCR work. Only new, full reads count toward the
+two sightings needed for an announcement. The reader checks the text again
+after synthesis and gives dialogue and game voiceover priority. HUD events
+use the narrator and leave casting, story deduplication and Repeat alone.
+
+The Quest and Gadget inventory tabs show the selected item in a detail card.
+The tab, card type, title, capacity label and Leave hint must agree. An
+article can leave the card visible behind it, so Return or a centered article
+heading rules the card out. The reader waits 0.5 seconds for names and 0.85
+seconds for descriptions, with two matching body reads. It tracks both by
+item name because adjacent items can share their description. Only the
+visible rows are read, once per selection.
+
 ## Settings reference
 
 The [example configuration](../voices.example.json) supplies initial values. Stop the app before editing `voices.json`. The dashboard updates live settings itself. The keys below are under `settings` unless marked as top-level.
@@ -138,6 +156,7 @@ The [example configuration](../voices.example.json) supplies initial values. Sto
 | `characters`, `defaults` (top-level) | Voice IDs and per-character speeds, plus the narrator, female and male defaults. [Casting example](../README.md#casting--voicesjson) |
 | `always_voiced`, `always_read` (top-level) | Muted and always-read names. Keep these lists disjoint. |
 | `custom_voices` (top-level) | Installed voice metadata, sources, processing and pool choices. Manage these in [Library](../README.md#importing-voice-packs). |
+| `accessibility` | [Accessibility controls](../README.md#optional-accessibility-controls). All flags default off. `enabled` gates `speaker_names`, `longer_choices`, `number_choices`, `tracked_objectives`, `interaction_prompts`, `highlighted_items`, `item_descriptions`, `read_screen`, `repeat`, `stop`, `status` and `shortcuts`. Shortcuts also require `shortcut_read_screen`, `shortcut_pause`, `shortcut_repeat` or `shortcut_stop` for each action. |
 | `game` | `auto`, `hsr` or `genshin`. |
 | `video_device`, `audio_device`, `output_device` | Device names selected in the dashboard. An empty output follows the system default. |
 | `dashboard_bind`, `recordings_dir` | Local dashboard address and the folder for captures. The dashboard defaults to loopback with no authentication. |

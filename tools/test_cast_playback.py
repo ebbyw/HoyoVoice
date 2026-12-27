@@ -1,8 +1,12 @@
-"""Exercise real chat and choice consumption with a silent, headless reader."""
+"""Exercise the capture loop and dashboard commands with a silent reader."""
 import itertools
+import queue
 import sys
 import tempfile
 import threading
+from collections import deque
+from concurrent.futures import Future
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -10,48 +14,160 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import live
+from test_genshin_interaction import box
+from test_genshin_readable import GENSHIN, article, row
 from test_hsr_choice_speaker import CUTSCENE
 from test_hsr_messages import SHOT_2
 
 
-def test_muted_reads():
+@contextmanager
+def reader(game, frames, **features):
     with tempfile.TemporaryDirectory() as d:
         state = Path(d)
-        config = {"always_voiced": ["Rin Tohsaka", "Ebby", "Trailblazer"],
-                  "characters": {"The Herta": {"voice": "af_nova", "speed": 1.1}},
+        config = {"characters": {},
                   "defaults": {"narrator": "bm_george"},
-                  "settings": {"late_yield": False, "anchors": False}}
-        speech = Mock(playing=False, qr_playing=False, _play_lock=threading.RLock())
-        speech.try_synth.return_value = (None, 1, 0)
+                  "settings": {"late_yield": False, "anchors": False,
+                               "accessibility": dict(enabled=True, **features)}}
+        speech = Mock(playing=False, qr_playing=False, hud_cue=None,
+                      _play_lock=threading.RLock())
+        speech.try_synth.side_effect = lambda spk, text, voice, speed: (text, speed, 0)
         ticks = itertools.count(1)
         frame = SimpleNamespace(parent=state, stat=lambda: SimpleNamespace(
             st_mtime=next(ticks)))
-        frames = [SHOT_2] * 5 + [CUTSCENE] * 5
         with patch.multiple(live, STATE=state, VOICES=config, FRAME=frame,
+                            VOICES_PATH=state / "voices.json", commands=queue.Queue(),
+                            last_story=deque(maxlen=1), latest_ocr={"full": True},
                             WAV=state / "tts_out" / "live.wav", events=[],
                             SPOKEN_CACHE=state / "recent.json", backend=Mock(),
-                            game=live.ProfileSelector("hsr"), observing={"on": True},
+                            game=live.ProfileSelector(game), observing={"on": True},
                             audio_thread=lambda: None, start_webui=Mock(return_value=0),
                             CHOICE_EMPTY_GRACE=0, CHOICE_LEAD_IN=0,
                             save_shot=Mock(return_value=False),
                             Speech=Mock(return_value=speech),
-                            read_frame=Mock(side_effect=[(x, True, None) for x in frames])), \
+                            read_frame=Mock(side_effect=frames)), \
                 patch("signal.signal"):
-            assert live.pick_voice("The Herta") == ("af_nova", 1.1)
-            assert live.pick_voice("The Harbor Office") == ("bm_george", 1.0)
-            assert live.pick_voice(None) == ("bm_george", 1.0)
-            try:
-                live.main()
-            except StopIteration:  # exhausted the fixed frame sequence
-                pass
-            muted = [e["speaker"] for e in live.events if e["action"] == "muted char"]
-            assert muted == config["always_voiced"], muted
-            speech.try_synth.assert_not_called()
+            yield speech
+
+
+def run_frames():
+    try:
+        live.main()
+    except StopIteration:  # exhausted the fixed frame sequence
+        pass
+
+
+def test_muted_reads():
+    # One OCR miss must not repeat the prompt. Two full misses release
+    # the same choice when the player returns to it.
+    frames = ([SHOT_2] * 5 + [CUTSCENE] * 5 + [[], []] + [CUTSCENE] * 3
+              + [[], []] + [CUTSCENE] * 3)
+    reads = [(x, i != 11, None) for i, x in enumerate(frames)]
+    with reader("hsr", reads, number_choices=True) as speech:
+        live.VOICES["always_voiced"] = ["Rin Tohsaka", "Ebby", "Trailblazer"]
+        live.VOICES["characters"]["The Herta"] = {"voice": "af_nova", "speed": 1.1}
+        assert live.pick_voice("The Herta") == ("af_nova", 1.1)
+        assert live.pick_voice("The Harbor Office") == ("bm_george", 1.0)
+        assert live.pick_voice(None) == ("bm_george", 1.0)
+        run_frames()
+        muted = [e["speaker"] for e in live.events if e["action"] == "muted char"]
+        assert muted == live.VOICES["always_voiced"] + ["Trailblazer"], muted
+        speech.try_synth.assert_not_called()
+        speech.play.assert_not_called()
+        assert (live.STATE / "captures" / "custom_words.txt").is_file()
+        assert live.start_webui.call_args.args[0]["log_path"] == str(live.STATE / "live.log")
+
+
+def test_switch_during_blank_frame():
+    def frames():
+        live.commands.put(("game", "hsr"))
+        yield [box("• Chat:", .058, .052, .016), box("Open", .631, .483)], True, None
+        assert feature in hud.cues
+        speech.hud_cue = (feature, "open")
+        yield [], True, None
+        speech.stop.assert_called_once()  # before shutdown
+
+    for feature in ("interaction_prompts", "tracked_objectives"):
+        hud = live.HudReader()
+        with reader("genshin", frames(), **{feature: True}) as speech, \
+                patch.object(live, "HudReader", return_value=hud):
+            run_frames()
+            assert live.game.profile.name == "hsr"
+            assert not hud.cues
             speech.play.assert_not_called()
-            assert (state / "captures" / "custom_words.txt").is_file()
-            assert live.start_webui.call_args.args[0]["log_path"] == str(state / "live.log")
+
+
+def test_repeat_mid_article():
+    # Scroll one more row into view while the title is playing. Repeating
+    # the current article must leave the independently queued row intact.
+    extra = "The lighthouse keeper signed the report."
+    page = article()
+    scrolled = article(row(extra, .665))
+    text = " ".join(GENSHIN.classify_quickread(page))
+    chunks = live.reader_chunks(text)
+    assert len(chunks) > 1
+
+    def frames():
+        yield page, True, None
+        yield page, True, None
+        for _ in range(20):
+            if speech.play.called:
+                break
+            yield scrolled, True, None
+        assert speech.play.called
+        speech.playing = speech.qr_playing = True
+        # Let the next chunk render ahead and settle the new row.
+        yield scrolled, True, None
+        yield scrolled, True, None
+        live.commands.put(("reader_action", "repeat", False, result))
+        yield scrolled, True, None
+        assert result.done()
+        speech.playing = speech.qr_playing = False
+        for _ in range(12):
+            yield scrolled, True, None
+
+    for fails in (False, True):
+        result = Future()
+        with reader("genshin", frames(), repeat=True) as speech:
+            if fails:
+                def render(spk, part, voice, speed):
+                    return (None if part == text else part), speed, 0
+                speech.try_synth.side_effect = render
+            run_frames()
+            if fails:
+                assert isinstance(result.exception(), RuntimeError)
+            else:
+                assert result.result() == {"ok": True}
+            played = [call.args[0] for call in speech.play.call_args_list]
+            expected = chunks if fails else [chunks[0], text]
+            assert played == [*expected, extra], played
+
+
+def test_repeat_while_next_item_renders():
+    page = article()
+    previous = "The book is on the table."
+    result = Future()
+
+    def frames():
+        yield page, True, None
+        # The second sighting starts rendering the title. The next command
+        # runs before the title can play, so Repeat still refers to previous.
+        live.commands.put(("reader_action", "repeat", False, result))
+        yield page, True, None
+        for _ in range(12):
+            yield page, True, None
+
+    with reader("genshin", frames(), repeat=True) as speech:
+        live.remember_story(None, previous)
+        run_frames()
+        assert result.result(timeout=0) == {"ok": True}
+        played = [call.args[0] for call in speech.play.call_args_list]
+        text = " ".join(GENSHIN.classify_quickread(page))
+        assert played == [previous, *live.reader_chunks(text)], played
 
 
 if __name__ == "__main__":
     test_muted_reads()
-    print("ok    automatic chat, choices, and explicit casting")
+    test_switch_during_blank_frame()
+    test_repeat_mid_article()
+    test_repeat_while_next_item_renders()
+    print("ok    chat, choices, casting, game switches and article replay")
