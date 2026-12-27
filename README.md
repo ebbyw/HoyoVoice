@@ -8,6 +8,10 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 [Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
 
+### Optional voice comparison on Apple Silicon
+
+[Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.
+
 ## What's new since v0.13.0
 
 These changes are on `main`. See the [full comparison](https://github.com/ebbyw/HoyoVoice/compare/v0.13.0...main) and [changelog](CHANGELOG.md) for the individual changes.

@@ -77,3 +77,7 @@ bench/
 corpus/
 before.json
 after.json
+
+# Isolated audition environment, downloaded models, generated speech and casts
+.voice-lab/
+/HoyoVoice Lab.app/

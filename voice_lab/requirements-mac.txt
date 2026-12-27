@@ -1,0 +1,16 @@
+# Private to Voice Lab. Use the small English spaCy pipeline, not the
+# transformer extra (spacy-curated-transformers needs removed torch APIs).
+mlx-audio==0.6.13
+mlx-lm==0.32.2
+mlx==0.33.0
+transformers==5.27.1
+huggingface-hub==2.8.0
+flask>=3.1,<4
+soundfile>=0.13,<1
+scipy>=1.13
+misaki==0.9.4
+num2words==0.5.14
+phonemizer-fork==3.3.2
+espeakng-loader==0.2.4
+spacy==3.8.21
+en-core-web-sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
