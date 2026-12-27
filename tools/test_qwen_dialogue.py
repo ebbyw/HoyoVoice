@@ -62,7 +62,17 @@ def main():
         response = client.get("/api/state").get_json()
         assert response["qwen_voices"]["af_heart"] == "Serena"
         assert response["qwen_status"].startswith("Qwen3-TTS")
+        # The log tags Qwen only for mapped voices speaking dialogue.
+        assert live.engine_tag(speech, "af_heart") == "qw"
+        assert live.engine_tag(speech, "af_heart", False) == "ko"
+        assert live.engine_tag(speech, "cu_test") == "ko"
+        live.add_event("test", "spoken", None, "Tagged.", "af_heart",
+                       engine=live.engine_tag(speech, "af_heart"))
+        live.add_event("item", "spoken", None, "Untagged.", "af_heart")
+        live.add_event("skipped (voiced)", "skip", None, "No voice.")
+        assert [e["engine"] for e in list(live.events)[-3:]] == ["qw", "ko", None]
         speech.qwen.failed = True
+        assert live.engine_tag(speech, "af_heart") == "ko"
         assert not client.get("/api/state").get_json()["qwen_voices"]
         speech.qwen.close()
 

@@ -462,8 +462,9 @@ async function tick(){
        'lines/min '+m.lines_per_min].map(x=>'<span class="pill">'+x+'</span>').join('');
     const vname=x=>{const i=x.indexOf('_');
       const actor=s.qwen_voices?.[x];
-      if(actor) return actor+' · '+x;
-      return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
+      // The engine that speaks this voice's dialogue in this session.
+      if(actor) return actor+' · '+x+' (qw)';
+      return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+') (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
@@ -516,7 +517,7 @@ async function tick(){
       lastLogFp=logFp;
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
-      '<td class="voice">'+esc(e.voice)+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
+      '<td class="voice">'+esc(e.voice)+(e.voice&&e.engine?' ('+e.engine+')':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
       '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
