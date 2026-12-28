@@ -7,7 +7,18 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-28
+
 ### Added
+
+- **Voice Lab and live Qwen speech.** On Apple Silicon, Voice Lab lets
+  you compare Kokoro, Qwen and VoxCPM2 on the same line. The live reader
+  can use Qwen on Mac and Windows RTX for dialogue, choices, narration,
+  chats and books. Choose a preset or keep individual voices on Kokoro
+  in Casting. A verified Realtime installation streams speech by default.
+  Prediction can prepare a line from a local TextMap, but playback still
+  requires a fresh OCR check and the game voice check. A new row can
+  appear outside the boxes the pixel gate watches.
 
 - **Adaptive OCR** scans in the background and briefly targets 12 reads
   per second as dialogue changes. A skipped result breaks the two-read
@@ -15,70 +26,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   the frame behind the OCR boxes even if capture has moved on. Three
   consecutive scans over the 1.5-second age limit return the reader to
   standard OCR so a slow machine can still read lines.
-- **Short dialogue endings.** In Genshin shot 14 the last word landed at
-  0.64 confidence, below the usual 0.80 cutoff. A row directly below
-  confident dialogue under a nameplate can now survive that cutoff.
-  A synthetic double-height box showed why the stronger row must win
-  an overlap. Windows also retries tight word crops with vertical padding
-  and keeps the original reading if that retry fails or returns only symbols.
 
-- **Voice Lab and live Qwen speech.** Compare three performances on an
-  Apple Silicon Mac, or choose Qwen for live reading on Mac and Windows RTX.
-  A predicted line needs a fresh OCR check before playback. The pixel gate
-  watches the old text boxes and could miss a new row outside them.
-  If the streaming device fails to open, clip playback keeps the edges of
-  each audio block and skips the 80 ms pause meant for separate sentences.
-  A simulated disconnect also checks that Stop releases the device even
-  when the driver rejects the abort. A failed Realtime repeat now reports
-  the failure and leaves the spoken history alone.
-
-- **Genshin inventory names and descriptions.** Two optional switches in
-  Accessibility let the narrator read the selected card on the Quest and
-  Gadget tabs. In the Quest recording, several items passed in a quarter
-  of a second. Waiting half a second for a name and longer for a description
-  let the replay announce five selections without reading the whole grid.
-  The article reader took over when a report opened, even though OCR could
-  still see the inventory behind it. Descriptions work with names off and
-  play in chunks so moving to another item can cut a long reading short.
-
-- **Genshin quest objectives and interaction prompts.** Two independent
-  Accessibility switches let the narrator read the tracker and nearby
-  actions or names. Both start off. The compact tracker changed from
-  33 to 31 to 18 meters while the objective stayed the same, so distance
-  helps locate the tracker but never triggers speech. Replaying five
-  saved frames in sequence produced four distinct objectives. A separate
-  video replay announced a pair of NPCs, then the guild receptionist, and
-  left the voiced greeting to the game. Switching to Star Rail clears
-  Genshin announcements even if the first frame has no text. That blank
-  frame used to send the reader looking for a Genshin prompt in Star Rail.
-
-- **Read screen on demand.** Enable the button in Accessibility and, if
-  useful, its Alt+Shift+D shortcut. Each request reads one full capture
-  frame, even when the dialogue region has stayed still. On two Genshin
-  inventory captures and a quest objective, Apple Vision and the narrator
-  produced readings of 57, 34 and 16 seconds. The first row plays while
-  the next group renders, and a new request replaces the remaining audio.
-  Repeat still recalls the last story line. The manual read adds no
-  screenshot or recognized text to the session log.
-
-- **Optional accessibility controls.** The dashboard links to a separate
-  page for speaker names, choice numbering, repeat and stop controls,
-  keyboard shortcuts and screen-reader status announcements. All start off.
-  In a Genshin replay with numbering enabled, the reader sent all seven
-  options of Katheryne’s guild menu to synthesis in order, including the
-  top reward option.
-  Repeat keeps the full list because the dashboard log cuts off at 160
-  characters, partway through that prompt. Repeating a page while its title
-  was playing used to read the whole page and then both remaining chunks
-  again. The reader now drops those chunks only once the repeat starts.
-  A newly scrolled row still plays next.
-
-- **Genshin field tutorials.** The narrator reads the caption beneath the
-  illustration as one passage, including a final word on a line of its own.
-  The monitoring-device recording had zero speech clips. Confirm also appears
-  in dialogue, so the reader checks that the caption starts above the
-  dialogue rows and stays centered. Replay queued one reading in nine seconds,
-  and RapidOCR returned the same complete passage on all nine sampled frames.
+- **Genshin combat mode.** With Qwen Realtime, enable this switch to
+  prioritize the subtitle area while the HP bar is visible. Two matching
+  reads can start a short call, including one from a new boss or `???`.
+  Both reads must show the gold nameplate for an uncast speaker. In a
+  simulated fight those two calls disappeared before the usual four reads.
+  Both now play. Live Windows combat still needs verification.
 
 - **Genshin note cards.** When a clue is pinned up over the notebook, the
   narrator reads the line of the Traveler's thoughts beneath the card. The
@@ -92,40 +46,10 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   narration reader. All 11 sampled frames of the six-second recording
   returned the same line, and replay queued one reading.
 
-- **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
-  now launches its own target process. The first Windows run separated two
-  tones, but that could not establish whether screen-reader speech leaked
-  through. A timed silence check measures both channels while NVDA or
-  HoyoVoice speaks. Separate runs compare OCR with and without Silero voice
-  detection. The first static-window trial stopped after about eight seconds.
-  The lab now tests 30 seconds, two minutes and five minutes of deliberate
-  stillness and requires a changed heading to confirm recovery. All three
-  trials recovered on Windows with the fixture reporting when it was still.
-  An optional independent test now checks the same window for fresh pixels
-  without those reports. All 144 probes returned fresh timestamps on Windows.
-  A rapid-change test now checks whether slow OCR reports an obsolete heading.
-  A 30-minute trial tracks controller resource use across six cycles of motion
-  and stillness. On Windows 11, after allowing up to 50 ms of forward DWM
-  VBlank timestamp lead while keeping the one-second staleness limit intact,
-  the full 30-minute run completed all six transitions ending on LANTERN with
-  zero rejected timestamps across 815 primary frames and 461 probes, zero
-  marker misses across 342 OCR samples, steady 31.3 blocks/s VAD and zero
-  orphan processes. Follow-up synthetic lab checks added a 60 fps D3D11 DXGI
-  flip-model GPU target (passing windowed and 4K borderless fullscreen bursts,
-  30 s and 120 s static probing with 53/53 fresh probes and zero rejected
-  timestamps), a multi-process `--child-audio` tree mode (proving WASAPI
-  `IncludeTargetProcessTree` on child-process tone and SAPI speech with zero
-  above-floor NVDA/HoyoVoice leakage and zero orphans on hung-UI teardown), and
-  a keyboard-only NVDA-accessible synthetic target consent picker rejecting
-  same-title decoys, whole displays, closed handles and mismatched PIDs.
-  A failed GPU resize or presentation now closes the synthetic window.
-  Otherwise the controller could keep verifying the same frozen picture
-  after rendering had stopped. The live reader still requires a capture card.
-
 ### Changed
 
-- **Choice lists of three or more options are read.** They used to be
-  logged as a menu and left silent. The reader now speaks a recognized list
+- **Choice lists of three or more options are read.** Previously, longer lists
+  required an accessibility setting. The reader now speaks a recognized list
   in the player's voice, the way it speaks a one- or two-option reply. The
   list has to be on screen when it is read, and leaving it stops the read.
   A list without a speaker beside it, such as map destinations, is still
@@ -151,28 +75,21 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   If synthesis takes longer, the reader checks for new speech before
   handing a new dialogue line to the player.
 
-- **Safer public examples and reports.** The cutscene test uses an
-  invented choice at the measured coordinates. A new check catches
-  player IDs in test files even when OCR drops the UID label.
-  The ignore rules now cover cast exports, interrupted settings writes
-  and text indexes, which contain both source text and the chosen name.
-  The reporting guide asks for a redacted excerpt first.
-
-- **Genshin combat mode also speeds up speakers you have not met.** Combat
-  mode started a short line after two matching reads only for a speaker
-  already in Casting. A boss talking through its fight is not cast until
-  its first line has been spoken, and `???` never is, so their short calls
-  still waited four reads and could leave the screen first. Combat mode
-  now accepts the nameplate's gold as proof as well, the same pixel check
-  that lets open-play lines be read at all. A readable name must still
-  match the plate exactly. An unreadable plate is read by the narrator.
-  The gold is checked on both reads, and the HP readout, the
-  complete-sentence test and the game voice check still apply. In a
-  simulated fight, a call shown for two reads from an uncast boss and
-  from `???` went unread before and is spoken now. This was checked with
-  simulated frames on a Mac and has not run in a live fight on Windows.
-
 ### Fixed
+
+- **Game detection and speaker changes.** Auto mode uses the first
+  distinctive game controls it sees, then waits for repeated evidence
+  before switching games. Nine frames took 36 seconds on a slow reader,
+  enough to read three Genshin role titles as dialogue under the Star Rail
+  layout. The reader also recognizes narrower left-aligned Genshin boxes
+  and keeps the same voice if the nameplate disappears mid-line.
+
+- **Short dialogue endings.** In Genshin shot 14 the last word landed at
+  0.64 confidence, below the usual 0.80 cutoff. A row directly below
+  confident dialogue under a nameplate can now survive that cutoff.
+  A synthetic double-height box showed why the stronger row must win
+  an overlap. Windows also retries tight word crops with vertical padding
+  and keeps the original reading if that retry fails or returns only symbols.
 
 - **A page is read top to bottom even when some rows are read late.**
   A row of a book, note or chat is queued once it reads the same on two
@@ -232,6 +149,121 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   clears. A stray accent in an opening sentence also no longer makes the
   reader start over when the rest arrives.
 
+- **Lepine-Pauline and Ninette are read as French names.** Both engines
+  read the two Fontaine NPCs as "LEP-ine-PAW-lin" and "nye-NET". They
+  are now respelled "Lep-een-Po-leen" and "Nih-net", which measure
+  lˈɛpˈinpˈOlˈin and nˈɪnˈɛt on both. The spellings "Leh-peen" and
+  "Nihn-eht" were tried first and read "LAY-peen" and "NIH-hn-ATE".
+  This lives in `voices.json` too, so on each machine:
+
+  ```sh
+  python tools/pronounce_names.py --write
+  ```
+- **Fatui and Favonius flow as single words.** They were respelled
+  "Fah-too-ee" and "Fah-voh-nee-us", which stressed nearly every
+  syllable. They are now "Fah-tooee" and "Fah-vohnyuss", which measure
+  fˈɑtˈui and fˈɑvˈOnjʌs on both engines: "fah-TOO-ee" and
+  "fah-VOHN-yuss". The spellings "fatooee" and "favohnyus" were tried
+  first and read "FAT-oo-ee" and "FAY-voh-nee-us". This lives in
+  `voices.json` too, so on each machine:
+
+  ```sh
+  python tools/pronounce_names.py --write
+  ```
+
+## [0.15.0] - 2026-12-27
+
+### Added
+
+- **Genshin inventory names and descriptions.** Two optional switches in
+  Accessibility let the narrator read the selected card on the Quest and
+  Gadget tabs. In the Quest recording, several items passed in a quarter
+  of a second. Waiting half a second for a name and longer for a description
+  let the replay announce five selections without reading the whole grid.
+  The article reader took over when a report opened, even though OCR could
+  still see the inventory behind it. Descriptions work with names off and
+  play in chunks so moving to another item can cut a long reading short.
+
+- **Genshin quest objectives and interaction prompts.** Two independent
+  Accessibility switches let the narrator read the tracker and nearby
+  actions or names. Both start off. The compact tracker changed from
+  33 to 31 to 18 meters while the objective stayed the same, so distance
+  helps locate the tracker but never triggers speech. Replaying five
+  saved frames in sequence produced four distinct objectives. A separate
+  video replay announced a pair of NPCs, then the guild receptionist, and
+  left the voiced greeting to the game. Switching to Star Rail clears
+  Genshin announcements even if the first frame has no text. That blank
+  frame used to send the reader looking for a Genshin prompt in Star Rail.
+
+- **Read screen on demand.** Enable the button in Accessibility and, if
+  useful, its Alt+Shift+D shortcut. Each request reads one full capture
+  frame, even when the dialogue region has stayed still. On two Genshin
+  inventory captures and a quest objective, Apple Vision and the narrator
+  produced readings of 57, 34 and 16 seconds. The first row plays while
+  the next group renders, and a new request replaces the remaining audio.
+  Repeat still recalls the last story line. The manual read adds no
+  screenshot or recognized text to the session log.
+
+- **Optional accessibility controls.** The dashboard links to a separate
+  page for speaker names, longer prompts, choice numbering, repeat and stop
+  controls, keyboard shortcuts and screen-reader status announcements.
+  All start off. In a Genshin replay, Katheryne’s guild menu stayed silent
+  by default. With longer lists and numbering enabled, the reader sent all
+  seven options to synthesis in order, including the top reward option.
+  Repeat keeps the full list because the dashboard log cuts off at 160
+  characters, partway through that prompt. Repeating a page while its title
+  was playing used to read the whole page and then both remaining chunks
+  again. The reader now drops those chunks only once the repeat starts.
+  A newly scrolled row still plays next.
+
+- **Genshin field tutorials.** The narrator reads the caption beneath the
+  illustration as one passage, including a final word on a line of its own.
+  The monitoring-device recording had zero speech clips. Confirm also appears
+  in dialogue, so the reader checks that the caption starts above the
+  dialogue rows and stays centered. Replay queued one reading in nine seconds,
+  and RapidOCR returned the same complete passage on all nine sampled frames.
+
+- **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
+  now launches its own target process. The first Windows run separated two
+  tones, but that could not establish whether screen-reader speech leaked
+  through. A timed silence check measures both channels while NVDA or
+  HoyoVoice speaks. Separate runs compare OCR with and without Silero voice
+  detection. The first static-window trial stopped after about eight seconds.
+  The lab now tests 30 seconds, two minutes and five minutes of deliberate
+  stillness and requires a changed heading to confirm recovery. All three
+  trials recovered on Windows with the fixture reporting when it was still.
+  An optional independent test now checks the same window for fresh pixels
+  without those reports. All 144 probes returned fresh timestamps on Windows.
+  A rapid-change test now checks whether slow OCR reports an obsolete heading.
+  A 30-minute trial tracks controller resource use across six cycles of motion
+  and stillness. On Windows 11, after allowing up to 50 ms of forward DWM
+  VBlank timestamp lead while keeping the one-second staleness limit intact,
+  the full 30-minute run completed all six transitions ending on LANTERN with
+  zero rejected timestamps across 815 primary frames and 461 probes, zero
+  marker misses across 342 OCR samples, steady 31.3 blocks/s VAD and zero
+  orphan processes. Follow-up synthetic lab checks added a 60 fps D3D11 DXGI
+  flip-model GPU target (passing windowed and 4K borderless fullscreen bursts,
+  30 s and 120 s static probing with 53/53 fresh probes and zero rejected
+  timestamps), a multi-process `--child-audio` tree mode (proving WASAPI
+  `IncludeTargetProcessTree` on child-process tone and SAPI speech with zero
+  above-floor NVDA/HoyoVoice leakage and zero orphans on hung-UI teardown), and
+  a keyboard-only NVDA-accessible synthetic target consent picker rejecting
+  same-title decoys, whole displays, closed handles and mismatched PIDs.
+  A failed GPU resize or presentation now closes the synthetic window.
+  Otherwise the controller could keep verifying the same frozen picture
+  after rendering had stopped. The live reader still requires a capture card.
+
+### Changed
+
+- **Safer public examples and reports.** The cutscene test uses an
+  invented choice at the measured coordinates. A new check catches
+  player IDs in test files even when OCR drops the UID label.
+  The ignore rules now cover cast exports, interrupted settings writes
+  and text indexes, which contain both source text and the chosen name.
+  The reporting guide asks for a redacted excerpt first.
+
+### Fixed
+
 - **Genshin pages opened in the middle of a conversation are read to the
   end.** A page of short lines, such as a poem, is centered in the panel
   and was not recognised as a page. Once it was, the read stopped after a
@@ -285,8 +317,8 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Honor the cast in chats and choices.** Muting a character used to
   silence their dialogue while their messages and choice prompts still
   played. The reader now checks both queues, including text synthesized
-  ahead. A manually cast name also beats the rules that send a misread
-  sentence to the narrator.
+  ahead. A manually cast name such as The Herta also beats the rule
+  that sends organization labels to the narrator.
 - **Keep replay state private.** A copied cast could carry over the real
   recordings folder and dashboard network settings. Replay keeps both
   local, writes its OCR vocabulary into its own folder and streams game
@@ -314,27 +346,6 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Changing headphones leaves the capture card alone.** If the card was
   missing, the device picker showed the first camera or microphone in
   its place. It now retains missing choices and sends only the changes.
-- **Lepine-Pauline and Ninette are read as French names.** Both engines
-  read the two Fontaine NPCs as "LEP-ine-PAW-lin" and "nye-NET". They
-  are now respelled "Lep-een-Po-leen" and "Nih-net", which measure
-  lˈɛpˈinpˈOlˈin and nˈɪnˈɛt on both. The spellings "Leh-peen" and
-  "Nihn-eht" were tried first and read "LAY-peen" and "NIH-hn-ATE".
-  This lives in `voices.json` too, so on each machine:
-
-  ```sh
-  python tools/pronounce_names.py --write
-  ```
-- **Fatui and Favonius flow as single words.** They were respelled
-  "Fah-too-ee" and "Fah-voh-nee-us", which stressed nearly every
-  syllable. They are now "Fah-tooee" and "Fah-vohnyuss", which measure
-  fˈɑtˈui and fˈɑvˈOnjʌs on both engines: "fah-TOO-ee" and
-  "fah-VOHN-yuss". The spellings "fatooee" and "favohnyus" were tried
-  first and read "FAT-oo-ee" and "FAY-voh-nee-us". This lives in
-  `voices.json` too, so on each machine:
-
-  ```sh
-  python tools/pronounce_names.py --write
-  ```
 
 ## [0.14.0] - 2026-12-19
 
