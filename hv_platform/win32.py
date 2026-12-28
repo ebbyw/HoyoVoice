@@ -9,6 +9,7 @@ bottom-left OCR coordinates, 24 kHz float32 TTS audio.
 Verified end to end on real hardware; see plans/WINDOWS-TESTING.md for
 the checklist and the platform quirks this backend works around.
 """
+import contextlib
 import os
 import re
 import shutil
@@ -163,6 +164,46 @@ def _sd():
     return sounddevice
 
 
+_ole32 = None
+
+
+@contextlib.contextmanager
+def com_scope():
+    """Ensure COM is initialized on the calling thread for PortAudio WASAPI.
+
+    PortAudio calls CoInitialize on whichever thread imports sounddevice (the
+    main thread). Worker threads such as yield_watcher start without COM, which
+    makes WASAPI OutputStream.start() / sd.play() fail on a chosen output
+    device (with AUDCLNT_E_UNSUPPORTED_FORMAT or stale WDM-KS errors) and fall
+    back to the Windows default output.
+    """
+    global _ole32
+    if sys.platform != "win32":
+        yield
+        return
+    if _ole32 is None:
+        import ctypes
+        win_dll = getattr(ctypes, "WinDLL", None)
+        if win_dll is None:
+            yield
+            return
+        ole32 = win_dll("ole32")
+        ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        ole32.CoInitializeEx.restype = ctypes.c_long
+        ole32.CoUninitialize.argtypes = []
+        ole32.CoUninitialize.restype = None
+        _ole32 = ole32
+    hr = _ole32.CoInitializeEx(None, 0)  # COINIT_MULTITHREADED
+    try:
+        yield
+    finally:
+        # S_OK (0) and S_FALSE (1) incremented this thread's COM refcount and
+        # must be balanced. RPC_E_CHANGED_MODE means the thread already owns a
+        # different apartment (e.g. main thread STA) and must not uninitialize.
+        if hr in (0, 1):
+            _ole32.CoUninitialize()
+
+
 def _list_dshow_video():
     """Parse `ffmpeg -f dshow -list_devices` for video device names."""
     ensure_ffmpeg()
@@ -203,8 +244,9 @@ def _ranked_devices(output=False):
     ~31 chars ('Digital Audio Interface (Shado…'), which breaks matching."""
     sd = _sd()
     key = "max_output_channels" if output else "max_input_channels"
-    wasapi = _wasapi_hostapi(sd)
-    devs = [(i, d) for i, d in enumerate(sd.query_devices()) if d[key] >= 1]
+    with com_scope():
+        wasapi = _wasapi_hostapi(sd)
+        devs = [(i, d) for i, d in enumerate(sd.query_devices()) if d[key] >= 1]
     return ([(i, d) for i, d in devs if d["hostapi"] == wasapi]
             + [(i, d) for i, d in devs if d["hostapi"] != wasapi])
 
@@ -454,23 +496,24 @@ class AudioCapture:
         if native != SAMPLE_RATE:
             attempts += [(native, None)]
         err = None
-        for sr_in, ex in attempts:
-            try:
-                self.stream = sd.InputStream(
-                    device=idx, samplerate=sr_in, channels=in_ch,
-                    dtype="int16", blocksize=1024,
-                    callback=make_callback(sr_in), extra_settings=ex)
-                self.stream.start()
-                self._next_retry = 0.0
-                mode = ("wasapi-convert" if ex is not None else
-                        "native" if sr_in == SAMPLE_RATE else
-                        f"resampled from {sr_in}")
-                print(f"[audio] capturing from {dev['name']!r} "
-                      f"({in_ch}ch @ {SAMPLE_RATE}, {mode})", flush=True)
-                return
-            except Exception as e:
-                err = e
-                self.stream = None
+        with com_scope():
+            for sr_in, ex in attempts:
+                try:
+                    self.stream = sd.InputStream(
+                        device=idx, samplerate=sr_in, channels=in_ch,
+                        dtype="int16", blocksize=1024,
+                        callback=make_callback(sr_in), extra_settings=ex)
+                    self.stream.start()
+                    self._next_retry = 0.0
+                    mode = ("wasapi-convert" if ex is not None else
+                            "native" if sr_in == SAMPLE_RATE else
+                            f"resampled from {sr_in}")
+                    print(f"[audio] capturing from {dev['name']!r} "
+                          f"({in_ch}ch @ {SAMPLE_RATE}, {mode})", flush=True)
+                    return
+                except Exception as e:
+                    err = e
+                    self.stream = None
         print(f"[audio] failed to open {dev['name']!r} "
               f"(tried {[a[0] for a in attempts]}): {err}", flush=True)
         self._close_fh()
@@ -493,11 +536,12 @@ class AudioCapture:
 
     def kill(self):
         if self.stream is not None:
-            try:
-                self.stream.stop()
-                self.stream.close()
-            except Exception:
-                pass
+            with com_scope():
+                try:
+                    self.stream.stop()
+                    self.stream.close()
+                except Exception:
+                    pass
             self.stream = None
         self._close_fh()
 
@@ -718,35 +762,36 @@ class Player:
         if audio is None:
             import soundfile as sf
             audio, samplerate = sf.read(str(wav_path), dtype="float32")
-        idx = self._output_index()
-        if idx is None:
-            self.sd.play(audio, samplerate)
-        else:
-            rungs = self._ladder(audio, samplerate)
-            err = None
-            # start from the rung that worked last time — the first line
-            # pays for the search, the rest of the session doesn't
-            for step in range(min(self._step, len(rungs) - 1), len(rungs)):
-                label, make, extra = rungs[step]
-                try:
-                    data, rate = make()
-                    self.sd.play(data, rate, device=idx, extra_settings=extra)
-                except Exception as e:
-                    err = e
-                    continue
-                if step != self._step:
-                    print(f"[audio] output format: {label}", flush=True)
-                    self._step = step
-                break
-            else:
-                # device unplugged / asleep / held in exclusive mode: fall
-                # back to the system default rather than losing the line
-                print(f"[audio] output {self._last_want!r} failed ({err}) — "
-                      "falling back to the system default", flush=True)
-                self._index = None
-                self._ok = False
-                self._next_retry = time.monotonic() + self.RETRY_COOLDOWN
+        with com_scope():
+            idx = self._output_index()
+            if idx is None:
                 self.sd.play(audio, samplerate)
+            else:
+                rungs = self._ladder(audio, samplerate)
+                err = None
+                # start from the rung that worked last time — the first line
+                # pays for the search, the rest of the session doesn't
+                for step in range(min(self._step, len(rungs) - 1), len(rungs)):
+                    label, make, extra = rungs[step]
+                    try:
+                        data, rate = make()
+                        self.sd.play(data, rate, device=idx, extra_settings=extra)
+                    except Exception as e:
+                        err = e
+                        continue
+                    if step != self._step:
+                        print(f"[audio] output format: {label}", flush=True)
+                        self._step = step
+                    break
+                else:
+                    # device unplugged / asleep / held in exclusive mode: fall
+                    # back to the system default rather than losing the line
+                    print(f"[audio] output {self._last_want!r} failed ({err}) — "
+                          "falling back to the system default", flush=True)
+                    self._index = None
+                    self._ok = False
+                    self._next_retry = time.monotonic() + self.RETRY_COOLDOWN
+                    self.sd.play(audio, samplerate)
         self._started = True
         # We know exactly how long this audio runs. PortAudio reports a
         # stream INACTIVE as soon as the callback has handed over the last
@@ -759,7 +804,8 @@ class Player:
     def stop(self):
         interrupted = self.playing
         if self._started:
-            self.sd.stop()
+            with com_scope():
+                self.sd.stop()
         self._started = False
         self._deadline = 0.0
         return interrupted

@@ -1,6 +1,15 @@
 """One continuous output device stream per confirmed Qwen utterance."""
 from collections import deque
+from contextlib import nullcontext
+import sys
 from threading import Event
+
+
+def _com_scope():
+    if sys.platform == "win32":
+        from hv_platform.win32 import com_scope
+        return com_scope()
+    return nullcontext()
 
 
 class RealtimeOutput:
@@ -17,20 +26,23 @@ class RealtimeOutput:
         self._convert = lambda block: block
         self.rate = 24000
         # Windows' selected WASAPI endpoint may require a native rate or
-        # stereo. Use the same order of formats as buffered playback.
-        index = player._output_index() if hasattr(player, "_output_index") else None
-        if index is not None:
-            for rung, (_, make, extra) in enumerate(player._ladder(first, 24000)):
-                try:
-                    data, rate = make()
-                    self._start(data, rate, index, extra)
-                except Exception as exc:
-                    print(f"[Qwen Realtime] output format unavailable: {exc}", flush=True)
-                    continue
-                self._convert = lambda block: player._ladder(block, 24000)[rung][1]()[0]
-                return
-            print("[Qwen Realtime] using default audio output", flush=True)
-        self._start(first, 24000, None, None)
+        # stereo, and worker threads (like yield_watcher) need COM initialized
+        # before PortAudio starts a WASAPI stream. Use the same order of
+        # formats as buffered playback.
+        with _com_scope():
+            index = player._output_index() if hasattr(player, "_output_index") else None
+            if index is not None:
+                for rung, (_, make, extra) in enumerate(player._ladder(first, 24000)):
+                    try:
+                        data, rate = make()
+                        self._start(data, rate, index, extra)
+                    except Exception as exc:
+                        print(f"[Qwen Realtime] output format unavailable: {exc}", flush=True)
+                        continue
+                    self._convert = lambda block: player._ladder(block, 24000)[rung][1]()[0]
+                    return
+                print("[Qwen Realtime] using default audio output", flush=True)
+            self._start(first, 24000, None, None)
 
     def _start(self, first, rate, device, extra):
         channels = 1 if first.ndim == 1 else first.shape[1]
@@ -86,14 +98,15 @@ class RealtimeOutput:
     def close(self):
         # An unplugged endpoint can reject both calls. Always release it
         # and let the playback watcher continue serving subsequent lines.
-        try:
-            if not self.finished.is_set():
-                self.output.abort()
-        except Exception as exc:
-            print(f"[Qwen Realtime] abort failed: {exc}", flush=True)
-        try:
-            self.output.close()
-        except Exception as exc:
-            print(f"[Qwen Realtime] close failed: {exc}", flush=True)
+        with _com_scope():
+            try:
+                if not self.finished.is_set():
+                    self.output.abort()
+            except Exception as exc:
+                print(f"[Qwen Realtime] abort failed: {exc}", flush=True)
+            try:
+                self.output.close()
+            except Exception as exc:
+                print(f"[Qwen Realtime] close failed: {exc}", flush=True)
         print(f"[Qwen Realtime] buffer ran dry for {1000*self.starved/self.rate:.0f} ms, "
               f"{self.underflows} device underflows", flush=True)

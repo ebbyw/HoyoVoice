@@ -483,6 +483,30 @@ class RealtimeTests(unittest.TestCase):
         pcm.close()
         device.OutputStream.return_value.abort.assert_not_called()
 
+    def test_realtime_output_initializes_com_on_windows(self):
+        from contextlib import contextmanager
+        calls = []
+
+        @contextmanager
+        def fake_com():
+            calls.append("enter")
+            try:
+                yield
+            finally:
+                calls.append("exit")
+
+        player = Mock()
+        player._output_index.return_value = 7
+        player._ladder.side_effect = lambda a, rate: [("auto", lambda: (a, rate), "settings")]
+        device = Mock(CallbackStop=StopIteration)
+        with patch("sys.platform", "win32"), \
+                patch("hv_platform.win32.com_scope", fake_com), \
+                patch.dict(sys.modules, sounddevice=device):
+            pcm = RealtimeOutput(player, BLOCK, False)
+            self.assertEqual(calls, ["enter", "exit"])
+            pcm.close()
+            self.assertEqual(calls, ["enter", "exit", "enter", "exit"])
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]])

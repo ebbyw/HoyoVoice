@@ -216,6 +216,66 @@ p.play(None, audio=LINE, samplerate=24000)
 check("a stream that won't open still speaks, on the default",
       targets(sd) == [None], repr(sd.plays))
 
+# --- COM thread scope for WASAPI on worker threads --------------------
+sd = FakeSd(shared_mode=True)
+win32 = load_backend(sd)
+com_events = []
+
+
+class FakeOle32:
+    def __init__(self, hr):
+        self.hr = hr
+
+    def CoInitializeEx(self, reserved, flags):
+        com_events.append(("init", flags))
+        return self.hr
+
+    def CoUninitialize(self):
+        com_events.append(("uninit",))
+
+
+real_platform = sys.platform
+try:
+    sys.platform = "win32"
+    win32._ole32 = FakeOle32(0)                 # S_OK: fresh worker thread
+    with win32.com_scope():
+        com_events.append(("body",))
+    check("com_scope balances CoInitializeEx(MTA) on S_OK",
+          com_events == [("init", 0), ("body",), ("uninit",)], repr(com_events))
+
+    com_events.clear()
+    win32._ole32 = FakeOle32(1)                 # S_FALSE: nested MTA
+    with win32.com_scope():
+        pass
+    check("com_scope balances CoInitializeEx on S_FALSE",
+          com_events == [("init", 0), ("uninit",)], repr(com_events))
+
+    com_events.clear()
+    win32._ole32 = FakeOle32(-2147417850)       # RPC_E_CHANGED_MODE (main STA)
+    with win32.com_scope():
+        pass
+    check("com_scope does not uninitialize a foreign COM apartment",
+          com_events == [("init", 0)], repr(com_events))
+
+    com_events.clear()
+    win32._ole32 = FakeOle32(0)
+    p = win32.Player({"video": "x", "audio": "y",
+                      "output": "Headphones (Arctis Nova Pro Wireless)"})
+    p.play(None, audio=LINE, samplerate=24000)
+    check("Player.play enters com_scope for WASAPI playback",
+          ("init", 0) in com_events and ("uninit",) in com_events,
+          repr(com_events))
+
+    com_events.clear()
+    sys.platform = "darwin"
+    with win32.com_scope():
+        com_events.append(("body",))
+    check("com_scope is a no-op off Windows",
+          com_events == [("body",)], repr(com_events))
+finally:
+    sys.platform = real_platform
+    win32._ole32 = None
+
 
 # --- the dashboard round trip -----------------------------------------
 # /api/device must forward "" (System default) as a real choice; live.py
