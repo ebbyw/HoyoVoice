@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from test_dialogue_stream import Engine, make_speech
@@ -19,7 +19,7 @@ class FieldTests(unittest.TestCase):
         self.enterContext(patch.multiple(live, WAV=Path(folder.name) / "line.wav",
                                          recording={"on": False}, LATE_YIELD=True,
                                          last_story=deque(maxlen=1), stats=live.stats.copy()))
-        self.enterContext(patch.multiple(td, samples=deque(), _model=None))
+        self.enterContext(patch.multiple(td, samples=deque(), _model=None, _preview_enabled=True))
         self.speech = make_speech(Engine())
         self.addCleanup(self.speech.stop)
 
@@ -98,6 +98,73 @@ class FieldTests(unittest.TestCase):
             self.assertEqual(b.event["cls"], "skip")
             self.assertEqual(len(self.speech.player.clips), 1)
             self.assertTrue(decode.called)
+
+    def test_preview_requires_clear_disagreement(self):
+        model = Mock()
+        with patch.object(td, "_model", model):
+            self.assertFalse(td.unrelated("Do you think this will work?", None))
+            model.transcribe.assert_not_called()
+            for text, confidence, silence, early in (
+                    ("I wonder", -.5, .01, True),
+                    ("Break the", -.4, .01, False),
+                    ("Brea!", -.3, .01, False),
+                    ("Break away", -.3, .01, False),
+                    ("I wonder", -.9, .01, False),
+                    ("I wonder", -.5, .3, False),
+                    ("Go go", -.4, .01, False),
+                    ("The sky", -.4, .01, False),
+                    ("They use", -.4, .01, False),
+                    ("Break the shield!", -.3, .01, False)):
+                segment = Mock(text=text, avg_logprob=confidence, no_speech_prob=silence)
+                model.transcribe.return_value = ([segment], None)
+                self.assertEqual(td.unrelated("Break the shield!", None), early)
+                self.assertFalse(model.preview)
+
+    def test_early_release_still_checks_full_audio(self):
+        start = time.monotonic() - .7
+        line = self.line("Break the shield!", 1, start=start)
+        td.samples.extend((start + i*.032, np.ones(512, dtype="f"), .98)
+                          for i in range(21))
+        with patch.object(td, "unrelated", return_value=True) as preview, \
+                patch.object(td, "transcribe", return_value=line.text) as full:
+            self.assertTrue(line.check(allow_preview=False))
+            preview.assert_not_called()
+            self.speech.enqueue_timed(line)
+            with td._busy:
+                pass
+            self.speech.advance_timed()
+            self.assertTrue(line.started)
+            self.assertFalse(line.matched)
+            full.assert_not_called()
+            with patch.object(td.time, "monotonic", return_value=start + 1.05):
+                self.speech.advance_timed()
+                with td._busy:
+                    pass
+                self.speech.advance_timed()
+            full.assert_called_once()
+            self.assertEqual(line.event["cls"], "yield")
+
+    def test_unsupported_preview_keeps_normal_gate(self):
+        start = time.monotonic() - .7
+        line = self.line("Look out!", 1, start=start)
+        td.samples.extend((start + i*.032, np.ones(512, dtype="f"), .98)
+                          for i in range(21))
+        model = Mock()
+        model.transcribe.side_effect = [ValueError("fixed shape"),
+                                        ([Mock(text=line.text, avg_logprob=-.1)], None)]
+        with patch.object(td, "_model", model):
+            self.speech.enqueue_timed(line)
+            with td._busy:
+                pass
+            self.assertFalse(td._preview_enabled)
+            self.assertFalse(model.preview)
+            self.assertFalse(line.started)
+            with patch.object(td.time, "monotonic", return_value=start + 1.05):
+                self.speech.advance_timed()
+                with td._busy:
+                    pass
+                self.speech.advance_timed()
+            self.assertEqual(line.event["cls"], "skip")
 
     def test_opening_and_idle(self):
         self.assertTrue(td.matches("Look out!", "look OUT."))

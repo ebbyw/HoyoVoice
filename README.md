@@ -258,7 +258,7 @@ Kokoro warms up silently during the initial pause. For a confirmed line with sev
 
 **Genshin combat, field and comms subtitles** play in order, even if the next line appears mid-sentence. This works with Kokoro and Qwen. Combat mode speeds up recognition and is optional. Stop or Pause clears the backlog.
 
-For these timed lines, HoyoVoice checks the words in the game audio against the subtitle visible at the time. Short calls require an exact match after ignoring case and punctuation. For longer lines, four or more matching opening words can be enough. Unrelated idle speech can briefly delay a line. If recognition misses the words, the game uses a different spoken language, or the model is unavailable, you may hear both voices. Audio stays local.
+For these timed lines, HoyoVoice checks the words in the game audio against the subtitle visible at the time. Short calls require an exact match after ignoring case and punctuation. For longer lines, four or more matching opening words can be enough. A [short preview](docs/README.md#timed-genshin-subtitles) lets clearly unrelated idle speech pass sooner. Ambiguous openings wait for the full check. If recognition misses the words, the game uses a different spoken language, or the model is unavailable, you may hear both voices. Audio stays local.
 
 For player-advanced dialogue, the voice activity detector (VAD) listens to stereo game audio before the reader speaks. It learns which speakers the game usually voices, holds back synthesis for them and stops playback if voiceover starts late. Once the reader starts a line, a sound effect in the center of the stereo mix can no longer silence the remaining sentences on its own.
 

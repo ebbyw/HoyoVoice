@@ -22,7 +22,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   a take. In a synthetic speech check it heard “Hold the line” as “Fold
   the line.” The reader keeps going on that kind of mismatch, even at
   the cost of sometimes reading over the game. Rerun setup once to cache
-  the model.
+  the model. A short preview reduced the median wait after synthesis
+  from 1,192 ms to 309 ms over seven paired M1 Max trials with the same
+  idle remark. Only the full check can silence a line. The
+  [timing notes](docs/README.md#measured-wait-after-synthesis) cover
+  which openings still wait and how the preview was tested.
 
 ## [0.16.0] - 2026-12-28
 

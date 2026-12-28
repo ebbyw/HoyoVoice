@@ -67,6 +67,31 @@ One or two story options wait until the line underneath has been handled and spe
 
 ## Detecting game voiceover
 
+### Timed Genshin subtitles
+
+Combat, field and comms lines queue in reading order. OCR can confirm the next line while the player finishes the previous one. Each line listens to game audio from its first sighting, even if playback starts seconds later. The next confirmed subtitle closes that window. Stop and Pause clear the queue.
+
+**Synthesis and recognition run in parallel.** Starting or switching to Genshin loads the local English Whisper small.en model in the background. The reader can play a ready take immediately if Silero hears no speech. A speech score of at least 0.25 in one 32 ms chunk starts the word check. A speaker's usual voiced status and a loud center channel cannot suppress a timed subtitle.
+
+- **Early playback.** Once 21 audio chunks (672 ms) are available, the reader can check for an unrelated opening. The preview uses the same weights with a three-second encoder window. The normal decoder pads its input to 30 seconds. The preview needs two distinct, confidently recognized words, no shared words, and a word of at least four letters in each opening pair. Shared word starts or low confidence keep the normal wait. The preview can only start playback.
+- **Full check.** At one second, or sooner if the next line closed the window, the normal decoder checks the words. It can skip or interrupt a line only on a match. For subtitles of four words or fewer, the entire transcript must match the entire subtitle. For longer lines the transcript must match the beginning of the subtitle for at least four words. The reader ignores case and punctuation. It can retry through the first six seconds, including after early playback starts.
+- **Fallback.** A busy decoder, an unsupported preview or disabled late interruption keeps the normal check. The preview window closes at 850 ms to leave time for the full check. The initial hold expires two seconds after the subtitle first appeared. Audio synthesis and earlier queued lines can still delay playback. Missing recognition or an uncertain full transcript favors reading.
+
+#### Measured wait after synthesis
+
+On an M1 Max, the test started Kokoro 350 ms after simulated subtitle onset, supplied 16 kHz audio in 32 ms chunks and polled the gate every 50 ms. Both models were loaded. Kokoro used `af_heart` at normal speed. Whisper used four CPU threads and int8 weights. Each row summarizes seven paired runs with the preview disabled and enabled. The measured interval starts when Kokoro finishes “Break the shield!” and stops when the gate allows playback. It excludes OCR, device startup and any backlog.
+
+| Game audio | Full check only, median (range) | Preview enabled, median (range) |
+|---|---:|---:|
+| Idle speech, “I wonder when it will stop raining.” | 1,192 ms (1,181–1,230) | 309 ms (306–327) |
+| Speech detector held at zero | 5 ms (0–49) | 1 ms (0–47) |
+
+The median wait fell by 883 ms (74%) for the idle remark. An earlier cold run waited about 1.56 s after synthesis. Loading weights in the background moves that cost earlier, though the first line can still arrive before loading finishes. The zero-speech variation fits one polling interval. These synthetic Mac measurements do not predict Windows Qwen timing or the average across a fight.
+
+**Accuracy check.** At 736 ms one synthetic “Do you” sounded like “they use” to the preview. That is why short opening words get the full wait. With that guard, the preview released none of 360 matching samples early. The test covered 15 lines in four Kokoro voices, each cut at 672, 736 and 800 ms, with and without added white noise. In a separate comparison of the idle remark against “Break the shield!”, 9 of the 24 variants qualified for early playback. The rest waited for the full check. A mistaken early release can still cause brief overlap before the full check catches a match. [Timed dialogue tests](../tools/test_timed_dialogue.py) cover that handoff and fallback.
+
+### Player-advanced dialogue
+
 **Long sessions.** Silero processes 32 ms chunks. In one recorded Star Rail session, a processed voice scored 0.00 after minutes of music. Two staggered instances now reset every eight seconds. Once warm, the one with the longer history answers with four to eight seconds of context. The two failing lines scored 0.90 and 0.99 in the comparison. A 16-second reset period left the first at 0.59. [Bounded VAD tests](../tools/test_bounded_vad.py) cover the history window.
 
 **Does the game usually voice this character?** The normal gate accepts one decisive spike, two strong chunks or about a quarter second of moderate speech. At least three voiced observations and a voiced share of 75% or more across the last eight observations enable a more sensitive check. Each line HoyoVoice reads counts against that share. A new speaker gets the benefit of the doubt when the evidence is ambiguous.
@@ -193,6 +218,7 @@ All paths are relative to the repository root.
 | [`tools/change_gate.py`](../tools/change_gate.py), [`tools/anchors.py`](../tools/anchors.py) | Reuse stable reads and find regions to read |
 | [`tools/ocr_bench.py`](../tools/ocr_bench.py), [`tools/sweep_frames.py`](../tools/sweep_frames.py) | Measure stability, accuracy and latency, or extract OCR blocks from recordings |
 | [`tools/textmap.py`](../tools/textmap.py), [`tools/textmap_words.py`](../tools/textmap_words.py) | Match text, check local coverage and find pronunciation candidates |
+| [`tools/timed_dialogue.py`](../tools/timed_dialogue.py) | Local English word matching for Genshin combat, field and comms lines |
 | [`tools/vad.py`](../tools/vad.py) | Silero VAD through ONNX Runtime |
 | [`tools/pronounce_names.py`](../tools/pronounce_names.py) | Spoken forms, roster updates and pronunciation audits |
 | [`tools/webui.py`](../tools/webui.py) | Flask dashboard, built-in voice catalog and build identifier |
