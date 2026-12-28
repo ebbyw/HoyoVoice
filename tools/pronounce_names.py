@@ -471,8 +471,14 @@ TERMS = {
     "Phlogiston": "flo-jiston",
     # Wrong on BOTH engines, and the same way: the a is the flat a of "fat"
     # and the t is flapped — misaki fˈæɾui, espeak fˈæɾuːi, "FAT-oo-ee".
-    # "Fah-too-ee" is fˈɑtˈuˈi / fˈɑːtˈuːˈiː, an open ah and a real t.
-    "Fatui": "Fah-too-ee",
+    # "Fah-tooee" is fˈɑtˈui on both: an open ah, a real t, and the last
+    # two vowels run together with the stress on "too". The user's gloss
+    # is "fatooee", one word, and it cannot ship as written — joined up it
+    # is fˈæɾuˌi, the flat a and the flap this entry exists to remove
+    # ("fahtooee" keeps the flap too, fˈɑɾuˌi). One hyphen is what holds
+    # the t. The entry shipped as "Fah-too-ee" first (fˈɑtˈuˈi), which
+    # stressed all three syllables alike.
+    "Fatui": "Fah-tooee",
     # The singular. Same flat a and flap, and it also loses a syllable:
     # fˈæɾuz / fˈæɾuːz, "FAT-ooz", where the word has three. "Fah-too-oose"
     # is fˈɑtˈuˈus / fˈɑːtˈuːˈuːs on both. Spelled "-oose" rather than
@@ -723,8 +729,15 @@ TERMS = {
     # 1,314: misaki spells it out (ˌɑɹˌiˈɛs), espeak says ɹˈɛz. Players say
     # "rez", so espeak has this one right and the entry gives it to both.
     "RES": "rez",
-    # 894: fAvˈOniəs — "fay-VOH-nee-us", the first vowel English.
-    "Favonius": "Fah-voh-nee-us",
+    # 894: fAvˈOniəs — "fay-VOH-nee-us", the first vowel English. The
+    # user's gloss is "favohnyus", three syllables with a y glide, and
+    # joined up it changes nothing but the stress (fˈAvOniəs, still
+    # "fay"). "Fah-vohnyuss" is fˈɑvˈOnjʌs on both — "fah-VOHN-yuss". The
+    # doubled s is what makes the glide: "Fah-vohnyus" goes back to
+    # "nee-us" (fˈɑvˈOniəs), and a "-yus" chunk of its own is "yooz"
+    # (fˈɑvˈOnjjˈuz). The entry shipped as "Fah-voh-nee-us" first
+    # (fˈɑvˈOnˈiˌʌs), four syllables and three of them stressed.
+    "Favonius": "Fah-vohnyuss",
     # 826: kɹˈɛmnOz — the final s voiced to a z.
     "Kremnos": "Krem-noss",
     # 693: mˈɛɹʧəsˌi — "MERCH-uh-see" for a French word. The user's gloss
