@@ -367,6 +367,60 @@ def main():
             live.set_observing(speech, False)
             assert not speech.qwen.continuity.recent
 
+        # The player's reply belongs to the scene. One or two options take
+        # the Qwen voice of the player's saved voice, in the read and in
+        # Repeat. A voice kept on Kokoro still reads its own replies.
+        reply = ["Any sign of the missing cart?", "Maybe it rolled away."]
+        take = " … ".join(reply)  # one take, the ellipsis is the beat between them
+        for pinned in (False, True):
+            speech = make_reader(engine)
+            speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+            engine.calls.clear()
+
+            def frames():
+                for index in range(8):
+                    if index == 4:  # the line under the reply has finished
+                        speech.player.playing = False
+                    yield dialogue("What happened?", choices=True), True, None
+
+            with conversation(frames()), patch.object(live, "Speech", return_value=speech), \
+                    patch.object(speech, "warm_qwen"), \
+                    patch.object(live, "is_voiced", return_value=False), \
+                    patch.dict(live.VOICES["settings"],
+                               qwen_voices={"af_heart": "kokoro"} if pinned else {}):
+                run_frames()
+                assert [e["action"] for e in live.events] == ["spoken", "choice (read)"]
+                assert len(speech.player.clips) == 2
+                said = [c.args[0] for c in speech.qwen.cached.call_args_list]
+                if pinned:
+                    assert not said and [c[0] for c in engine.calls][1:] == [take]
+                    assert live.events[-1]["actor"] is None
+                    continue
+                assert said == ["What happened?", take] and not engine.calls
+                assert live.events[-1]["actor"] == "Serena"
+                speech.qwen.closed = False  # main() closed the worker on exit
+                live.repeat_story(speech)
+                assert speech.qwen.cached.call_args.args[:2] == (take, "Serena")
+                assert speech.qwen.cached.call_count == 3 and not engine.calls
+                assert live.events[-1]["actor"] == "Serena"
+
+        # Three or more options are a menu. Its first word must not wait
+        # for a whole list to render, so it stays on Kokoro.
+        assert live.choice_dialogue(reply) and live.choice_dialogue(reply[:1])
+        assert not live.choice_dialogue(reply + ["Leave."])
+        speech = make_reader(engine)
+        speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+        engine.calls.clear()
+        menu = [f"Destination {i}" for i in range(1, 4)]
+        with patch.dict(live.VOICES["settings"],
+                        accessibility={"enabled": True, "longer_choices": True}), \
+                patch.object(speech, "play"):
+            live.remember_story("Trailblazer", " … ".join(menu), options=menu,
+                                dialogue=live.choice_dialogue(menu))
+            live.repeat_story(speech)
+        assert engine.calls and not speech.qwen.cached.called
+        assert live.events[-1]["actor"] is None
+
         speech = make_reader(engine)
         speech.qwen.cached = Mock(side_effect=OSError("simulated GPU failure"))
         audio, _, _ = speech.synth("Let's go.", "am_onyx", dialogue=True)

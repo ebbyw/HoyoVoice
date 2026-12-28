@@ -1880,6 +1880,15 @@ def choice_features(opts):
     return keys
 
 
+def choice_dialogue(opts):
+    """True for a prompt read as the player's part of the scene. One or two
+    options are their own words, so they take the dialogue engine: the reply
+    must not change engines between two Qwen lines. Three or more are a menu.
+    Qwen renders a take whole before its first word, and a seven-option list
+    is 20 seconds of audio, so a menu stays on Kokoro."""
+    return len(opts) <= 2
+
+
 def remember_options(recent_lines, speaker, opts):
     # Four slots normally hold the underlying line and up to two replies.
     # A seven-option menu would evict both the line and the first replies.
@@ -4789,11 +4798,12 @@ def main():
                 features = choice_features(snapped_opts)
                 prompt = pending_choice["seen"] if features else None
                 rendered = choice_synthesis_text(snapped_opts)
+                scene = choice_dialogue(snapped_opts)
                 audio = None
                 if not skip_muted(spk, text):
                     voice, base_speed = pick_voice(spk)
                     audio, speed, _ = speech.try_synth(
-                        spk, rendered, voice, base_speed)
+                        spk, rendered, voice, base_speed, dialogue=scene)
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -4808,12 +4818,13 @@ def main():
                 if audio is not None:
                     with speech._play_lock:
                         speech.play(audio, features=features, prompt=prompt)
-                        remember_story(spk, text, options=snapped_opts)
+                        remember_story(spk, text, options=snapped_opts, dialogue=scene)
                         stats["spoken"] += 1
                         yield_state["speaker"] = spk
                         yield_state["event_id"] = add_event(
                             "choice (read)", "spoken", spk, text, voice, speed,
-                            can_replay=True, shot=True, synth_text=rendered)
+                            can_replay=True, shot=True, synth_text=rendered,
+                            **dialogue_log(speech, voice, scene))
                     print(f"[choice → {voice}] {text[:70]}", flush=True)
                     if rendered != text:
                         print(f"  ↳ synth heard: {tts_text(rendered)}", flush=True)
