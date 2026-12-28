@@ -151,6 +151,19 @@ class Profile:
         # always the higher of the two.
         return max(plates, key=lambda b: b["y"]) if plates else None
 
+    # --- a nameplate judged by its pixels (tools/plate_ink.py) ---
+    # The colour rule and the share of the slot that has to match it.
+    # None = this game has no layout that needs the test.
+    PLATE_INK = None
+    PLATE_INK_FLOOR = 0.0
+
+    def world_plate_slot(self, blocks, state):
+        """Where a chrome-less line's nameplate would be drawn, as a
+        region, or None if this frame is not that layout. `state` is this
+        frame's classify() result. Only a game whose dialogue can appear
+        with no story chrome has an answer; see genshin.py."""
+        return None
+
     def choice_blocks(self, blocks):
         """Blocks that look like rows of the choice list.
 

@@ -42,6 +42,7 @@ from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
+from plate_ink import plate_drawn  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
@@ -573,6 +574,30 @@ def frame_is_dark():
         return sum(px) / len(px) < 28
     except Exception:
         return False
+
+
+def world_speaker(profile, blocks, state, frame=None):
+    """Who to read a chrome-less line as, or False to leave it skipped.
+
+    The unknown-speaker gate's last resort, after story chrome and the
+    comms layout have both said no. World dialogue has neither, so the
+    line was only ever read for a speaker who was already cast — and an
+    unnamed `???`, or anyone met for the first time mid-fight, is by
+    definition not. What such a line does have is a nameplate DRAWN over
+    it, which a menu faking the layout does not: the profile says where,
+    the frame's pixels say whether (tools/plate_ink.py).
+
+    Returns the speaker to carry on with. A name the engine read stands;
+    no read at all, or a junk one ("121" for `???`), is None — the
+    narrator, and ONE identity for a plate that reads three different
+    ways across the frames of a single line."""
+    slot = profile.world_plate_slot(blocks, state)
+    if slot is None or not plate_drawn(frame or FRAME, slot,
+                                       profile.PLATE_INK,
+                                       profile.PLATE_INK_FLOOR):
+        return False
+    spk = normalize_speaker(state["speaker"])
+    return None if not spk or junk_speaker(spk) else spk
 
 
 # raw blocks of the current frame (debug), plus the subset the last read
@@ -4567,10 +4592,18 @@ def main():
                     # the trust signal instead, and it carries the speaker
                     # find_plate's centered band can't take
                     comms = screens.classify_comms(blocks)
+                    # world dialogue has no chrome either, but it does
+                    # have a nameplate drawn over it — asked last, and
+                    # only of a frame already shaped like a world line,
+                    # because the answer costs a full frame decode
+                    drawn = (False if comms
+                             else world_speaker(screens, blocks, state))
                     if comms:
                         state = {"speaker": comms[0], "dialogue": comms[1],
                                  "choices": []}
                         screen_kind = "comms"
+                    elif drawn is not False:
+                        state = dict(state, speaker=drawn)
                     else:
                         # visible in the log (once per line): silent drops
                         # here made missing-speaker/missing-hint issues
