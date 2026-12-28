@@ -86,7 +86,7 @@ Use `./hoyovoice.sh stop` on Mac or `python hoyovoice.py stop` on Windows when d
 ### Updating an existing installation
 
 1. Finish any recording, stop HoyoVoice and run `git pull --ff-only` from the project folder on each computer using `main`.
-2. For this update, rerun `./setup.sh` on Mac to rebuild the OCR daemon or `powershell -ExecutionPolicy Bypass -File .\setup.ps1` on Windows to refresh the OCR dependencies. Your existing `voices.json` and `voices_custom/` stay local.
+2. For this update, rerun `./setup.sh` on Mac or `powershell -ExecutionPolicy Bypass -File .\setup.ps1` on Windows to install faster-whisper and cache its small.en English model (about 460 MB). Your existing `voices.json` and `voices_custom/` stay local.
 3. For pronunciation and roster updates, run the command below on **each** machine while stopped. It fetches community rosters and merges the bundled corrections. The shipped spellings win on matching keys. Back up `voices.json` first if you have edited those entries. Append `--offline` to skip the roster fetch.
 4. Start HoyoVoice again and reload the dashboard.
 
@@ -256,7 +256,11 @@ HoyoVoice samples the feed at six frames per second. It reuses a stable screen r
 
 Kokoro warms up silently during the initial pause. For a confirmed line with several sentences, the reader can play the first sentence while Kokoro prepares the rest. It needs at least a second of opening audio ready and can start as soon as the voiceover checks clear.
 
-The voice activity detector (VAD) listens to stereo game audio before the reader speaks. It learns which speakers the game usually voices, holds back synthesis for them and stops playback if voiceover starts late. Once the reader starts a line, a sound effect in the center of the stereo mix can no longer silence the remaining sentences on its own.
+**Genshin combat, field and comms subtitles** play in order, even if the next line appears mid-sentence. This works with Kokoro and Qwen. Combat mode speeds up recognition and is optional. Stop or Pause clears the backlog.
+
+For these timed lines, HoyoVoice checks the words in the game audio against the subtitle visible at the time. Short calls require an exact match after ignoring case and punctuation. For longer lines, four or more matching opening words can be enough. Unrelated idle speech can briefly delay a line. If recognition misses the words, the game uses a different spoken language, or the model is unavailable, you may hear both voices. Audio stays local.
+
+For player-advanced dialogue, the voice activity detector (VAD) listens to stereo game audio before the reader speaks. It learns which speakers the game usually voices, holds back synthesis for them and stops playback if voiceover starts late. Once the reader starts a line, a sound effect in the center of the stereo mix can no longer silence the remaining sentences on its own.
 
 The [technical guide](docs/README.md) explains how the reader makes these decisions, what the dashboard counts and which measurements led to the current thresholds.
 

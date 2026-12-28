@@ -26,7 +26,9 @@ echo "== creating venv + installing python deps"
 # download), not just mlx-audio's transitive dep — pin it explicitly so
 # an upstream dep change can't break a fresh clone
 .venv/bin/pip install mlx-audio sounddevice soundfile pillow onnxruntime numpy \
-  flask vaderSentiment huggingface_hub -q
+  flask vaderSentiment huggingface_hub faster-whisper -q
+echo "== caching English field dialogue recognizer"
+.venv/bin/python -c 'from faster_whisper.utils import download_model; download_model("small.en")' || echo "Field dialogue will read without VO matching until setup succeeds."
 # misaki pins a spacy version that fights py3.13 wheels — install around it
 .venv/bin/pip install --only-binary :all: spacy -q
 .venv/bin/pip install --no-deps misaki -q

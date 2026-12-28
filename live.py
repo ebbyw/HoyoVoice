@@ -42,6 +42,7 @@ from adaptive_ocr import AdaptiveOCR, BURST_FPS, NORMAL_FPS  # noqa: E402
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from combat_dialogue import REFRESH_AFTER, CombatDialogue  # noqa: E402
 from dialogue_prediction import Prediction, Take  # noqa: E402
+import timed_dialogue  # noqa: E402
 from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
@@ -841,6 +842,7 @@ def _tail_audio(vad, held):
             time.sleep(0.1)
             continue
         if fh is None:
+            timed_dialogue.samples.clear()
             fh = open(AUDIO_PCM, "rb")
             pos = size          # join at the live edge
             fh.seek(pos)
@@ -861,6 +863,7 @@ def _tail_audio(vad, held):
             pos = size - AUDIO_BYTES_PER_SEC // 2
             pos -= pos % 4                     # stereo s16 frame alignment
             fh.seek(pos)
+            timed_dialogue.samples.clear()
             vad.reset()        # discarded audio is not adjacent to what's next
             warmup = 8
             continue
@@ -887,7 +890,9 @@ def _tail_audio(vad, held):
         if warmup > 0:
             warmup -= 1
             continue
-        vad_history.append((time.monotonic(), p))
+        stamp = time.monotonic()
+        vad_history.append((stamp, p))
+        timed_dialogue.samples.append((stamp, chunk, p))
 
 
 def speech_hits(since, threshold=None):
@@ -2664,6 +2669,7 @@ class Speech:
         self.qwen = Qwen(realtime=start_realtime()) if start_with_qwen() else None
         self.prediction = Prediction()
         self.combat = CombatDialogue()
+        self.timed = deque()
         self.adaptive = AdaptiveOCR()
         self.combine_sentences = False
         if self.qwen:
@@ -2731,6 +2737,9 @@ class Speech:
     @property
     def playing(self):
         # A choice, HUD prompt or extension must not steal a sentence gap.
+        return bool(getattr(self, "timed", None)) or self._sounding()
+
+    def _sounding(self):
         return getattr(self, "_stream", None) is not None or self.player.playing
 
     @property
@@ -2768,9 +2777,15 @@ class Speech:
             self.__dict__[name] = lock
         return lock
 
-    def stop(self):
+    def stop(self, *, keep_timed=False):
         with self._lock("_play_lock", reentrant=True):
-            if hasattr(self, "prediction"):
+            if not keep_timed and getattr(self, "timed", None):
+                for line in self.timed:
+                    line.render.cancelled.set()
+                    if not line.started:
+                        line.event.update(action="queue cleared", cls="skip")
+                self.timed.clear()
+            if not keep_timed and hasattr(self, "prediction"):
                 self.prediction.reset()
             if getattr(self, "_stream", None) is not None:
                 self._stream.cancelled.set()
@@ -3010,11 +3025,11 @@ class Speech:
                                    "end": time.monotonic() - recording["t0"]})
 
     def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None,
-             stream=None):
+             stream=None, timed=False):
         if audio is None or not len(audio):
             return
         with self._lock("_play_lock", reentrant=True):
-            self.stop()
+            self.stop(keep_timed=timed)
             self._qr = qr
             self._features = features
             self._prompt = prompt
@@ -3031,6 +3046,79 @@ class Speech:
                            else self._play_clip(audio, pcm=pcm))
             self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
+
+    def enqueue_timed(self, line):
+        with self._play_lock:
+            if self.timed:
+                self.timed[-1].close(line.start)
+            else:
+                self.stop(keep_timed=True)
+            self.timed.append(line)
+            self.advance_timed()
+
+    def advance_timed(self):
+        # Listen while each subtitle is visible, even behind a long take.
+        # Only the head may touch the player. The watcher also drains
+        # streams, so never wait for synthesis or recognition here.
+        for line in self.timed:
+            if not line.started or LATE_YIELD:
+                line.waiting = line.check()
+        while self.timed:
+            line = self.timed[0]
+            if line.started and not self._sounding():
+                self.timed.popleft()
+                continue
+            if line.matched and (not line.started or LATE_YIELD):
+                line.render.cancelled.set()
+                if line.started:
+                    self.stop(keep_timed=True)
+                    stats["yielded"] += 1
+                    line.event.update(action="yielded to matching VO", cls="yield")
+                else:
+                    stats["skipped_voiced"] += 1
+                    line.event.update(action="skipped (matching VO)", cls="skip")
+                    if line.fast:
+                        self.combat.voiced += 1
+                    if line.predicted:
+                        self.prediction.discarded += 1
+                self.timed.popleft()
+                continue
+            render = line.render
+            if line.started or line.waiting or not render.ready.is_set():
+                return
+            clips, done = render.take()
+            if not clips and line.retry:
+                # A speculative Qwen take failed before publishing audio.
+                # Keep its place while the normal fallback renders.
+                self.prediction.discarded += 1
+                line.predicted = False
+                line.render = DialogueRender()
+                threading.Thread(target=line.render.run, args=(self, *line.retry, False),
+                                 kwargs={"note": line.note}, daemon=True).start()
+                line.retry = None
+                return
+            if not clips:
+                line.event.update(action=f"synth failed — {render.error or 'no audio'}", cls="yield")
+                self.timed.popleft()
+                continue
+            self.play(self.join(clips), features=line.features,
+                      stream=None if done else render, timed=True)
+            line.started = True
+            line.event.update(action=line.kind, cls="spoken", speed=render.speed,
+                              mixed=render.mixed)
+            if line.fast:
+                self.combat.accelerated += 1
+            if line.observed_at is not None and render.pcm:
+                self.prediction.played(line.observed_at, self.t_play, line.predicted)
+            name = line.event["speaker"]
+            story = remember_story(name, line.text, dialogue=True, acted=True)
+            if line.note is not None and self.qwen and not self.qwen.failed:
+                story.note = line.note
+                if not line.continuation:
+                    self.qwen.continuity.played(name, line.cue, self.t_play)
+            render.event = line.event
+            stats["spoken"] += 1
+            return
 
     def advance_dialogue(self):
         """Called after the late VO check under the same lock. Never wait
@@ -4450,6 +4538,8 @@ def main():
         Serialized with Speech._play_lock so the 50ms watcher thread and the
         main loop can never race play()/stop()."""
         with speech._play_lock:
+            if getattr(speech, "timed", None) and isinstance(speech.timed, deque):
+                return
             spk = yield_state["speaker"]
             if not (speech.playing and speech.t_play
                     and not speech.qr_playing and LATE_YIELD
@@ -4490,6 +4580,8 @@ def main():
                     # The next sentence must start even during slow OCR,
                     # but only after newly arrived VO had a chance to win.
                     delay = speech.advance_dialogue() or .05
+                    if getattr(speech, "timed", None) and isinstance(speech.timed, deque):
+                        speech.advance_timed()
                 except Exception as exc:
                     print(f"[dialogue playback failed: {exc}]", flush=True)
                     speech.stop()
@@ -5625,6 +5717,11 @@ def main():
                 continue
             if item:
                 scan.prioritize_voice()
+            timed = (screens.name == "genshin" and dialogue
+                     and (screen_kind == "comms" or plate_ink
+                          or (not screens.trusts_dialogue(blocks)
+                              and (screens.combat_hud(blocks)
+                                   or screens.world_plate_slot(blocks, state) is not None))))
             confirmed_at = time.monotonic()
             fired_key = key
             fired_text_left = False
@@ -5780,6 +5877,30 @@ def main():
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
                 kwargs={"dialogue": True, "note": note},
                 daemon=True)
+            if timed:
+                if full_since is None:
+                    synth_thread.start()
+                with speech._play_lock:
+                    add_event("queued", "queued", name, speak_text, voice,
+                              can_replay=True, shot=True, synth_text=rendered,
+                              actor=by_qwen, combine=getattr(speech, "combine_sentences", False),
+                              realtime=realtime)
+                    line = timed_dialogue.TimedLine(
+                        state["dialogue"], candidate_t0, render, features, events[-1],
+                        always_read(name), screen_kind, fast=quick_since is not None,
+                        observed_at=None if ext_base else observed_at,
+                        predicted=full_since is not None, note=note, cue=cue,
+                        continuation=bool(following_prefix))
+                    if line.predicted:
+                        line.retry = (rendered, voice, base_speed)
+                    if line.fast:
+                        combat.miss()
+                    speech.enqueue_timed(line)
+                    last_handled_norm = yield_state["last_spoken_norm"] = new_norm
+                    yield_state["speaker"] = name
+                    yield_state["event_id"] = line.event["id"]
+                print(f"[field queue: {name or 'Narrator'} → {voice}] {speak_text}", flush=True)
+                continue
             speculative = full_since is not None or speculate_synth(state["speaker"], candidate_t0)
             if speculative and full_since is None:
                 synth_thread.start()

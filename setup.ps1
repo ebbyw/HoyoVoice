@@ -70,7 +70,12 @@ Invoke-HoyoPython -m pip install --upgrade pip -q
 # kokoro-onnx bundles espeak-ng via espeakng-loader - no system install needed
 Invoke-HoyoPython -m pip install -q `
     kokoro-onnx sounddevice soundfile pillow numpy `
-    flask vaderSentiment rapidocr-onnxruntime wordfreq
+    flask vaderSentiment rapidocr-onnxruntime wordfreq faster-whisper
+Write-Host "== caching English field dialogue recognizer"
+& .venv\Scripts\python.exe -c "from faster_whisper.utils import download_model; download_model('small.en')"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "Field dialogue will read without VO matching until setup succeeds."
+}
 
 # The optional native OCR fallback has no winsdk wheel on some Python versions.
 & .venv\Scripts\python.exe -m pip install -q --only-binary=:all: winsdk

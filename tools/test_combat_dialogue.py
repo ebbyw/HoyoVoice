@@ -39,6 +39,19 @@ def world(text, name=STRANGER, *, conf=1, hud=True):
             + ([HP, CHROME[-1]] if hud else [CHROME[-1]]))
 
 
+def drain(speech):
+    # The simulated player never finishes on its own. Let each
+    # call finish only after all the subtitles have disappeared.
+    deadline = time.monotonic() + 3
+    while speech.timed and time.monotonic() < deadline:
+        with speech._play_lock:
+            speech.player.playing = False
+            speech.advance_dialogue()
+            speech.advance_timed()
+        time.sleep(.005)
+    assert not speech.timed
+
+
 class CombatTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, HOYOVOICE_BACKEND="")
@@ -60,6 +73,7 @@ class CombatTests(unittest.TestCase):
             yield [], True, None
             for blocks in frames:
                 yield blocks, True, None
+            drain(speech)
 
         speech.qwen.synth = Mock(side_effect=generate)
         with capture("genshin", reads()), patch.object(speech, "warm_qwen"), \
@@ -88,6 +102,8 @@ class CombatTests(unittest.TestCase):
         for enabled in (True, False):
             speech, heard = self.scene(frames, predict=enabled)
             self.assertEqual(heard, list(CALLS))
+            self.assertEqual(len(speech.player.clips), 3)
+            self.assertFalse(speech.player.cut.is_set())
             self.assertEqual(speech.combat.accelerated, 3)
             self.assertEqual(speech.qwen.synth.call_count, 3)
             self.assertEqual(speech.prediction.used, 3 if enabled else 0)
@@ -167,11 +183,16 @@ class CombatTests(unittest.TestCase):
         self.assertEqual(heard, ["Watch your back!"])
         self.assertEqual(speech.combat.accelerated, 1)
 
-    def test_game_voice_still_wins(self):
+    def test_idle_voice_alone_does_not_suppress_a_call(self):
         speech, heard = self.scene([frame("Look out!")] * 5, voiced=True)
-        self.assertFalse(heard)
-        self.assertFalse(speech.player.clips)
-        self.assertEqual(speech.combat.voiced, 1)
+        self.assertEqual(heard, ["Look out!"])
+        self.assertEqual(speech.combat.voiced, 0)
+
+    def test_field_lines_queue_without_combat_mode_or_visible_hp(self):
+        frames = [world(t, hud=False) for t in CALLS for _ in range(6)]
+        speech, heard = self.open_play(frames, enabled=False)
+        self.assertEqual(heard, list(CALLS))
+        self.assertFalse(speech.player.cut.is_set())
 
     def test_uncast_speaker_under_a_drawn_plate_starts_after_two_reads(self):
         speech, heard = self.open_play([world("Kneel!")] * 2)

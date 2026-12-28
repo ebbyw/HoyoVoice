@@ -7,6 +7,23 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+### Fixed
+
+- **Genshin field and combat lines finish in order.** A new subtitle used
+  to stop the current reading. The reader now queues confirmed calls and
+  comms while OCR keeps watching. Apple Vision read The Shimmering One
+  and the complete line from the December 27 screenshot but missed the HP
+  fraction, so the queue also accepts the world nameplate without combat
+  mode. Three consecutive calls in the simulated fight played in order
+  without cutting the first two.
+- **An idle voice alone no longer silences a timed subtitle.** A local
+  English recognizer checks the game audio from when the line appeared,
+  even while earlier lines play. It needs matching words to skip or stop
+  a take. In a synthetic speech check it heard “Hold the line” as “Fold
+  the line.” The reader keeps going on that kind of mismatch, even at
+  the cost of sometimes reading over the game. Rerun setup once to cache
+  the model.
+
 ## [0.16.0] - 2026-12-28
 
 ### Added
