@@ -10,9 +10,10 @@ from unittest.mock import Mock, patch
 import numpy as np
 
 from . import qwen_worker
-from .benchmark import measure
+from .benchmark import measure, shades
 from .direction import CAST, CUES, QWEN
-from .qwen import Continuity, Qwen, actor_for, delivery, setup_hint, start_with_qwen
+from .qwen import (SHADES, Continuity, Qwen, actor_for, delivery, label, setup_hint,
+                   shade_for, start_with_qwen)
 
 
 class StartupTests(unittest.TestCase):
@@ -107,6 +108,94 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(actor_for("bm_george", {"af_heart": "kokoro"}), "Uncle_Fu")
         self.assertEqual(actor_for("bm_george", {"bm_george": "not-a-voice"}), "Uncle_Fu")
 
+    def test_voices_sharing_a_preset_get_their_own_shade(self):
+        catalog = ["af_heart", "af_bella", "af_aoede", "af_jessica", "am_onyx", "am_liam"]
+        serena = [v for v in catalog if actor_for(v) == "Serena"]
+        self.assertEqual(len(serena), 4)
+        shades = [shade_for(v, None, catalog) for v in serena]
+        self.assertEqual(len(set(shades)), 4)
+        self.assertTrue(set(shades) <= set(SHADES))
+        # The audition pair is the preset as shipped.
+        self.assertEqual(shade_for("af_heart", None, catalog), "")
+        self.assertEqual(shade_for("am_onyx", None, catalog), "")
+        self.assertNotEqual(shade_for("am_liam", None, catalog), "")
+
+    def test_a_shade_does_not_move_when_custom_packs_are_added(self):
+        catalog = ["af_heart", "af_bella", "af_aoede"]
+        before = [shade_for(v, None, catalog) for v in catalog]
+        longer = ["cu_first"] + catalog + ["cu_last"]
+        self.assertEqual([shade_for(v, None, longer) for v in catalog], before)
+        self.assertEqual(shade_for("cu_first", None, longer), "")
+
+    def test_shade_overrides(self):
+        catalog = ["af_heart", "af_bella"]
+        auto = shade_for("af_bella", None, catalog)
+        self.assertTrue(auto)
+        # A preset alone is that preset as shipped. A second word picks a shade.
+        self.assertEqual(shade_for("af_bella", {"af_bella": "Ryan"}, catalog), "")
+        chosen = {"af_bella": "Ryan deep", "cu_custom": "Ono_Anna light"}
+        self.assertEqual((actor_for("af_bella", chosen), shade_for("af_bella", chosen, catalog)),
+                         ("Ryan", "deep"))
+        self.assertEqual((actor_for("cu_custom", chosen), shade_for("cu_custom", chosen, catalog)),
+                         ("Ono_Anna", "light"))
+        # A typo keeps the automatic preset and shade. Kokoro has no shade.
+        typo = {"af_bella": "Ryan nope"}
+        self.assertEqual((actor_for("af_bella", typo), shade_for("af_bella", typo, catalog)),
+                         ("Serena", auto))
+        self.assertEqual(shade_for("af_bella", {"af_bella": "kokoro"}, catalog), "")
+
+    def test_a_voice_with_a_voice_print_speaks_as_itself(self):
+        prints = frozenset({"af_bella"})
+        catalog = ["af_heart", "af_bella"]
+        self.assertEqual(actor_for("af_bella", None, prints), "af_bella")
+        self.assertEqual(shade_for("af_bella", None, catalog, prints), "")
+        # Without a print, the preset and its shade stand in as before.
+        self.assertEqual(actor_for("af_heart", None, prints), "Serena")
+        self.assertEqual(actor_for("af_bella"), "Serena")
+        # A choice in settings wins over the voice's own print.
+        chosen = {"af_bella": "Ryan deep"}
+        self.assertEqual((actor_for("af_bella", chosen, prints),
+                          shade_for("af_bella", chosen, catalog, prints)), ("Ryan", "deep"))
+        self.assertIsNone(actor_for("af_bella", {"af_bella": "kokoro"}, prints))
+
+    def test_voice_prints_take_spare_rows(self):
+        table = np.zeros((3072, 4), np.float32)
+        cfg = SimpleNamespace(spk_id={"serena": 2900, "ryan": 2902},
+                              spk_is_dialect={"serena": False, "ryan": False},
+                              codec_language_id={"english": 2901}, codec_bos_id=2903)
+        prints = {"am_liam": np.full(4, 2, np.float32), "af_bella": np.ones(4, np.float32)}
+        self.assertEqual(qwen_worker.place(table, cfg, prints), ["af_bella", "am_liam"])
+        rows = [cfg.spk_id["af_bella"], cfg.spk_id["am_liam"]]
+        self.assertEqual(len(set(rows) - {2900, 2901, 2902, 2903}), 2)
+        self.assertTrue((table[rows[0]] == 1).all() and (table[rows[1]] == 2).all())
+        self.assertIs(cfg.spk_is_dialect["am_liam"], False)
+        self.assertEqual((cfg.spk_id["serena"], cfg.spk_id["ryan"]), (2900, 2902))
+        # A print of the wrong size is refused before anything is written.
+        before = table.copy(), dict(cfg.spk_id)
+        with self.assertRaises(ValueError):
+            qwen_worker.place(table, cfg, {"af_sky": np.ones(4, np.float32),
+                                           "af_nova": np.ones(3, np.float32)})
+        self.assertTrue((table == before[0]).all() and cfg.spk_id == before[1])
+
+    def test_voice_print_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "prints.npz"
+            self.assertEqual(qwen_worker.voice_prints(path), {})
+            np.savez(path, af_bella=np.arange(4, dtype=np.float16))
+            prints = qwen_worker.voice_prints(path)
+        self.assertEqual(list(prints), ["af_bella"])
+        self.assertEqual((prints["af_bella"].dtype, prints["af_bella"].tolist()),
+                         (np.float32, [0, 1, 2, 3]))
+
+    def test_shade_table_and_label(self):
+        self.assertEqual(next(iter(SHADES.items())), ("", (0, 0)))
+        self.assertEqual(len(set(SHADES.values())), len(SHADES))
+        for pitch, formant in SHADES.values():
+            self.assertTrue(-5 <= pitch <= 5 and -3 <= formant <= 3)
+        self.assertEqual(label("Aiden", ""), "Aiden")
+        self.assertEqual(label("Aiden", "low"), "Aiden · low")
+        self.assertIsNone(label(None, ""))
+
     def test_cues(self):
         self.assertEqual(delivery("Look out!", -.7), CUES["urgent"])
         self.assertEqual(delivery("Wonderful!", .8), CUES["joyful"])
@@ -119,10 +208,14 @@ class WorkerTests(unittest.TestCase):
                                 bfloat16="bf16", float16="fp16")
         model = Mock()
         model.from_pretrained.return_value.generate_custom_voice.return_value = (["samples"], 24000)
+        # A build of the library that will not take voice prints still speaks
+        # the presets: the worker reports no extra voices.
         with patch.dict("sys.modules", torch=torch, qwen_tts=SimpleNamespace(Qwen3TTSModel=model)), \
-                patch("sys.platform", "win32"):
-            render = qwen_worker.load()
+                patch("sys.platform", "win32"), patch.object(
+                    qwen_worker, "voice_prints", return_value={"af_bella": np.ones(2048)}):
+            render, voices = qwen_worker.load()
             self.assertEqual(render("Hi", "Ryan", "Warm", 123), ("samples", 24000))
+            self.assertEqual(voices, [])
         self.assertEqual(model.from_pretrained.call_args.kwargs["dtype"], "bf16")
         model.from_pretrained.return_value.generate_custom_voice.assert_called_once_with(
             text="Hi", speaker="Ryan", language="English", instruct="Warm", max_new_tokens=123)
@@ -134,16 +227,20 @@ class WorkerTests(unittest.TestCase):
         stdout = io.StringIO()
         render = Mock(return_value=(samples, 24000))
         with patch("sys.stdin", io.StringIO(raw)), patch("sys.stdout", stdout), \
-                patch.object(qwen_worker, "load", return_value=render):
+                patch.object(qwen_worker, "load", return_value=(render, ["af_bella"])):
             qwen_worker.serve()
         render.assert_called_once_with(*request, 120)
         reply = stdout.getvalue().encode("ascii")
+        # The worker says which extra voices it loaded before its first clip.
+        self.assertEqual(reply.split(b"\n")[0], b'HV_VOICES ["af_bella"]')
         proc = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(b"progress\n" + reply * 2))
         qwen = Qwen()
         self.addCleanup(qwen.close)
         qwen.proc = proc
+        self.assertEqual(qwen.voices, frozenset())
         first = qwen.synth(*request)
         self.assertEqual(first.size, samples.size)
+        self.assertEqual(qwen.voices, frozenset({"af_bella"}))
         self.assertIs(first, qwen.synth(*request))
         self.assertEqual(proc.stdin.getvalue(), raw.encode("ascii"))
         qwen.synth(request[0], request[1], "Angry.")
@@ -159,6 +256,25 @@ class WorkerTests(unittest.TestCase):
                 self.assertIsNone(qwen.synth("Line", "Serena", ""))
             start.assert_called_once()
             self.assertIn("Kokoro", qwen.status)
+
+    def test_shade_audition_reuses_one_take_per_preset(self):
+        import soundfile as sf
+        take = (.2 * np.sin(2 * np.pi * 200 * np.arange(24000) / 24000)).astype(np.float32)
+        qwen = Mock()
+        qwen.synth.return_value = take
+        with tempfile.TemporaryDirectory() as tmp:
+            shades(qwen, Path(tmp))
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()),
+                             sorted(name + ".wav" for name in QWEN))
+            audio, rate = sf.read(Path(tmp) / "Ryan.wav")
+        # Shades differ only by the shade when they come from the same take.
+        self.assertEqual([c.args[1] for c in qwen.synth.call_args_list], list(QWEN))
+        self.assertEqual((len(audio), rate),
+                         (len(SHADES) * 24000 + (len(SHADES) - 1) * 12000, 24000))
+        first, second = audio[:24000], audio[36000:60000]
+        peak = lambda x: np.abs(np.fft.rfft(x * np.hanning(len(x)))).argmax()
+        self.assertEqual(peak(first), 200)
+        self.assertAlmostEqual(peak(second) / 200, 2 ** (list(SHADES.values())[1][0] / 12), delta=.02)
 
     def test_benchmark_short_first_sentence(self):
         for n, expected in [(24000, 100), (9000, 500)]:

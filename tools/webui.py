@@ -533,10 +533,13 @@ async function tick(){
        'lines/min '+m.lines_per_min].map(x=>'<span class="pill">'+x+'</span>').join('');
     const vname=x=>{const i=x.indexOf('_');
       const actor=s.qwen_voices?.[x];
-      // Qwen speaks this voice's dialogue with its own preset. The saved
-      // Kokoro voice still reads menus and choices.
+      const name=x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';
+      // A voice with its own Qwen voice print speaks dialogue as itself.
+      if(actor===x) return name+' (qw)';
+      // Otherwise Qwen speaks its dialogue with a borrowed preset. Either
+      // way the saved Kokoro voice still reads menus and choices.
       if(actor) return actor+' (qw) · '+x+' (ko)';
-      return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+') (ko)';};
+      return name+' (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
@@ -946,10 +949,12 @@ def start_webui(shared, port=DASHBOARD_PORT):
         if qwen and qwen.failed:
             engine = "fallback"
         elif qwen:
-            from voice_lab.qwen import actor_for
+            from voice_lab.qwen import actor_for, label, shade_for
             engine = "qwen" if qwen.ready else "loading"
             overrides = shared["voices"].get("settings", {}).get("qwen_voices")
-            actors = {v: actor_for(v, overrides) for v in catalog()}
+            actors = {v: label(actor_for(v, overrides, qwen.voices),
+                               shade_for(v, overrides, VOICE_CATALOG, qwen.voices))
+                      for v in catalog()}
         elif speech is not None:
             from voice_lab.qwen import setup_hint
             hint = setup_hint()

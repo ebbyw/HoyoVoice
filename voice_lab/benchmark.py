@@ -3,14 +3,17 @@ import argparse
 import json
 from pathlib import Path
 from statistics import median
+import sys
 from time import perf_counter
 
 import numpy as np
 from hv_platform import get_backend
-from . import HOME
+from . import HOME, ROOT
 from .direction import CUES, QWEN
 from .engines import save_audio
-from .qwen import Continuity, Qwen, actor_for
+from .qwen import PACE, SHADES, Continuity, Qwen, actor_for, shaded
+
+sys.path.append(str(ROOT / "tools"))  # the reader's voice design moves a shade
 
 # Each list is a line already divided at sentence boundaries.
 EXAMPLES = [
@@ -99,6 +102,23 @@ def scene(qwen, folder):
     print(f"Listen to {path}")
 
 
+def shades(qwen, folder):
+    """One WAV per preset: a single take, repeated in every shade."""
+    print("Each file plays, in order: " + ", ".join(name or "plain" for name in SHADES))
+    for actor in QWEN:
+        take = qwen.synth("The harbor is quiet tonight.", actor,
+                          PACE.get(actor, CUES["neutral"]))
+        if take is None:
+            raise RuntimeError("No Qwen audio. Check the worker error above.")
+        clips = []
+        for name in SHADES:
+            if clips:
+                clips.append(np.zeros(12000, np.float32))
+            clips.append(shaded(take, name))
+        save_audio(folder / f"{actor}.wav", np.concatenate(clips), 24000)
+    print(f"Listen to the {len(QWEN)} WAVs in {folder}")
+
+
 def audition(qwen, file, folder):
     # Optional, private batch audition. Never import a user's lines into git.
     for idx, row in enumerate(json.loads(file.read_text(encoding="utf-8")), 1):
@@ -115,8 +135,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--batch", type=Path, help="optional JSON array with actor, line, note")
     mode.add_argument("--scene", action="store_true", help="render a short two-person exchange")
+    mode.add_argument("--shades", action="store_true", help="render every shade of each preset")
     args = parser.parse_args()
-    folder = HOME / ("batch" if args.batch else "benchmark")
+    folder = HOME / ("batch" if args.batch else "shades" if args.shades else "benchmark")
     folder.mkdir(exist_ok=True, parents=True)
     qwen = Qwen()
     try:
@@ -124,6 +145,8 @@ def main():
             audition(qwen, args.batch, folder)
         elif args.scene:
             scene(qwen, folder)
+        elif args.shades:
+            shades(qwen, folder)
         else:
             benchmark(qwen, folder)
     finally:

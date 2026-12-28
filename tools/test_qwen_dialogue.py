@@ -66,13 +66,64 @@ def main():
             assert (speech.qwen.cached.call_count, len(engine.calls)) == (
                 before[0], before[1] + 1)
             assert live.qwen_actor(speech, "af_heart") is None
+        # Nine presets carry 53 stock voices. A fixed shade keeps any two of
+        # them apart: Qwen renders the bare preset and the clip is moved.
+        from voice_lab.qwen import SHADES
+        cast = [live.qwen_cast(v) for v in live.VOICE_CATALOG]
+        assert all(actor for actor, _ in cast) and len(set(cast)) == len(cast)
+        assert live.qwen_cast("af_heart") == ("Serena", "")
+        actor, shade = live.qwen_cast("af_bella")
+        assert actor == "Serena" and shade
+        assert live.qwen_cast("cu_test") == (None, "")
+        t = np.arange(26000) / 24000
+        voiced = (.2 * np.sin(2 * np.pi * 200 * t) + .1 * np.sin(2 * np.pi * 400 * t))
+        speech.qwen.cached = Mock(return_value=voiced.astype("float32"))
+
+        def pitch(voice):
+            audio, speed, _ = speech.synth("A steady line.", voice, dialogue=True)
+            assert speed == 1. and speech.qwen.cached.call_args.args[1] == "Serena"
+            spectrum = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
+            return np.fft.rfftfreq(len(audio), 1 / 24000)[spectrum.argmax()]
+
+        assert abs(pitch("af_heart") - 200) < 2
+        assert abs(pitch("af_bella") / 200 - 2 ** (SHADES[shade][0] / 12)) < .02
+        # The label names the shade wherever the preset was named before.
+        assert live.qwen_actor(speech, "af_bella") == f"Serena · {shade}"
+        stream = live.DialogueRender()
+        stream.run(speech, "Look out! The bridge is falling.", "af_bella", 1.1, True)
+        stream.take()
+        assert stream.actor == f"Serena · {shade}" and not stream.mixed
+        with patch.dict(live.VOICES["settings"], qwen_voices={"af_bella": "Ryan deep"}):
+            assert live.qwen_cast("af_bella") == ("Ryan", "deep")
+            speech.synth("Recast.", "af_bella", dialogue=True)
+            assert speech.qwen.cached.call_args.args[1] == "Ryan"
+        # Every stock voice ships a voice print. Once the worker has loaded
+        # them, a voice speaks as itself: no borrowed preset and no shade.
+        from voice_lab.qwen_worker import voice_prints
+        prints = voice_prints()
+        assert set(prints) == set(live.VOICE_CATALOG)
+        assert all(v.shape == (2048,) and np.isfinite(v).all() for v in prints.values())
+        assert len({v.tobytes() for v in prints.values()}) == len(prints)
+        speech.qwen.voices = frozenset({"af_bella"})
+        assert live.qwen_cast("af_bella", speech.qwen) == ("af_bella", "")
+        assert live.qwen_cast("af_heart", speech.qwen) == ("Serena", "")
+        audio, _, _ = speech.synth("A steady line.", "af_bella", dialogue=True)
+        assert speech.qwen.cached.call_args.args[1] == "af_bella"
+        spectrum = np.abs(np.fft.rfft(audio * np.hanning(len(audio))))
+        assert abs(np.fft.rfftfreq(len(audio), 1 / 24000)[spectrum.argmax()] - 200) < 2
+        assert live.qwen_actor(speech, "af_bella") == "af_bella"
+        speech.qwen.cached = Mock(return_value=np.full(26000, .2, dtype="float32"))
         shared = make_shared(Path(folder) / "live.log")
         shared.update(speech=speech, commands=live.commands, events=live.events)
+        named = client_for(shared).get("/api/state").get_json()["qwen_voices"]
+        assert (named["af_bella"], named["af_heart"]) == ("af_bella", "Serena")
+        speech.qwen.voices = frozenset()
         client = client_for(shared)
         assert b"Dialogue engine" in client.get("/").data
         response = client.get("/api/state").get_json()
         assert response["dialogue_engine"] == "qwen" and response["can_switch_engine"]
         assert response["qwen_voices"]["af_heart"] == "Serena"
+        assert response["qwen_voices"]["af_bella"] == f"Serena · {shade}"
         assert response["qwen_status"].startswith("Qwen3-TTS")
         # The log names the Qwen preset only for mapped voices speaking dialogue.
         assert live.qwen_actor(speech, "af_heart") == "Serena"

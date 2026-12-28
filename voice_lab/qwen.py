@@ -14,7 +14,7 @@ import numpy as np
 
 from . import HOME, ROOT
 from .direction import CAST, CUES, QWEN, context_cue
-from .qwen_worker import MODEL_FILES, PREFIX, WEIGHTS
+from .qwen_worker import MODEL_FILES, PREFIX, VOICES, WEIGHTS
 
 
 def worker_python():
@@ -67,12 +67,29 @@ PAIRS.update(af_bella="Serena", af_sky="Ono_Anna", af_nova="Sohee",
              bm_george="Uncle_Fu", am_fenrir="Dylan", am_eric="Eric")
 
 
-def actor_for(voice, overrides=None):
+# Nine presets cannot cast a game: 53 stock voices fold onto them, eight to
+# a preset. Each voice keeps its preset and adds a fixed shade, a pitch and
+# formant offset in semitones applied to the finished clip. Unlike an
+# acting note, which moved one preset's pitch on some lines and not others,
+# this is the same on every line, so a character keeps one voice. Ordered
+# so the first few, which the most used voices get, are the furthest apart.
+SHADES = {"": (0, 0), "low": (-2, -1.5), "light": (2, 1.5), "dark": (0, -2), "bright": (0, 2),
+          "deep": (-3.5, -2.5), "high": (3.5, 2.5), "husky": (-2, 1)}
+
+
+def _override(voice, overrides):
+    """(preset, shade) from settings.qwen_voices, (None, "") to keep Kokoro,
+    or None when there is no usable entry."""
     choice = overrides.get(voice) if isinstance(overrides, dict) else None
-    if choice in QWEN:
-        return choice
-    if isinstance(choice, str) and choice.casefold() == "kokoro":
-        return None  # this voice keeps Kokoro for dialogue too
+    if not isinstance(choice, str):
+        return None
+    if choice.casefold() == "kokoro":
+        return None, ""  # this voice keeps Kokoro for dialogue too
+    actor, _, shade = choice.partition(" ")
+    return (actor, shade) if actor in QWEN and shade in SHADES else None
+
+
+def _automatic(voice):
     if voice in PAIRS:
         return PAIRS[voice]
     if len(voice) < 4 or voice[2] != "_" or voice[1] not in "fm":
@@ -80,6 +97,54 @@ def actor_for(voice, overrides=None):
     pool = ("Serena", "Vivian", "Sohee", "Ono_Anna") if voice[1] == "f" else (
         "Ryan", "Aiden", "Dylan", "Eric", "Uncle_Fu")
     return pool[sum(voice.encode("utf-8")) % len(pool)]
+
+
+def actor_for(voice, overrides=None, prints=()):
+    """The Qwen speaker for this saved voice's dialogue, None to keep Kokoro.
+    `prints` are the voices the worker loaded a voice print for: each of
+    those speaks as itself. Any other borrows a preset."""
+    choice = _override(voice, overrides)
+    if choice:
+        return choice[0]
+    return voice if voice in prints else _automatic(voice)
+
+
+@lru_cache(maxsize=4)
+def _shades(catalog):
+    """Deal the shades out in catalog order within each preset. The named
+    audition pairs go first, so the first of them is the preset as shipped."""
+    names = list(SHADES)
+    result, dealt = {}, {}
+    for voice in sorted(catalog, key=lambda v: v not in PAIRS):
+        actor = _automatic(voice)
+        if actor:
+            result[voice] = names[dealt.get(actor, 0) % len(names)]
+            dealt[actor] = dealt.get(actor, 0) + 1
+    return result
+
+
+def shade_for(voice, overrides=None, catalog=(), prints=()):
+    """The shade this voice's Qwen dialogue is rendered with, "" for none.
+    The catalog is every stock voice, in an order that does not change.
+    Only a borrowed preset needs one: a voice with a print is already its own."""
+    choice = _override(voice, overrides)
+    if choice:
+        return choice[1]
+    return "" if voice in prints else _shades(tuple(catalog)).get(voice, "")
+
+
+def shaded(audio, shade):
+    """Move a finished clip to its shade with the reader's own voice design."""
+    if not shade:
+        return audio
+    import voice_design  # in tools/, which every caller has on its path
+    pitch, formant = SHADES[shade]
+    return voice_design.process(audio, voice_design.settings({"pitch": pitch, "formant": formant}))
+
+
+def label(actor, shade):
+    """What the dashboard and the log call the voice that spoke."""
+    return f"{actor} · {shade}" if actor and shade else actor
 
 
 def delivery(text, sentiment):
@@ -153,6 +218,7 @@ class Qwen:
         self.proc = None
         self.continuity = Continuity()
         self.lock = Lock()
+        self.voices = frozenset()  # voice prints the worker loaded, from its first reply
         self.status = "Qwen3-TTS · preparing"
         self.ready = False
         self.failed = False
@@ -185,7 +251,9 @@ class Qwen:
             proc.stdin.write((json.dumps([text, speaker, note]) + "\n").encode("ascii"))
             proc.stdin.flush()
             for line in proc.stdout:
-                if line.startswith(PREFIX.encode("ascii")):
+                if line.startswith(VOICES.encode("ascii")):
+                    self.voices = frozenset(json.loads(line[len(VOICES):]))
+                elif line.startswith(PREFIX.encode("ascii")):
                     data = line[len(PREFIX):].strip()
                     if data.startswith(b"ERROR "):
                         raise RuntimeError(data.decode("utf-8", "replace"))
@@ -234,4 +302,5 @@ class Qwen:
             proc.wait()
             proc.stdin.close()
             proc.stdout.close()
+        self.voices = frozenset()
         self.cached.cache_clear()

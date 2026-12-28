@@ -2589,19 +2589,19 @@ class Speech:
 
     def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False, note=None):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
-        actor = None
+        actor, shade = None, ""
         qwen = getattr(self, "qwen", None) if dialogue else None
         if qwen and not qwen.failed:
-            from voice_lab.qwen import actor_for
-            actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
+            actor, shade = qwen_cast(voice, qwen)
         audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
-                                             stream=stream, actor=actor, note=note, qwen=qwen)
+                                             stream=stream, actor=actor, note=note, qwen=qwen,
+                                             shade=shade)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
     def _render(self, text, voice, base_speed, design, *, preview=False,
-                literal=False, stream=None, actor=None, note=None, qwen=None):
+                literal=False, stream=None, actor=None, note=None, qwen=None, shade=""):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
         speed = kokoro_speed = round(base_speed * pace * self.sentiment_speed(text), 3)
@@ -2609,8 +2609,8 @@ class Speech:
         audible = False
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
+        from voice_lab.qwen import delivery, label, shaded
         if actor and note is None:
-            from voice_lab.qwen import delivery
             note = delivery(text, self.sia.polarity_scores(text)["compound"])
         for kind, val in parts:
             if kind == "play":
@@ -2635,13 +2635,15 @@ class Speech:
                     # voice after releasing the lock, including the opening.
                     audio, speed, _ = self._render(text, voice, base_speed, design, stream=stream)
                     return audio, speed, int((time.monotonic() - t0) * 1000)
-                # Qwen controls its own pace. Only Kokoro uses saved voice effects.
+                # Qwen controls its own pace. Only Kokoro uses saved voice
+                # effects: a Qwen clip gets its voice's shade instead.
                 speed = 1. if actor else kokoro_speed
-                clip = voice_design.process(self.trim(clip), None if actor else design)
+                clip = self.trim(clip)
+                clip = shaded(clip, shade) if actor else voice_design.process(clip, design)
                 if streaming and not pieces:
                     streaming = clip is not None and len(clip) >= STREAM_MIN_SAMPLES
                 if streaming:
-                    stream.publish(clip, speed, actor)
+                    stream.publish(clip, speed, label(actor, shade) if actor else None)
                 pieces.append(clip)
                 if preview and clip is not None and self.np.any(self.np.abs(clip) > SILENCE):
                     audible = True
@@ -3205,14 +3207,25 @@ def repeat_story(speech):
               actor=qwen_actor(speech, voice, story.dialogue))
 
 
+def qwen_cast(voice, qwen=None):
+    """The Qwen speaker and shade for this saved voice's dialogue, (None, "")
+    for a voice that stays on Kokoro. A voice whose print the worker loaded
+    speaks as itself. Any other borrows a preset and takes a shade."""
+    from voice_lab.qwen import actor_for, shade_for
+    overrides = VOICES.get("settings", {}).get("qwen_voices")
+    prints = getattr(qwen, "voices", ())
+    actor = actor_for(voice, overrides, prints)
+    return actor, shade_for(voice, overrides, VOICE_CATALOG, prints) if actor else ""
+
+
 def qwen_actor(speech, voice, dialogue=True):
-    """The Qwen preset that has just spoken a line cast to this voice, or
-    None for Kokoro. Read after the render: a worker failure has already
-    set `failed`."""
+    """The Qwen preset and shade that have just spoken a line cast to this
+    voice, as the log names them, or None for Kokoro. Read after the
+    render: a worker failure has already set `failed`."""
     qwen = getattr(speech, "qwen", None)
     if dialogue and qwen and not qwen.failed:
-        from voice_lab.qwen import actor_for
-        return actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
+        from voice_lab.qwen import label
+        return label(*qwen_cast(voice, qwen))
     return None
 
 
@@ -4938,8 +4951,7 @@ def main():
             name = state["speaker"]
             if (dialogue and qwen and not qwen.failed and name
                     and name in VOICES["characters"] and name.casefold() != "narrator"):
-                from voice_lab.qwen import actor_for
-                actor = actor_for(voice, VOICES.get("settings", {}).get("qwen_voices"))
+                actor = qwen_cast(voice, qwen)[0]
                 if actor:
                     sentiment = speech.sia.polarity_scores(speak_text)["compound"]
                     note, cue = qwen.continuity.plan(
