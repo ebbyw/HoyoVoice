@@ -816,6 +816,8 @@ def audio_thread():
     grace, which looks like a gate verdict rather than a crash. A failed
     read rejoins at the live edge instead."""
     vad = BoundedVAD(ROOT / "tools" / "silero_vad.onnx")
+    if game.profile.name == "genshin":
+        threading.Thread(target=timed_dialogue.warm_up, daemon=True).start()
     held = {"fh": None}
     while True:
         try:
@@ -3062,7 +3064,7 @@ class Speech:
         # streams, so never wait for synthesis or recognition here.
         for line in self.timed:
             if not line.started or LATE_YIELD:
-                line.waiting = line.check()
+                line.waiting = line.check(allow_preview=LATE_YIELD)
         while self.timed:
             line = self.timed[0]
             if line.started and not self._sounding():
@@ -4865,6 +4867,8 @@ def main():
                     combat.reset()
                 clear_direction(speech)
                 active_game = screens.name
+                if active_game == "genshin" and not replay:
+                    threading.Thread(target=timed_dialogue.warm_up, daemon=True).start()
             if hud.cues or hud_enabled():
                 hud.configure(screens.name, accessibility_on)
                 if full_read and blocks is not None:
