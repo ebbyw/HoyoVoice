@@ -1193,10 +1193,9 @@ TERMS = {
     "Zver": "Zur",
     # Snezhnaya NPC, Russian folklore immortal sorcerer. Kokoro reads "sch" as /ʃ/ and stresses the first syllable: kˈɑʃA, "KAH-shay". "Ko-chay" splits into unstressed ko- and stressed -chay, lands the o sound, and replaces sch with ch (ʧ): kˈOʧˈA, "KOH-chay", matching the target stress and consonant.
     "Koschei": "Ko-chay",
-    # Internal capitals keep Kokoro's long ee and chai. Lowercase
-    # "Novokeeteshgraad" gives /ɛ/ and "Chaika" starts with /ʧeɪ/.
-    # Qwen sometimes dropped the middle of -tezhgrahd in running speech.
-    "Novokitezhgrad": "NovoKeeteshGraad",
+    # Keep the capital K for Kokoro's long ee. Qwen often reads bare
+    # "Keetizh" as "kee-tees". The final e cues the voiced zh before g.
+    "Novokitezhgrad": "NahvaKeetizheGraht",
     "Chayka": "ChaiKa",
     "Sadunova": "Sadoonova",
     "Drogin": "Drohggin",

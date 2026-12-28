@@ -26,7 +26,7 @@ CASES = [
     ("One Melusine, two Melusines and an Onikabuto.",
      "One Meloozeen, two Meloozeens and an Ohneekahbootoh."),
     ("Tighnari mentioned Barbatos.", "Tynahri mentioned Barbaitoes."),
-    ("CHAYKA left Novokitezhgrad at dawn.", "ChaiKa left NovoKeeteshGraad at dawn."),
+    ("CHAYKA left Novokitezhgrad at dawn.", "ChaiKa left NahvaKeetizheGraht at dawn."),
     ("Sadunova met Drogin and Ivanych.", "Sadoonova met Drohggin and Ivaanitch."),
     ("Yabuli's letter.", "Yabouli's letter."),
     # OCR case jitter must not lose a name
