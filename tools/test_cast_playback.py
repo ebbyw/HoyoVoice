@@ -188,7 +188,7 @@ def test_repeat_mid_article():
         result = Future()
         with reader("genshin", frames(), repeat=True) as speech:
             if fails:
-                def render(spk, part, voice, speed):
+                def render(spk, part, voice, speed, **kw):
                     return (None if part == text else part), speed, 0
                 speech.try_synth.side_effect = render
             run_frames()

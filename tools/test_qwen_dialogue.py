@@ -481,6 +481,65 @@ def main():
                 (bubble, "Serena")] * 2 and not engine.calls
             assert live.events[-1]["actor"] == "Serena"
 
+        # The reader queue: each chat message in its sender's Qwen voice,
+        # and a page in the narrator's. The simulated player never finishes
+        # a clip, so every frame ends the one that is sounding.
+        import time
+        from test_cast_playback import reader as capture
+        from test_genshin_readable import GENSHIN, article
+        from test_hsr_messages import SHOT_2
+
+        def panel(blocks, count=60):
+            for _ in range(count):
+                speech.player.playing = False
+                time.sleep(.005)  # a chunk renders on its own thread
+                yield blocks, True, None
+
+        sent = ["Ebby, are who here is over I heard it two necessary?", "Your, been is I old."]
+        speech = make_reader(engine)
+        speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+        engine.calls.clear()
+        with capture("hsr", panel(SHOT_2)), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"):
+            live.VOICES["characters"] = {"Rin Tohsaka": {"voice": "af_heart", "speed": 1.},
+                                         "Ebby": {"voice": "af_sarah", "speed": 1.}}
+            run_frames()
+            assert [(e["action"], e["actor"]) for e in live.events] == [
+                ("chat", "Serena"), ("chat", "Vivian")], live.events
+            assert [c.args[:2] for c in speech.qwen.cached.call_args_list] == [
+                (sent[0], "Serena"), (sent[1], "Vivian")] and not engine.calls
+            speech.qwen.closed = False  # main() closed the worker on exit
+            live.repeat_story(speech)
+            assert speech.qwen.cached.call_args.args[:2] == (sent[1], "Vivian")
+            assert speech.qwen.cached.call_count == 3 and not engine.calls
+
+        # A page is cut smaller for Qwen, so each chunk renders inside the
+        # one before it. Repeat plays a whole item at once: with Realtime
+        # off a page would be silent for half its length, so it stays on
+        # Kokoro, while a short item repeats in Qwen (above).
+        page = " ".join(GENSHIN.classify_quickread(article()))
+        chunks = live.reader_chunks(page, live.QWEN_CHUNK)
+        assert len(page) > live.QWEN_COMBINE_LIMIT
+        assert len(chunks) > len(live.reader_chunks(page)) > 1
+        speech = make_reader(engine)
+        speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+        engine.calls.clear()
+        with capture("genshin", panel(article())), \
+                patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"):
+            run_frames()
+            narrator = live.qwen_actor(speech, "bm_george")
+            assert [(e["action"], e["actor"]) for e in live.events] == [
+                ("readable", narrator)], live.events
+            assert len(speech.player.clips) == len(chunks) and not engine.calls
+            assert {c.args[1] for c in speech.qwen.cached.call_args_list} == {
+                live.qwen_cast("bm_george")[0]}
+            speech.qwen.closed = False  # main() closed the worker on exit
+            rendered = speech.qwen.cached.call_count
+            live.repeat_story(speech)
+            assert engine.calls and speech.qwen.cached.call_count == rendered
+            assert live.events[-1]["actor"] is None
+
         # Three or more options are a menu. Its first word must not wait
         # for a whole list to render, so it stays on Kokoro.
         assert live.choice_dialogue(reply) and live.choice_dialogue(reply[:1])
