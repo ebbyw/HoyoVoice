@@ -1,0 +1,299 @@
+"""Hardware-free Realtime regression tests. Run with the reader's Python."""
+import base64
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import live
+from realtime_output import RealtimeOutput
+from test_cast_playback import conversation, dialogue, run_frames
+from test_dashboard_privacy import client_for
+from test_dialogue_stream import Engine, make_speech
+from test_hsr_choice_speaker import block
+from test_webui_log import make_shared
+from voice_lab import qwen_worker, setup_rtx
+from voice_lab.qwen import Qwen, realtime_hint
+
+LINE = "The harbor is quiet. Where did everyone go? Wait, I see them!"
+BLOCK = np.full(11520, .12, dtype="<f4")
+PCM = b"HV_AUDIO PCM " + base64.b64encode(BLOCK) + b"\n"
+END = b"HV_AUDIO END\n"
+
+
+def reader():
+    engine = Engine()
+    engine.release.set()
+    speech = make_speech(engine)
+    speech.qwen = Qwen(realtime=True)
+    return speech
+
+
+class RealtimeTests(unittest.TestCase):
+    def setUp(self):
+        env = patch.dict(os.environ, HOYOVOICE_BACKEND="")
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_dashboard_switch_and_restore(self):
+        speech = reader()
+        speech.qwen = Qwen()
+        speech.combine_sentences = True
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = make_shared(Path(tmp) / "live.log")
+            shared.update(speech=speech, commands=live.commands)
+            client = client_for(shared)
+            self.assertIn(b"Qwen Realtime", client.get("/").data)
+            enqueue = live.commands.put
+
+            def execute(cmd):
+                enqueue(cmd)
+                live.handle_commands(speech, [])
+
+            def toggle(value):
+                return client.post("/api/qwen-realtime", json={"enabled": value}).status_code
+
+            with patch.object(live.commands, "put", execute), patch.object(speech, "warm_qwen"), \
+                    patch("voice_lab.qwen.setup_hint", return_value=""), \
+                    patch("voice_lab.qwen.realtime_hint", return_value="") as hint:
+                self.assertEqual(toggle(1), 400)
+                self.assertEqual(toggle("false"), 400)
+                before = speech.qwen
+                hint.return_value = "Setup required."
+                self.assertEqual(toggle(True), 409)
+                self.assertIs(before, speech.qwen)
+                hint.return_value = ""
+                with patch.dict(os.environ, HOYOVOICE_BACKEND="replay"):
+                    self.assertEqual(toggle(True), 409)
+                self.assertEqual(toggle(True), 200)
+                self.assertTrue(before.closed)
+                self.assertTrue(client.get("/api/state").get_json()["qwen_realtime"])
+                self.assertEqual(client.post("/api/qwen-combine", json={"enabled": False}).status_code, 409)
+                speech.player.playing = True
+                self.assertEqual(toggle(False), 409)
+                speech.player.playing = False
+                self.assertEqual(toggle(False), 200)
+                self.assertFalse(speech.qwen.realtime)
+                self.assertTrue(speech.combine_sentences)
+                speech.switch_dialogue("kokoro")
+                self.assertEqual(toggle(True), 409)
+
+    def test_whole_box_and_bounds(self):
+        speech = reader()
+        line = ("The lights by the river are fading.\n" * 7 + "Did you see that?")
+        self.assertGreater(len(line), 200)
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        with patch.dict(live.VOICES, settings={}):
+            speech.synth(line, "af_heart", dialogue=True)
+            self.assertEqual(speech.qwen.synth.call_count, 1)
+            self.assertEqual(speech.qwen.synth.call_args.args[0], line.replace("\n", " "))
+            huge = ("An unusually long sentence " * 25 + "ends here. ") * 2
+            takes = list(live.realtime_takes(huge.strip()))
+            self.assertEqual(" ".join(takes), huge.strip())
+            self.assertTrue(all(len(t) <= live.QWEN_TAKE_LIMIT for t in takes))
+            with patch.dict(live.VOICES["settings"], qwen_voices={"af_heart": "kokoro"}):
+                speech.synth(LINE, "af_heart", dialogue=True)
+                self.assertEqual(speech.qwen.synth.call_count, 1)
+                self.assertEqual(len(speech.tts.calls), 3)
+
+    def test_long_replay_keeps_the_ending_and_note(self):
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        text = "The boats are still out on the water. " * 6 + "Wait, I see them!"
+        with conversation([]), patch.object(speech, "play") as play:
+            event = live.add_event("spoken", "spoken", "Mira", text, "af_heart",
+                                   can_replay=True, actor="Serena", realtime=True)
+            live.commands.put(("replay", event))
+            live.handle_commands(speech, [])
+            self.assertEqual(speech.qwen.synth.call_args.args[0], text)
+            story = live.remember_story("Mira", text, dialogue=True)
+            story.note = "Slightly concerned."
+            live.repeat_story(speech)
+            self.assertEqual(speech.qwen.synth.call_args.args, (text, "Serena", story.note))
+            self.assertEqual(play.call_args.kwargs["features"], ("repeat",))
+            self.assertFalse(speech.qwen.continuity.recent)
+
+    def test_period_pauses_and_two_visual_rows(self):
+        first, second, third = LINE.split(". ")[0] + ".", "Where did everyone go?", "Wait, I see them!"
+        partial = [first] * 3 + [first + " Where", first + " Where did"] + [first + " " + second] * 3
+        whole = dialogue(first + " " + second)
+        whole.insert(2, block(third, .276, .137, w=.35, h=.029))
+        for voiced in (False, True):
+            speech = reader()
+            frames = [(dialogue(t), True, None) for t in partial] + [(whole, True, None)] * 5
+
+            def generate(text, actor, note, *, stream):
+                stream.publish_pcm(BLOCK, actor)
+                stream.publish_pcm(BLOCK, actor)
+                return np.concatenate([BLOCK, BLOCK])
+
+            speech.qwen.synth = Mock(side_effect=generate)
+            with conversation(frames), patch.object(live, "Speech", return_value=speech), \
+                    patch.object(speech, "warm_qwen"), patch.object(live, "speculate_synth", return_value=True), \
+                    patch.object(live, "is_voiced", return_value=voiced):
+                run_frames()
+                self.assertEqual([call.args[0] for call in speech.qwen.synth.call_args_list], [LINE])
+                self.assertEqual(len(speech.player.clips), int(not voiced))
+                self.assertEqual(len(speech.qwen.continuity.recent), int(not voiced))
+                if not voiced:
+                    self.assertEqual(live.events[-1]["sentence_mode"], "realtime")
+                    self.assertEqual(len(speech.player.clips[0]), len(BLOCK) * 2)
+
+    def test_genshin_wrapped_rows_and_new_nameplate(self):
+        from test_genshin_chrome import CHROME, block as box
+        from test_cast_playback import reader as capture
+        from collections import deque
+        import time
+
+        rows = [box("The harbor is quiet.", .50, .167, w=.28, h=.029),
+                box("Where did everyone go? Wait, I see them!", .50, .132, w=.45, h=.029)]
+        frames = []
+        for name, lines in [("Mira", rows), ("Nell", [box("Over here!", .5, .167, w=.22, h=.029)])]:
+            plate = box(name, .50, .229, w=.06, h=.027)
+            frames.extend([([plate] + lines + CHROME, True, None)] * 5)
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        with capture("genshin", frames), patch.object(speech, "warm_qwen"), \
+                patch.multiple(live, Speech=Mock(return_value=speech), VAD_WAIT=0,
+                               vad_history=deque([(time.monotonic() - 10, .0)]),
+                               is_voiced=lambda *a, **kw: False, center_burst=lambda *a: (0., 0., 0.)):
+            live.VOICES["characters"] = {"Mira": {"voice": "af_heart"}, "Nell": {"voice": "af_sarah"}}
+            run_frames()
+            calls = [(c.args[0], c.args[1]) for c in speech.qwen.synth.call_args_list]
+            self.assertEqual(calls, [(LINE, "Serena"), ("Over here!", "Vivian")])
+
+    def test_lost_nameplate_during_settling_and_extension(self):
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        first = "The harbor is quiet."
+        both = first + " Where did everyone go?"
+
+        def frames():
+            yield from [(dialogue(first), True, None)] * 2
+            yield from [(dialogue(both)[1:], True, None)] * 5
+            speech.player.playing = False
+            yield from [(dialogue(LINE)[1:], True, None)] * 5
+
+        with conversation(frames()), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False):
+            run_frames()
+            calls = [(c.args[0], c.args[1]) for c in speech.qwen.synth.call_args_list]
+            self.assertEqual(calls, [(both, "Serena"), ("Wait, I see them!", "Serena")])
+            self.assertEqual(len(speech.qwen.continuity.recent), 1)
+
+    def test_short_late_sentence(self):
+        first = "We should head down to the harbor."
+        line = first + " Wait!"
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+
+        def frames():
+            yield from [(dialogue(first), True, None)] * 5
+            speech.player.playing = False
+            yield from [(dialogue(line), True, None)] * 5
+
+        with conversation(frames()), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False):
+            run_frames()
+            self.assertEqual([c.args[0] for c in speech.qwen.synth.call_args_list], [first, "Wait!"])
+            self.assertEqual(len(speech.qwen.continuity.recent), 1)
+        old = ("Mira", live.normalize_text(first))
+        played = {"speaker": "Mira", "last_spoken_norm": old[1]}
+        for speaker, text in [("Nell", line), ("Mira", first + " Waiting"), ("Mira", first + " l.")]:
+            self.assertFalse(live.short_followup(text, (speaker, live.normalize_text(text)), old, played))
+
+    def test_protocol_cancellation_and_reuse(self):
+        qwen = Qwen(realtime=True)
+        self.addCleanup(qwen.close)
+        qwen.proc = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(PCM + PCM + END + PCM + END))
+        render = live.DialogueRender()
+        render.publish_pcm = lambda *args: render.cancelled.set()
+        self.assertIsNone(qwen.synth(LINE, "Serena", "Warm.", stream=render))
+        self.assertFalse(qwen.failed)
+        self.assertTrue(qwen.proc.stdin.getvalue().endswith(b"+\n-\n"))
+        np.testing.assert_array_equal(qwen.synth("Again?", "Serena", ""), BLOCK)
+
+    def test_windows_streaming_signature_and_worker(self):
+        model = Mock()
+        generate = model.from_pretrained.return_value.generate_custom_voice_streaming
+        generate.return_value = [(BLOCK, 24000, {}), (BLOCK, 24000, {})]
+        output = io.StringIO()
+        request = json.dumps([LINE, "Vivian", "Bright."]) + "\n+\n+\n"
+        with patch("sys.platform", "win32"), patch.object(qwen_worker, "cuda_device", return_value="bf16"), \
+                patch.dict(sys.modules, faster_qwen3_tts=SimpleNamespace(FasterQwen3TTS=model)), \
+                patch("sys.stdin", io.StringIO(request)), patch("sys.stdout", output):
+            qwen_worker.serve(realtime=True)
+        generate.assert_called_once_with(text=LINE, speaker="Vivian", language="English",
+                                         instruct="Bright.", max_new_tokens=len(LINE)*3, chunk_size=8)
+        self.assertEqual(model.from_pretrained.call_args.args[0], str(qwen_worker.WEIGHTS))
+        self.assertTrue(model.from_pretrained.call_args.kwargs["local_files_only"])
+        self.assertEqual(output.getvalue().count("HV_AUDIO PCM "), 2)
+        self.assertTrue(output.getvalue().endswith("HV_AUDIO END\n"))
+
+    def test_setup_needs_verified_worker(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.platform", "win32"), \
+                patch("voice_lab.qwen.HOME", Path(tmp)), patch.object(setup_rtx, "HOME", Path(tmp)), \
+                patch("voice_lab.qwen.setup_hint", return_value=""), \
+                patch.object(setup_rtx.subprocess, "run") as run:
+            exe = Path(tmp) / "rtx/realtime/Scripts/python.exe"
+            exe.parent.mkdir(parents=True)
+            exe.touch()
+            self.assertIn("Qwen.cmd realtime", realtime_hint())
+            setup_rtx.setup(realtime=True)
+            self.assertTrue(all(c.args[0][0] == exe for c in run.call_args_list))
+            self.assertEqual(run.call_args.args[0][-1], "voice_lab.check_realtime")
+            self.assertFalse(realtime_hint())
+            run.side_effect = RuntimeError("installation failed")
+            with self.assertRaises(RuntimeError):
+                setup_rtx.setup(realtime=True)
+            self.assertTrue(realtime_hint())
+
+    def test_fallback_only_before_any_audio(self):
+        for prefix in (b"", PCM):
+            speech = reader()
+            speech.qwen.proc = Mock(stdin=io.BytesIO(), stdout=io.BytesIO(prefix + b"HV_AUDIO ERROR broken\n"))
+            render = live.DialogueRender()
+            render.run(speech, LINE, "af_heart", 1., True)
+            clips, done = render.take()
+            self.assertTrue(done and clips and speech.qwen.failed)
+            self.assertEqual(len(speech.tts.calls), 0 if prefix else 3)
+            if prefix:
+                self.assertEqual(render.actor, "Serena")
+                np.testing.assert_array_equal(clips[0], BLOCK)
+
+    def test_device_callback_has_no_join_gap(self):
+        player = Mock()
+        player._output_index.return_value = 7
+        player._ladder.side_effect = lambda a, rate: [("auto", lambda: (a, rate), "settings")]
+        device = Mock(CallbackStop=StopIteration)
+        with patch.dict(sys.modules, sounddevice=device):
+            pcm = RealtimeOutput(player, BLOCK, True)
+        self.assertEqual(device.OutputStream.call_args.kwargs["device"], 7)
+        self.assertEqual(device.OutputStream.call_args.kwargs["extra_settings"], "settings")
+        render = Mock()
+        render.take.return_value = ([-BLOCK, BLOCK[:100]], True)
+        pcm.feed(render)
+        size = len(BLOCK)
+        out = np.empty((size * 2 + 100, 1), dtype="float32")
+        with self.assertRaises(StopIteration):
+            pcm._fill(out, len(out), None, SimpleNamespace(output_underflow=False))
+        np.testing.assert_array_equal(out[:, 0], np.concatenate([BLOCK, -BLOCK, BLOCK[:100]]))
+        np.testing.assert_array_equal(pcm.recorded[0], out[:, 0])
+        pcm.finished.set()
+        self.assertTrue(pcm.feed(render))
+        self.assertEqual(pcm.starved, 0)
+        pcm.close()
+        device.OutputStream.return_value.abort.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0]])

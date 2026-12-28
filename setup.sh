@@ -25,7 +25,7 @@ echo "== creating venv + installing python deps"
 # huggingface_hub is a direct import (hv_platform/darwin.py model
 # download), not just mlx-audio's transitive dep — pin it explicitly so
 # an upstream dep change can't break a fresh clone
-.venv/bin/pip install mlx-audio soundfile pillow onnxruntime numpy \
+.venv/bin/pip install mlx-audio sounddevice soundfile pillow onnxruntime numpy \
   flask vaderSentiment huggingface_hub -q
 # misaki pins a spacy version that fights py3.13 wheels — install around it
 .venv/bin/pip install --only-binary :all: spacy -q

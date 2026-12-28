@@ -130,7 +130,7 @@ h1 a{color:#8ab4f8;font-size:13px;font-weight:normal;text-decoration:none;margin
 table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;text-align:left;border-bottom:1px solid #26272e;vertical-align:top}
 .act-spoken{color:#7ec97e}.act-skip{color:#888}.act-yield{color:#d9a441}.act-always{color:#888}
 .act-choice{color:#8ab4f8}
-select,input,button{background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px}
+select,input,textarea,button{background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px}
 button{cursor:pointer}button:hover{border-color:#7ec97e}
 a.btn{display:inline-block;background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
 a.btn:hover{border-color:#7ec97e}
@@ -138,6 +138,7 @@ a.btn:hover{border-color:#7ec97e}
 #log.hidden{display:none}.muted{color:#778}.voice{color:#8ab4f8}
 .live{color:#7ec97e}.paused{color:#e0605e}
 #enginePanel{background:#1b1e26;border:1px solid #383e4c;border-radius:10px;padding:12px 14px;margin:0 0 15px}
+#sayText{font:inherit;vertical-align:middle;resize:vertical;width:min(29em,92%)}
 #enginePanel h2{margin:0;color:#f1f3f9;font-size:15px}
 #engineRow{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;justify-content:space-between}
 #engineButtons{display:flex;gap:3px;background:#12141a;padding:3px;border-radius:8px}
@@ -153,8 +154,8 @@ a.btn:hover{border-color:#7ec97e}
 #enginePanel a{color:#afceff}
 #sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
 #sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
-#combineSentences{width:17px;height:17px;accent-color:#afceff;margin:0}
-#sentenceHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
+#combineSentences,#qwenRealtime{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp,#realtimeHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -203,6 +204,9 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
         Menus, choices and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
       <div id="sentenceRow" hidden>
+        <label><input type="checkbox" id="qwenRealtime" aria-describedby="realtimeHelp"
+          onchange="updateEngine('/api/qwen-realtime',{enabled:this.checked})">Qwen Realtime</label>
+        <p id="realtimeHelp"></p>
         <label><input type="checkbox" id="combineSentences" aria-describedby="sentenceHelp"
           onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
         <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
@@ -250,7 +254,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
     </div>
     <div style="margin-top:8px">
       <label class="muted" for="sayText">Test TTS</label>
-      <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
+      <textarea id="sayText" rows="2" placeholder="Paste one speaker’s dialogue, including line breaks…" autocomplete="off"></textarea>
       <select id="sayVoice" aria-label="Test voice"></select>
       <button onclick="say()">Speak</button>
       <div id="qwenStatus" class="voice" hidden></div>
@@ -338,9 +342,10 @@ function showEngine(s){
   const info=document.getElementById('engineInfo'), qw=document.getElementById('useQwen'),
         ko=document.getElementById('useKokoro');
   const state=s.dialogue_engine, isQwen=state==='qwen'||state==='loading';
+  const mode=s.qwen_realtime?'Qwen Realtime':'Qwen3-TTS';
   const text=state==='fallback'?s.qwen_status:
-    state==='loading'?'Loading Qwen3-TTS…':
-    isQwen?'Qwen3-TTS ready':s.setup_hint?'Kokoro active. '+s.setup_hint:'Kokoro active';
+    state==='loading'?'Loading '+mode+'…':
+    isQwen?mode+' ready':s.setup_hint?'Kokoro active. '+s.setup_hint:'Kokoro active';
   info.dataset.state=state;
   if(info.textContent!==text) info.textContent=text;
   qw.setAttribute('aria-pressed',String(isQwen));
@@ -351,8 +356,14 @@ function showEngine(s){
   ko.disabled=switching||!s.can_switch_engine||state==='kokoro';
   const combine=document.getElementById('combineSentences');
   document.getElementById('sentenceRow').hidden=!isQwen;
-  combine.checked=!!s.combine_sentences;
-  combine.disabled=switching||!s.can_switch_engine||!isQwen;
+  const rt=document.getElementById('qwenRealtime');
+  rt.checked=!!s.qwen_realtime;
+  rt.disabled=switching||!s.can_switch_engine||!isQwen||(!rt.checked&&!!s.realtime_hint);
+  document.getElementById('realtimeHelp').textContent=(!rt.checked&&s.realtime_hint)||
+    'Streams audio as it is generated. Reads wrapped rows and sentences together. Switching reloads Qwen.';
+  combine.checked=rt.checked||!!s.combine_sentences;
+  combine.disabled=rt.checked||switching||!s.can_switch_engine||!isQwen;
+  document.getElementById('sentenceHelp').hidden=rt.checked;
 }
 function switchEngine(engine){return updateEngine('/api/dialogue-engine',{engine});}
 async function updateEngine(url,body){
@@ -362,7 +373,7 @@ async function updateEngine(url,body){
   const err=document.getElementById('engineError');
   err.hidden=true;
   document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
-  document.getElementById('combineSentences').disabled=true;
+  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=true;
   try{
     const res=await post(url,body);
     if(!res.ok) throw new Error((await res.json()).error);
@@ -631,7 +642,7 @@ async function tick(){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
     document.getElementById('engineInfo').textContent='Waiting for the reader…';
-    document.getElementById('combineSentences').disabled=true;
+    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }
   nextPoll=setTimeout(tick,1000);
@@ -983,6 +994,15 @@ def start_webui(shared, port=DASHBOARD_PORT):
         shared["commands"].put(("qwen_voice", d["voice"], d["actor"]))
         return jsonify(ok=True)
 
+    @app.post("/api/qwen-realtime")
+    def qwen_realtime():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to use Qwen Realtime."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_realtime", data["enabled"])
+
     @app.post("/api/qwen-combine")
     def qwen_combine():
         data = request.get_json(silent=True)
@@ -1003,7 +1023,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
         if qwen and qwen.failed:
             engine = "fallback"
         elif qwen:
-            from voice_lab.qwen import actor_for
+            from voice_lab.qwen import actor_for, realtime_hint
             engine = "qwen" if qwen.ready else "loading"
             from voice_lab.direction import QWEN
             overrides = shared["voices"].get("settings", {}).get("qwen_voices")
@@ -1030,6 +1050,8 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "voices": catalog(),
             "dialogue_engine": engine,
             "combine_sentences": getattr(speech, "combine_sentences", False),
+            "qwen_realtime": bool(qwen and not qwen.failed and getattr(qwen, "realtime", False)),
+            "realtime_hint": realtime_hint() if qwen and not qwen.failed else "",
             "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",
             "setup_hint": hint,
             "qwen_status": getattr(qwen, "status", ""),
@@ -1268,7 +1290,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
     @app.post("/api/say")
     def say():
         d = request.get_json()
-        if d.get("text") and d.get("voice") in catalog():
+        if isinstance(d.get("text"), str) and d["text"].strip() and d.get("voice") in catalog():
             shared["commands"].put(("say", d["text"], d["voice"]))
         return jsonify(ok=True)
 

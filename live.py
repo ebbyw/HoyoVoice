@@ -210,6 +210,7 @@ SENTENCE_GAP = 0.08
 STREAM_MIN_SAMPLES = 24000
 # Bound the extra time to first audio when waiting for a whole dialogue box.
 QWEN_COMBINE_LIMIT = 200
+QWEN_TAKE_LIMIT = 480
 
 VAD_THRESHOLD = 0.5
 VAD_LOOKBACK = 2.0
@@ -679,7 +680,7 @@ def take_screenshot():
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
               can_replay=False, shot=False, extend=False, synth_text=None,
-              actor=None, mixed=False, combine=False):
+              actor=None, mixed=False, combine=False, realtime=False):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -703,18 +704,21 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
             return prev["id"]
     event_seq["n"] += 1
     parts = speech_parts(spoken_form(synth_text if synth_text is not None else text))
-    said = format_spoken_parts(parts)[:160]
+    # The dashboard's replay button uses this text. A display-only
+    # abbreviation here used to cut longer dialogue off mid-sentence.
+    limit = None if can_replay and realtime else 160
+    said = format_spoken_parts(parts)[:limit]
     events.append({
         "id": event_seq["n"], "t": datetime.now().strftime("%H:%M:%S"),
         # what the synthesizer was handed, when that isn't the line as
         # written. Respellings and delivery fixes are invisible everywhere
         # else by design, which makes "is the fix even running?" unanswerable
         # from a session log — the one question a bug report has to settle.
-        "speaker": speaker, "text": text[:160], "voice": voice,
+        "speaker": speaker, "text": text[:limit], "voice": voice,
         # The Qwen preset that spoke instead of the saved Kokoro voice.
         "actor": actor, "mixed": mixed,
-        "sentence_mode": qwen_sentence_mode(parts, combine) if actor else None,
-        "spoken": said if said != text[:160] else None,
+        "sentence_mode": qwen_sentence_mode(parts, combine, realtime) if actor else None,
+        "spoken": said if said != text[:limit] else None,
         "speed": round(speed, 2) if speed else None,
         "action": action, "cls": cls, "can_replay": can_replay,
         "shot": shot and save_shot(event_seq["n"]),
@@ -1659,10 +1663,31 @@ def sentences(text):
     return out or [text]
 
 
-def qwen_sentence_mode(parts, combine):
+def realtime_takes(text):
+    """Keep wrapped rows and punctuation together. Bound unusually long reads
+    by the codec budget, packing sentences and then splitting at words."""
+    group = ""
+    for sentence in sentences(text):
+        if group and len(group) + len(sentence) + 1 > QWEN_TAKE_LIMIT:
+            yield group
+            group = ""
+        while len(sentence) > QWEN_TAKE_LIMIT:
+            end = sentence.rfind(" ", 0, QWEN_TAKE_LIMIT + 1)
+            if end <= 0:
+                end = QWEN_TAKE_LIMIT
+            yield sentence[:end]
+            sentence = sentence[end:].lstrip()
+        group = (group + " " + sentence).strip()
+    if group:
+        yield group
+
+
+def qwen_sentence_mode(parts, combine, realtime=False):
     """One speaker, one short line, no effects or stage-direction boundaries."""
     if len(parts) != 1 or parts[0][0] != "say":
         return None
+    if realtime:
+        return "realtime"
     text = parts[0][1]
     if sum(1 for s in sentences(text) if _PRONOUNCEABLE.search(s)) < 2:
         return None
@@ -1998,7 +2023,22 @@ def extension_speaker(speaker, ext_base, recent_lines):
     return speaker
 
 
-def window_verdict(new_norm, speaker, recent_lines):
+def short_followup(text, key, fired_key, yielded):
+    """Allow a complete short sentence such as 'Wait!' after a long
+    typewriter pause. Require the exact, just-spoken box and nameplate."""
+    if not fired_key or key[0] != fired_key[0] or yielded["speaker"] != key[0]:
+        return False
+    old = fired_key[1]
+    if (old != yielded["last_spoken_norm"] or not key[1].startswith(old)
+            or not 2 <= len(key[1]) - len(old) < EXTENSION_MIN
+            or not text.rstrip().endswith(LINE_END)):
+        return False
+    return any(normalize_text(text[:m.end()]) == old
+               and not abbrev_end(text[:m.end()], text[m.end():])
+               for m in _SENT_END.finditer(text))
+
+
+def window_verdict(new_norm, speaker, recent_lines, *, short_tail=False):
     """Judge a settled line against the recent window. Returns
     (dup, ext_base):
 
@@ -2031,7 +2071,7 @@ def window_verdict(new_norm, speaker, recent_lines):
         # made Leyla's own "And then I…" answer look
         # like a continuation of it, and Leyla was cut off at the front.
         if len(new_norm) > len(o) and same_spelling(new_norm[:len(o)], o):
-            if len(new_norm) - len(o) < EXTENSION_MIN:
+            if not short_tail and len(new_norm) - len(o) < EXTENSION_MIN:
                 return True, None
             if ext_base is None or len(o) > len(ext_base):
                 ext_base = o
@@ -2434,6 +2474,7 @@ class Speech:
             print("Kokoro enabled for dialogue and Test TTS", flush=True)
         self.player = backend.create_player(DEVICES)
         self._stream = None
+        self._pcm = None
         self.sia = SentimentIntensityAnalyzer()
         self.t_play = None
         self._qr = False
@@ -2444,7 +2485,7 @@ class Speech:
         self._synth_lock = threading.Lock()
         self._play_lock = threading.RLock()
 
-    def switch_dialogue(self, engine):
+    def switch_dialogue(self, engine, *, realtime=False):
         """Change only the running reader, without altering the saved cast."""
         from voice_lab.qwen import Qwen, setup_hint
         if os.environ.get("HOYOVOICE_BACKEND") == "replay":
@@ -2453,17 +2494,18 @@ class Speech:
             raise ValueError("Choose Qwen3-TTS or Kokoro.")
         old = self.qwen
         if engine == "qwen":
-            if old and not old.failed:
+            if old and not old.failed and old.realtime == realtime:
                 return
-            hint = setup_hint()
+            from voice_lab.qwen import realtime_hint
+            hint = setup_hint() or (realtime and realtime_hint())
             if hint:
                 raise RuntimeError(hint)
         if self.playing:
             raise RuntimeError("Wait for the current line to finish or pause the reader.")
-        self.qwen = Qwen() if engine == "qwen" else None
+        self.qwen = Qwen(realtime=realtime) if engine == "qwen" else None
         if old:
             old.close()
-        print(f"[dialogue engine] {engine}", flush=True)
+        print(f"[dialogue engine] {engine} realtime={realtime}", flush=True)
         self.warm_qwen()
 
     def warm_qwen(self):
@@ -2531,6 +2573,10 @@ class Speech:
             if getattr(self, "_stream", None) is not None:
                 self._stream.cancelled.set()
                 self._stream = None
+            if getattr(self, "_pcm", None) is not None:
+                self._pcm.close()
+                self.flush_realtime_recording()
+                self._pcm = None
             interrupted = self.player.stop()
             self._features = ()
             self.hud_cue = None
@@ -2645,6 +2691,7 @@ class Speech:
         audible = False
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
+        realtime = actor and getattr(qwen, "realtime", False) and len(parts) == 1
         combined = (actor and self.combine_sentences
                     and qwen_sentence_mode(parts, True) == "combined")
         if actor and note is None:
@@ -2654,6 +2701,22 @@ class Speech:
             if kind == "play":
                 pieces.append(self.effect(val))
                 continue
+            if realtime and _PRONOUNCEABLE.search(val):
+                clip = None
+                with self._lock("_synth_lock"):
+                    for take in realtime_takes(val):
+                        clip = qwen.synth(take, actor, note, stream=stream)
+                        if stream and stream.cancelled.is_set():
+                            return None, 1., 0
+                        if clip is None:
+                            break
+                        pieces.append(clip)
+                if clip is None and not (stream and stream.pcm):
+                    # Nothing was released. A complete fallback is still safe.
+                    return self._render(text, voice, base_speed, design)
+                # Never repeat an already-published opening in another voice.
+                audio = self.np.concatenate(pieces) if pieces else None
+                return audio, 1., int((time.monotonic() - t0) * 1000)
             lines = [val] if combined else [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
             # An effect, a split stage direction, or a short opening keeps
             # the old single-buffer path. Pace was computed for the whole
@@ -2724,6 +2787,21 @@ class Speech:
                 {"file": str(clip), "start": offset, "end": None})
         return started
 
+    def flush_realtime_recording(self):
+        """Freeze only the audio given to the device, including underruns.
+        Called under _play_lock at end, interruption or recording stop."""
+        pcm = getattr(self, "_pcm", None)
+        if pcm is None or pcm.recorded is None or not recording["on"]:
+            return
+        blocks, pcm.recorded = pcm.recorded, None
+        if not blocks:
+            return
+        clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
+        self.sf.write(clip, self.np.concatenate(blocks), pcm.rate)
+        recording["clips"].append({"file": str(clip),
+                                   "start": self.t_play - recording["t0"],
+                                   "end": time.monotonic() - recording["t0"]})
+
     def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None,
              stream=None):
         if audio is None or not len(audio):
@@ -2734,7 +2812,15 @@ class Speech:
             self._features = features
             self._prompt = prompt
             self._prompt_missed = False
-            self.t_play = self._play_clip(audio)
+            if stream is not None and getattr(stream, "pcm", False):
+                from realtime_output import RealtimeOutput
+                try:
+                    self._pcm = RealtimeOutput(self.player, audio, recording["on"])
+                except Exception as exc:
+                    print(f"[Qwen Realtime] output unavailable, using clip playback: {exc}",
+                          flush=True)
+            self.t_play = (time.monotonic() if getattr(self, "_pcm", None) is not None
+                           else self._play_clip(audio))
             self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
 
@@ -2743,6 +2829,12 @@ class Speech:
         for the render here, or the watcher couldn't interrupt playback."""
         if self._stream is None:
             return
+        if getattr(self, "_pcm", None) is not None:
+            if self._pcm.feed(self._stream):
+                self._pcm.close()
+                self.flush_realtime_recording()
+                self._pcm = self._stream = None
+            return .02
         remaining = self._next_clip - time.monotonic()
         if remaining > 0:
             return min(.05, remaining)
@@ -2763,9 +2855,22 @@ class Speech:
         elif not clips:
             return .01
 
-    def say(self, text, voice, base_speed=1.0):
-        audio, speed, synth_ms = self.synth(text, voice, base_speed, dialogue=True)
-        self.play(audio)
+    def say(self, text, voice, base_speed=1.0, *, note=None, features=()):
+        if getattr(getattr(self, "qwen", None), "realtime", False) and qwen_actor(self, voice):
+            started = time.monotonic()
+            self.stop()
+            render = DialogueRender()
+            threading.Thread(target=render.run, args=(self, text, voice, base_speed, True),
+                             kwargs={"note": note}, daemon=True).start()
+            render.ready.wait()
+            clips, done = render.take()
+            if not clips:
+                print(f"[Qwen Realtime] {render.error or 'No speech to play'}", flush=True)
+                return 0, 1.
+            self.play(self.join(clips), features=features, stream=None if done else render)
+            return round(1000 * (time.monotonic() - started)), render.speed
+        audio, speed, synth_ms = self.synth(text, voice, base_speed, dialogue=True, note=note)
+        self.play(audio, features=features)
         return synth_ms, speed
 
 
@@ -3232,14 +3337,18 @@ def repeat_story(speech):
     else:
         spoken = text
     voice, base = pick_voice(speaker)
-    if story.dialogue:
-        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
-                                          note=story.note)
+    if (story.dialogue and getattr(getattr(speech, "qwen", None), "realtime", False)
+            and qwen_actor(speech, voice)):
+        _, speed = speech.say(spoken, voice, base, note=story.note, features=features)
     else:
-        audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
-    if audio is None or not len(audio):
-        raise RuntimeError("Could not repeat this line. Check the reader log.")
-    speech.play(audio, features=features)
+        if story.dialogue:
+            audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
+                                              note=story.note)
+        else:
+            audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
+        if audio is None or not len(audio):
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        speech.play(audio, features=features)
     story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
               **dialogue_log(speech, voice, story.dialogue))
@@ -3258,14 +3367,16 @@ def qwen_actor(speech, voice, dialogue=True):
 
 def dialogue_log(speech, voice, dialogue=True):
     return dict(actor=qwen_actor(speech, voice, dialogue),
-                combine=getattr(speech, "combine_sentences", False))
+                combine=getattr(speech, "combine_sentences", False),
+                realtime=getattr(getattr(speech, "qwen", None), "realtime", False))
 
 
 def wait_for_qwen_line(speech, speaker, text):
     """Defer early OCR prefixes without allocating a voice for a partial nameplate."""
-    if not getattr(speech, "combine_sentences", False) or len(text) > QWEN_COMBINE_LIMIT:
-        return False
     qwen = getattr(speech, "qwen", None)
+    if not getattr(qwen, "realtime", False) and (
+            not getattr(speech, "combine_sentences", False) or len(text) > QWEN_COMBINE_LIMIT):
+        return False
     if not qwen or qwen.failed:
         return False
     if not speaker or speaker.lower() == "narrator":
@@ -3291,9 +3402,16 @@ def set_observing(speech, on):
 
 
 def reader_command(speech, cmd):
+    if cmd[0] == "qwen_realtime":
+        if not speech.qwen or speech.qwen.failed:
+            raise RuntimeError("Select Qwen3-TTS before changing Realtime.")
+        speech.switch_dialogue("qwen", realtime=cmd[1])
+        return {"ok": True}
     if cmd[0] == "qwen_combine":
         if os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen or speech.qwen.failed:
             raise RuntimeError("Select Qwen3-TTS to change sentence delivery.")
+        if speech.qwen.realtime:
+            raise RuntimeError("Turn off Qwen Realtime to compare sentence settings.")
         speech.combine_sentences = cmd[1]
         print("[Qwen sentences] " + ("combined" if cmd[1] else "split"), flush=True)
         return {"ok": True}
@@ -3338,7 +3456,7 @@ def handle_commands(speech, recent_lines):
     stopped = False
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "qwen_combine"):
+        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "qwen_combine", "qwen_realtime"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
                 continue
@@ -4129,6 +4247,7 @@ def main():
                     print("[recording started]", flush=True)
                 elif not want and recording["on"]:
                     with speech._play_lock:
+                        speech.flush_realtime_recording()
                         finish_recording(video)
                     last_frame_change = time.monotonic()
                     print("[recording stopped — finalizing]", flush=True)
@@ -4795,6 +4914,14 @@ def main():
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
             dialogue = screen_kind in ("spoken", "comms")
+            # Waiting through a period can outlive the nameplate. Retain a
+            # known speaker while this same box grows, even before it fires.
+            # Once confirmed, extension_speaker also handles late additions.
+            if (dialogue and not state["speaker"] and candidate and candidate[0]
+                    and candidate[1] and raw_norm.startswith(candidate[1])
+                    and getattr(getattr(speech, "qwen", None), "realtime", False)
+                    and wait_for_qwen_line(speech, candidate[0], state["dialogue"])):
+                state["speaker"] = candidate[0]
             wait_for_line = dialogue and wait_for_qwen_line(
                 speech, state["speaker"], state["dialogue"])
             if typing and not wait_for_line and not state["dialogue"].rstrip().endswith(LINE_END):
@@ -4805,7 +4932,10 @@ def main():
                     # instead of waiting out the patient mid-sentence hold
                     state["dialogue"] = head
             key = (state["speaker"], normalize_text(state["dialogue"]))
-            if (dialogue and held_dialogue and not fired_text_left
+            short_tail = (wait_for_line and getattr(speech.qwen, "realtime", False)
+                          and not fired_text_left
+                          and short_followup(state["dialogue"], key, fired_key, yield_state))
+            if (dialogue and held_dialogue and not fired_text_left and not short_tail
                     and key[1] != held_dialogue.norm
                     and held_dialogue.matches(key[1], dialogue_gray, state.get("boxes"))):
                 # Keep the original decision, including a voiced skip, even
@@ -4884,7 +5014,11 @@ def main():
             # a line ending mid-sentence is probably still typing its next
             # visual row — hold a few extra reads so we speak it whole
             complete = state["dialogue"].rstrip().endswith(LINE_END)
-            if complete and not candidate_growing:
+            if complete and wait_for_line and getattr(speech.qwen, "realtime", False):
+                # A typewriter can pause at ANY period, including the very
+                # first screen read. Keep the whole box for two more reads.
+                required = STABLE_READS + 2
+            elif complete and not candidate_growing:
                 required = STABLE_READS
             elif complete and wait_for_line and len(sentences(state["dialogue"])) == 1:
                 # A typewriter often pauses on the first period. Give the
@@ -4950,8 +5084,8 @@ def main():
             #   extension — line grew after we spoke a stable prefix
             #               (typewriter race) → speak only the remainder
             #   new       — speak in full
-            dup, ext_base = window_verdict(new_norm, state["speaker"],
-                                           recent_lines)
+            dup, ext_base = window_verdict(new_norm, state["speaker"], recent_lines,
+                                           short_tail=short_tail and new_norm == key[1])
             if dup:
                 # Log only genuinely INTERESTING repeats — a line we spoke
                 # long ago coming round again. A re-read of the line still
@@ -4990,7 +5124,7 @@ def main():
                         idx = i + 1
                         break
                 speak_text = speak_text[idx:].lstrip(" .,!?…—-")
-                if len(normalize_text(speak_text)) < 3:
+                if len(normalize_text(speak_text)) < 3 and not short_tail:
                     continue
                 print(f"[extension — speaking remainder] {speak_text[:60]}",
                       flush=True)
@@ -5048,10 +5182,11 @@ def main():
                 state["speaker"] if dialogue else None, speak_text, bool(ext_base))
             features = ("speaker_names",) if rendered != speak_text else ()
 
-            # A voice pack can be removed by the dashboard while the
-            # remainder renders. Keep its whole render on the joined path.
-            stream = (dialogue and not ext_base and not features
-                      and voice not in VOICES.get("custom_voices", {}))
+            # Realtime uses the Qwen preset for the entire take. Ordinary
+            # custom packs still finish before playback in case of deletion.
+            realtime = bool(getattr(qwen, "realtime", False) and qwen_actor(speech, voice, dialogue))
+            stream = realtime or (dialogue and not ext_base and not features
+                                  and voice not in VOICES.get("custom_voices", {}))
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
                 kwargs={"dialogue": dialogue, "note": note},
@@ -5141,9 +5276,9 @@ def main():
             if ext_base and not voiced:
                 # the remainder continues a line we're still speaking —
                 # let the prefix finish instead of cutting it off
-                wait_until = time.monotonic() + 15
+                wait_until = time.monotonic() + (90 if realtime else 15)
                 while speech.playing and time.monotonic() < wait_until:
-                    if not commands.empty() and accessibility_on("enabled"):
+                    if not commands.empty() and (realtime or accessibility_on("enabled")):
                         if handle_commands(speech, recent_lines):
                             stopped_norm = new_norm
                             pending_choice = None
@@ -5152,6 +5287,7 @@ def main():
                             break
                     time.sleep(0.05)
                 if stopped_norm == new_norm or not observing["on"] or screen_read.active:
+                    render.cancelled.set()
                     continue
                 # The watcher can cut the prefix after the extension has
                 # passed its gate. That cut belongs to this whole line.
@@ -5160,6 +5296,7 @@ def main():
                     if (following_prefix and not forced
                             and yield_state["last_spoken_norm"] is None):
                         stopped_norm = new_norm
+                        render.cancelled.set()
                         continue
             listen_since = None
             if dialogue and not ext_base and not voiced and not forced:
@@ -5208,7 +5345,7 @@ def main():
             with speech._play_lock:
                 speech.play(audio, features=features,
                             listen_since=listen_since, stream=None if done else render)
-                if not done:
+                if not done or render.pcm:
                     start_ms = (speech.t_play - confirmed_at) * 1000
                 story = remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
                 if note is not None and not qwen.failed:
@@ -5226,10 +5363,10 @@ def main():
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
                     actor=render.actor or qwen_actor(speech, voice, dialogue),
                     combine=getattr(speech, "combine_sentences", False),
-                    mixed=render.mixed)
+                    mixed=render.mixed, realtime=render.pcm)
                 if not done:
                     render.event = events[-1]
-            if not done:
+            if not done or render.pcm:
                 print(f"[dialogue stream] {start_ms:.0f} ms after confirmation,"
                       f" {len(audio) / 24000:.2f}s buffered", flush=True)
             gate_max = max((p for t, p in list(vad_history)

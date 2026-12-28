@@ -43,13 +43,37 @@ Connect the usual game feed. Start HoyoVoice normally with `.\.venv\Scripts\pyth
 - To try the scene's pairing in game, choose **Ono_Anna (qw) · af_sky (ko)** and **Vivian (qw) · af_sarah (ko)** for the two characters in **Casting**. Changing a character's selection also changes its saved Kokoro voice.
 - Named dialogue gets a stable pace instruction. The last three named Qwen turns that started playback contribute only a character name, a cue and a timestamp. A clear sign of surprise or concern can color that character's next quiet line for up to 30 seconds. Questions and warnings take priority. An ellipsis alone no longer asks for a hesitant read.
 - Pausing, clearing the log, switching games or detecting a loading screen clears the cue window. Skips, Test TTS and repeats never advance it. This is an English heuristic and can misread subtext. The Mac lab director and manual scene notes are separate. Generated speech may mispronounce or omit words.
-- The worker stays loaded and caches up to 32 sentence, voice and direction combinations in memory. It uses local pipes and runs offline. The reader's normal log and recording settings still apply.
+- The regular worker stays loaded and caches up to 32 sentence, voice and direction combinations in memory. It uses local pipes and runs offline. The reader's normal log and recording settings still apply.
 
 Run `.\Qwen.cmd stop` to stop. A second start command leaves an already-running reader alone.
 
+## Try Qwen Realtime
+
+Start here if regular Qwen already works. Finish any recording and close the game for the first test. In the existing HoyoVoice folder, run these commands in PowerShell.
+
+```powershell
+git switch feature/voice-comparison-studio
+git pull --ff-only
+.\Qwen.cmd stop
+.\Qwen.cmd realtime
+.\Qwen.cmd start
+```
+
+Wait for **Qwen Realtime passed** before starting the reader. This one-time setup installs [faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/0.5.4/) and its own CUDA PyTorch environment under `.voice-lab\rtx\realtime`. Allow several GB for packages. It reuses the existing CustomVoice weights and leaves regular Qwen intact. The check runs local inference after warmup, reports first block time, full generation time and audio duration, and writes `.voice-lab\benchmark\realtime.wav`. If setup fails, keep using regular Qwen and save the first error in PowerShell.
+
+1. Open the [reader dashboard](http://127.0.0.1:8470/#enginePanel). In **Dialogue engine** above **Analytics**, select **Qwen3-TTS**, then check **Qwen Realtime** between lines. Wait for **Qwen Realtime ready**. Refresh the page after updating if the checkbox is missing.
+2. Under **Test TTS**, pick a voice marked **(qw)** and paste both rows below. Press **Speak** and look for **realtime** in the log. Compare again with the toggle off. Switching reloads the worker and restores your previous **Combine sentences** choice. Realtime starts off each session.
+3. Try the scene with the game running. The first block time on the dashboard excludes OCR and the game voice check. In `live.log`, look for `[dialogue stream]` to see time from text confirmation to playback and `[Qwen Realtime]` to see whether the audio buffer ran dry. A long gap with zero buffer starvation can be a pause in the generated performance or a separate OCR extension. A positive number indicates playback caught up to generation.
+
+> The harbor is quiet.
+>
+> Where did everyone go? Wait, I see them!
+
+Realtime feeds one speaker’s dialogue to the model and plays the audio in order as it arrives. It gives the text two extra reads to settle at punctuation. Wrapped lines share the same voice and acting note. Dialogues over 480 characters after pronunciation adjustments are grouped into multiple takes on the same stream. Text that appears later can still trigger a separate continuation. Embedded sound effects keep their own boundaries. If synthesis fails before speech starts, the reader can use Kokoro. A failure after playback begins ends the take without repeating it in a different voice. Choose **Retry Qwen3-TTS** to return to the regular worker.
+
 ## Compare sentence delivery
 
-With **Qwen3-TTS** selected in **Dialogue engine**, leave **Combine sentences** unchecked for the first take. Under **Test TTS**, choose a voice marked `(qw)` and try “The harbor is quiet. Where did everyone go?” Press **Speak**, then check **Combine sentences** and play the same line again. The **Log** action shows **split** or **combined** for eligible lines. Test TTS plays fully rendered audio. Compare the same scene in game to check the timing of live playback.
+With **Qwen3-TTS** selected and **Qwen Realtime** off, leave **Combine sentences** unchecked for the first take. Under **Test TTS**, choose a voice marked `(qw)` and try “The harbor is quiet. Where did everyone go?” Press **Speak**, then check **Combine sentences** and play the same line again. The **Log** action shows **split** or **combined** for eligible lines. In these two modes Test TTS plays fully rendered audio. Compare the same scene in game to check the timing of live playback.
 
 The checkbox starts off each time the reader launches. When checked, Qwen reads a single character's short dialogue box as one take, including the punctuation. This can improve phrasing and avoid a wait between sentences, at the cost of a later first word. When the text is still appearing, the reader briefly waits for more of the line. A late extension can still arrive separately. Lines over 200 characters after pronunciation adjustments, sound effects and Kokoro voices keep their usual handling. The toggle leaves the cast and acting cues intact.
 

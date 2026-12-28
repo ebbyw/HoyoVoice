@@ -12,12 +12,19 @@ class DialogueRender:
         self._lock = threading.Lock()
         self._clips = []
         self._done = False
+        self.pcm = False
         self.error = None
         self.speed = None
         self.event = None
         self.actor = None
         self.mixed = False
         self._actors = set()
+
+    def publish_pcm(self, audio, actor):
+        # These are consecutive samples of ONE utterance. Never trim, pad,
+        # or run voice effects on individual blocks.
+        self.pcm = True
+        self.publish(audio, 1., actor)
 
     def publish(self, audio, speed, actor):
         with self._lock:
@@ -54,4 +61,8 @@ class DialogueRender:
             if clips and self._actors:
                 self.actor = next((a for a in self._actors if a), None)
                 self.mixed = len(self._actors) > 1
-            return clips, self._done
+            done = self._done
+        if self.pcm and len(clips) > 1:
+            import numpy as np
+            clips = [np.concatenate(clips)]
+        return clips, done
