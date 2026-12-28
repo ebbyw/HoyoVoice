@@ -222,6 +222,17 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   ```sh
   python tools/pronounce_names.py --write
   ```
+- **Fatui and Favonius flow as single words.** They were respelled
+  "Fah-too-ee" and "Fah-voh-nee-us", which stressed nearly every
+  syllable. They are now "Fah-tooee" and "Fah-vohnyuss", which measure
+  fˈɑtˈui and fˈɑvˈOnjʌs on both engines: "fah-TOO-ee" and
+  "fah-VOHN-yuss". The spellings "fatooee" and "favohnyus" were tried
+  first and read "FAT-oo-ee" and "FAY-voh-nee-us". This lives in
+  `voices.json` too, so on each machine:
+
+  ```sh
+  python tools/pronounce_names.py --write
+  ```
 
 ## [0.14.0] - 2026-12-19
 
