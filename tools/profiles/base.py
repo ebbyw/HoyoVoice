@@ -100,6 +100,8 @@ class Profile:
     LINE_H = 0.022
 
     # --- dialogue screen ---
+    # Include Star Rail's higher nameplate and the hint strip below the text.
+    STORY_ROI = {"x": (0., 1.), "y": (0., .36)}
     PLATE_Y = (0.18, 0.31)          # nameplate can appear anywhere here
     PLATE_X = (0.35, 0.65)
     PLATE_MAX_W = 0.30              # names are short; dialogue lines are wide
@@ -366,11 +368,14 @@ class Profile:
         # the middle of the assembled line. Widest first: the widest box of
         # an overlap cluster is the fullest reading of that text.
         kept = []
-        for b in sorted(state["dialogue"], key=lambda b: -b["w"]):
+        # A rescued wrap can itself be a double-height ghost. It must
+        # never evict or duplicate the confident row that admitted it.
+        for b in sorted(state["dialogue"],
+                        key=lambda b: (b["confidence"] < self.MIN_CONF, -b["w"])):
             x0, x1 = b["x"], b["x"] + b["w"]
             y0, y1 = b["y"], b["y"] + b["h"]
             if any(max(0.0, min(x1, c["x"] + c["w"]) - max(x0, c["x"]))
-                   > 0.6 * b["w"]
+                   > 0.6 * min(b["w"], c["w"])
                    and max(0.0, min(y1, c["y"] + c["h"]) - max(y0, c["y"]))
                    > 0.5 * min(b["h"], c["h"]) for c in kept):
                 continue

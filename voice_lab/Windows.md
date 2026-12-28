@@ -99,6 +99,8 @@ For a boss fight, keep **Qwen Realtime**, **Predict dialogue** and **Genshin com
 - **Region** and **Full** show median recognition time for each kind of scan. **Scan to reader** includes recognition and waiting for the reader, before speech synthesis.
 - **Superseded** and **expired** count discarded observations, including repeats of the same subtitle. Neither is a count of missed lines.
 
+If three consecutive OCR passes each take longer than 1.5 seconds, the reader switches back to standard OCR automatically. A single slow startup can still recover.
+
 Turn off **Adaptive OCR** to return to standard capture and scanning. The separate combat switch still works.
 
 ## Try Genshin combat mode

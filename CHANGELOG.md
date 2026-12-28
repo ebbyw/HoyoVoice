@@ -9,6 +9,19 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Adaptive OCR** scans in the background and briefly targets 12 reads
+  per second as dialogue changes. A skipped result breaks the two-read
+  check for choices and page rows as well as dialogue. Screenshots use
+  the frame behind the OCR boxes even if capture has moved on. Three
+  consecutive scans over the 1.5-second age limit return the reader to
+  standard OCR so a slow machine can still read lines.
+- **Short dialogue endings.** In Genshin shot 14 the last word landed at
+  0.64 confidence, below the usual 0.80 cutoff. A row directly below
+  confident dialogue under a nameplate can now survive that cutoff.
+  A synthetic double-height box showed why the stronger row must win
+  an overlap. Windows also retries tight word crops with vertical padding
+  and keeps the original reading if that retry fails or returns only symbols.
+
 - **Voice Lab and live Qwen speech.** Compare three performances on an
   Apple Silicon Mac, or choose Qwen for live reading on Mac and Windows RTX.
   A predicted line needs a fresh OCR check before playback. The pixel gate

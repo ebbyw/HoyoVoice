@@ -72,6 +72,12 @@ def test_rejects_non_letter_or_too_low_conf_or_wrong_pitch():
     assert not GENSHIN.classify(_with_tail(y=0.100))["dialogue"].endswith("oath—")
 
 
+def test_weak_wide_ghost_cannot_replace_the_row_above():
+    ghost = dict(BASE_FRAME[3], text="other text", x=.15, w=.70, y=.122, h=.055)
+    rows = BASE_FRAME[:3]
+    assert GENSHIN.classify(rows + [ghost]) == GENSHIN.classify(rows)
+
+
 def test_requires_plate_and_confident_row_above():
     # Without a plate, low-conf blocks stay dropped.
     no_plate = [b for b in BASE_FRAME if b["text"] != "Marin"]

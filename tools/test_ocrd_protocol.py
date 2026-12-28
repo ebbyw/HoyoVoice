@@ -411,6 +411,18 @@ def test_decoupled_retries_narrow_low_conf_word_crops_only():
     assert by_text["×"] == 0.65 and by_text["Auto"] == 0.99
 
 
+def test_optional_retry_preserves_first_read_on_error_or_symbol_noise():
+    e = ocrd_win.RapidEngine.__new__(ocrd_win.RapidEngine)
+    e.np, e._decoupled = np, True
+    e.ocr = _DecoupledOcr([], [])
+    img = np.zeros((360, 640, 3), dtype=np.uint8)
+    for retry in (RuntimeError("decoder failed"), ([("—", .99)], .01)):
+        e.ocr.text_rec = Mock(side_effect=[([("vow—", .64)], .01), retry])
+        rows = e._run_decoupled(img, img)
+        assert e.ocr.text_rec.call_count == 2
+        assert e._decoupled and rows[0][1:] == ("vow—", .64)
+
+
 def test_slow_rapid_is_better_than_no_engine():
     rapid = Mock(mode="cpu")
     with patch.dict(ocrd_win.os.environ, HOYOVOICE_OCR_ENGINE="auto"), \
