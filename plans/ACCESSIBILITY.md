@@ -32,7 +32,6 @@ preferences editable while the master switch is off and label them inactive.
 | Group | Switch | What enabling it does |
 |---|---|---|
 | Dialogue | Say speaker names | Say the name once before a dialogue line HoyoVoice is going to read, including when it streams several sentences. Respect mute and game voiceover. |
-| Dialogue | Read longer choice lists | Include recognized prompts with three or more options. Keep the existing speaker and screen checks. |
 | Dialogue | Number choices | Announce the count and number the options from top to bottom for any list being read. Numbers describe order only. |
 | Controls | Repeat last line | Show a button to repeat the last replayable story line or choice list, excluding test speech and previous repeats. |
 | Controls | Stop speaking | Show a button to cancel current reader speech and its queued continuation. The next new line can still play. |

@@ -80,8 +80,10 @@ def main():
         was_on = live.observing["on"]
         assert action("pause", True).status_code == 200
         assert live.observing["on"] != was_on
-        assert save(dict(full, longer_choices=False)).status_code == 200
-        assert action("repeat").status_code == 409
+        # A list of three or more needs no option of its own to repeat.
+        assert save(dict(full, number_choices=False)).status_code == 200
+        assert action("repeat").status_code == 200
+        assert speech.try_synth.call_args.args[1] == " … ".join(options)
         live.remember_story("Mira", "A full sentence.", dialogue=True)
         live.VOICES["characters"]["Mira"] = {"voice": "af_bella"}
         assert action("repeat").status_code == 200

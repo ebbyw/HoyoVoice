@@ -40,8 +40,6 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
     <h2>Dialogue</h2>
     <label><input type="checkbox" name="speaker_names">Say speaker names</label>
     <p>Say the name once before each dialogue line HoyoVoice reads.</p>
-    <label><input type="checkbox" name="longer_choices">Read longer choice lists</label>
-    <p>Include recognized dialogue prompts with three or more options.</p>
     <label><input type="checkbox" name="number_choices">Number choices</label>
     <p>Say the count and number each option from top to bottom. Numbers describe order only.</p>
   </section>

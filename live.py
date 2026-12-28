@@ -1994,30 +1994,76 @@ def dialogue_synthesis_text(speaker, text, extension=False):
     return text
 
 
-def choice_synthesis_text(opts):
+def choice_parts(opts):
+    """A prompt as one piece per option, the count spoken with the first."""
     if not accessibility_on("number_choices"):
-        return " … ".join(opts)
+        return list(opts)
     count = "One choice." if len(opts) == 1 else f"{len(opts)} choices."
-    return count + " " + " … ".join(
-        f"Option {i}, {option}" for i, option in enumerate(opts, 1))
+    parts = [f"Option {i}, {option}" for i, option in enumerate(opts, 1)]
+    return [f"{count} {parts[0]}", *parts[1:]]
+
+
+def choice_synthesis_text(opts):
+    return " … ".join(choice_parts(opts))
 
 
 def choice_features(opts):
-    if len(opts) > 2 and not accessibility_on("longer_choices"):
-        return ()
-    keys = ("longer_choices",) if len(opts) > 2 else ()
-    if accessibility_on("number_choices"):
-        keys += ("number_choices",)
-    return keys
+    return ("number_choices",) if accessibility_on("number_choices") else ()
 
 
-def choice_dialogue(opts):
-    """True for a prompt read as the player's part of the scene. One or two
-    options are their own words, so they take the dialogue engine: the reply
-    must not change engines between two Qwen lines. Three or more are a menu.
-    Qwen renders a take whole before its first word, and a seven-option list
-    is 20 seconds of audio, so a menu stays on Kokoro."""
+def choice_watched(opts):
+    """True for a prompt that must still be on screen when it is read, and
+    whose read stops when it leaves: a list of three or more, or a numbered
+    one. A plain one- or two-option reply may trail the screen."""
+    return len(opts) > 2 or bool(choice_features(opts))
+
+
+def choice_take(opts):
+    """True for a prompt short enough to be one Qwen take. One or two options
+    are the player's reply, read with the beat between them. Three or more
+    are a menu: Qwen renders a take whole before its first word, and a
+    seven-option list is 20 seconds of audio, so choice_stream() renders it
+    one option at a time."""
     return len(opts) <= 2
+
+
+def choice_stream(speech, spk, opts, voice, base_speed):
+    """A menu in Qwen, started on its first option: (audio, stream, render).
+
+    Each option is its own take, rendered while the ones before it play, so
+    the first word waits for one option and never for the whole list. `audio`
+    is what is ready now and `stream` hands the rest to the player, or is
+    None when nothing more is coming. No audio at all is logged the way
+    try_synth logs it."""
+    render = DialogueRender()
+    parts = choice_parts(opts)
+
+    def work():
+        try:
+            for part in parts:
+                if render.cancelled.is_set():
+                    break
+                audio, speed, _ = speech.synth(part, voice, base_speed, dialogue=True)
+                # Read after the render: a worker failure has already put
+                # the rest of the list on Kokoro.
+                render.publish(audio, speed, qwen_actor(speech, voice))
+        except Exception as exc:
+            render.error = f"{type(exc).__name__}: {exc}"
+            if render.ready.is_set() and not render.cancelled.is_set():
+                print(f"[choice list stopped — {render.error}]", flush=True)
+        finally:
+            render.finish()
+
+    threading.Thread(target=work, daemon=True).start()
+    render.ready.wait()
+    clips, done = render.take()
+    if not clips:
+        err = render.error or "synthesizer returned no audio"
+        text = " … ".join(opts)
+        add_event(f"synth failed — {err[:80]}", "yield", spk, text, voice, shot=True)
+        print(f"[synth failed — {err}] {text[:60]}", flush=True)
+        return None, None, render
+    return speech.join(clips), None if done else render, render
 
 
 def remember_options(recent_lines, speaker, opts):
@@ -3487,8 +3533,6 @@ def repeat_story(speech):
     speaker, text, options = story.speaker, story.text, story.options
     features = ("repeat",)
     if options:
-        if len(options) > 2 and not accessibility_on("longer_choices"):
-            raise RuntimeError("Reading longer choice lists is disabled.")
         spoken = choice_synthesis_text(options)
         features += choice_features(options)
     elif story.dialogue:
@@ -3504,7 +3548,13 @@ def repeat_story(speech):
     # its length. It stays on Kokoro. Realtime plays it as it arrives.
     acted = story.acted and not (
         story.reader and not realtime and len(spoken) > QWEN_COMBINE_LIMIT)
-    if acted and realtime and qwen_actor(speech, voice):
+    if acted and options and not choice_take(options) and qwen_actor(speech, voice):
+        audio, stream, render = choice_stream(speech, speaker, options, voice, base)
+        if audio is None:
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        speed = render.speed
+        speech.play(audio, features=features, stream=stream)
+    elif acted and realtime and qwen_actor(speech, voice):
         _, speed = speech.say(spoken, voice, base, note=story.note, features=features)
     else:
         if acted:
@@ -4251,23 +4301,23 @@ def main():
     choice_prev = ""            # last frame's options (settle check)
     choice_logged = None        # last prompt handled — RAW words, not a norm
     choice_misses = 0
-    choice_accessible = False
+    choice_watching = False
 
     def watch_prompt(visible):
-        nonlocal choice_misses, choice_logged, choice_prev, pending_choice, choice_accessible
+        nonlocal choice_misses, choice_logged, choice_prev, pending_choice, choice_watching
         if not full_read and not visible:
             return
         speech.check_prompt(visible)
         if visible:
             choice_misses = 0
-        elif choice_accessible:
+        elif choice_watching:
             # The player can open the same menu twice. Only independent,
             # full reads confirm an exit, never a cached miss or a crop.
             choice_misses += 1
             if choice_misses >= 2:
                 choice_logged = pending_choice = None
                 choice_prev = ""
-                choice_accessible = False
+                choice_watching = False
 
     stopped_norm = None
     pending_choice = None       # lone option waiting for the line below it
@@ -4853,7 +4903,7 @@ def main():
                           f"{text[:70]}", flush=True)
             if qr is not None or chat is not None:
                 watch_prompt("")
-                if pending_choice and pending_choice["features"]:
+                if pending_choice and pending_choice["watched"]:
                     pending_choice = None
                 continue
 
@@ -4905,7 +4955,7 @@ def main():
                               None, shown, shot=True)
             opts_raw = " ".join(opts)
             watch_prompt(opts_raw)
-            if opts and choice_features(opts) and latest_ocr["text_blocks"]:
+            if opts and choice_watched(opts) and latest_ocr["text_blocks"]:
                 # Watch the bubbles too. Clicking through can remove them
                 # while the dialogue underneath stays pixel-identical.
                 latest_ocr["text_blocks"] = (list(latest_ocr["text_blocks"])
@@ -4919,12 +4969,7 @@ def main():
             fresh = settled and not (choice_logged
                                      and same_option(opts_raw, choice_logged))
             if fresh:
-                choice_accessible = bool(choice_features(opts))
-            if fresh and len(opts) > 2 and not accessibility_on("longer_choices"):
-                choice_logged = opts_raw
-                add_event("choice prompt (not read)", "choice", None,
-                          " · ".join(opts), shot=True)
-            elif fresh:
+                choice_watching = choice_watched(opts)
                 # Held, not read yet: it has to land AFTER the line it sits
                 # above, and it beats that line onto the screen — the bubble
                 # appears whole while the line is still typing. Remember
@@ -4947,13 +4992,14 @@ def main():
                 # dialogue line, and the joined norm would never match it.
                 pending_choice = {"text": " … ".join(opts), "opts": opts,
                                   "features": choice_features(opts),
+                                  "watched": choice_watched(opts),
                                   "seen": opts_raw, "armed": False,
                                   "line": normalize_text(state["dialogue"]),
                                   "t": time.monotonic()}
             prompt_present = True
-            if pending_choice and pending_choice["features"]:
+            if pending_choice and pending_choice["watched"]:
                 # Ordinary one/two-choice reads can trail the screen by
-                # design. Accessibility lists must still be on screen.
+                # design. A list or a numbered prompt must still be on it.
                 prompt_present = same_option(opts_raw, pending_choice["seen"])
                 if (any(not accessibility_on(k) for k in pending_choice["features"])
                         or (full_read and not prompt_present and pending_choice.get("missed"))):
@@ -5052,14 +5098,20 @@ def main():
                     VOICES.get("settings", {}).get("choice_speaker")
                     or screens.PLAYER_NAME)
                 features = choice_features(snapped_opts)
-                prompt = pending_choice["seen"] if features else None
+                prompt = pending_choice["seen"] if pending_choice["watched"] else None
                 rendered = choice_synthesis_text(snapped_opts)
-                scene = choice_dialogue(snapped_opts)
-                audio = None
+                # The player's words take the dialogue engine. A reply is
+                # one take. A menu Qwen speaks comes an option at a time.
+                audio = stream = render = None
                 if not skip_muted(spk, text):
                     voice, base_speed = pick_voice(spk)
-                    audio, speed, _ = speech.try_synth(
-                        spk, rendered, voice, base_speed, dialogue=scene)
+                    if choice_take(snapped_opts) or not qwen_actor(speech, voice):
+                        audio, speed, _ = speech.try_synth(
+                            spk, rendered, voice, base_speed, dialogue=True)
+                    else:
+                        audio, stream, render = choice_stream(
+                            speech, spk, snapped_opts, voice, base_speed)
+                        speed = render.speed
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -5073,14 +5125,18 @@ def main():
                 pending_choice = None
                 if audio is not None:
                     with speech._play_lock:
-                        speech.play(audio, features=features, prompt=prompt)
-                        remember_story(spk, text, options=snapped_opts, dialogue=scene)
+                        speech.play(audio, features=features, prompt=prompt,
+                                    stream=stream)
+                        remember_story(spk, text, options=snapped_opts, acted=True)
                         stats["spoken"] += 1
                         yield_state["speaker"] = spk
                         yield_state["event_id"] = add_event(
                             "choice (read)", "spoken", spk, text, voice, speed,
                             can_replay=True, shot=True, synth_text=rendered,
-                            **dialogue_log(speech, voice, scene))
+                            **(dict(actor=render.actor, mixed=render.mixed)
+                               if render else dialogue_log(speech, voice)))
+                        if stream is not None:
+                            stream.event = events[-1]
                     print(f"[choice → {voice}] {text[:70]}", flush=True)
                     if rendered != text:
                         print(f"  ↳ synth heard: {tts_text(rendered)}", flush=True)
