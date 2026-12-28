@@ -24,7 +24,15 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   name. “Imagin-nay” gave Kokoro two n sounds and a stressed ending.
   Joined spellings smoothed both readings in comparisons with Kokoro,
   Qwen and Qwen Realtime on Mac. Melusine, Melusines and Onikabuto also
-  lost the extra beats. Run `tools/pronounce_names.py --write --offline`
+  lost the extra beats.
+- **Twenty more names and terms now read as continuous words.** The old
+  spellings gave Kokoro at least three primary stresses apiece. Qwen
+  Realtime even broke off halfway through Shinobu in “Kuki Shinobu”.
+  We compared the readings in sentences on both engines, including
+  regular and streaming Qwen. Simply dropping hyphens left Kichiboushi
+  with a “bow” that rhymed with “cow”, so the new spelling uses “boshi”.
+  Shinobu now uses the same spelling alone and in her full name.
+  Run `tools/pronounce_names.py --write --offline`
   with the reader’s Python to update an existing installation.
 
 - **Genshin field and combat lines finish in order.** A new subtitle used

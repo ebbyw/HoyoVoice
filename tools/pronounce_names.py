@@ -20,8 +20,11 @@ don't reach for IPA: misaki accepts inline phonemes, but the Windows backend
 than a plain approximation that works on both.
 
 Things the g2p does that constrain the respellings, all measured:
+  - try one word first. Hyphens can put primary stress on every syllable
+    in Kokoro and audible gaps between them in Qwen. Listen to both before
+    joining chunks, since the same letters can change sounds when joined.
   - a hyphen chunk is treated as its own word, so a chunk-final "eh" reads
-    /eɪ/ ("Freh" → "fray"). Put the /ɛ/ before a consonant: "Frem-ee-nay".
+    /eɪ/ ("Freh" → "fray"). Put the /ɛ/ before a consonant: "Fremeenaye".
   - an unreadable initial cluster is spelled out letter by letter: "Shway"
     → "S-H-way". Avoid shw/chw/hw/lw at the start of a chunk.
   - "ge" is soft ("Gep-ard" → "JEP-ard"); "ghe" keeps the hard g.
@@ -110,11 +113,9 @@ FIXES = {
     "Tumaini": "Too-mai-knee",
     # Windows only, like "shaman": misaki already says ɡˈɪlɡəmˌɛʃ, espeak
     # says ɡˈɪlɡAməʃ — "GIL-gay-mush", an /eɪ/ in the middle and the last
-    # syllable swallowed. "Gil-gah-mesh" is ɡˈɪlɡˈɑmˈɛʃ / ɡˈɪlɡˈɑːmˈɛʃ:
-    # three stressed chunks rather than misaki's schwa, but the open ah is
-    # the reading asked for by ear. "Gilgah-mesh" keeps the schwa
-    # (ɡˈɪlɡəmˈɛʃ on both) and was rejected for it.
-    "Gilgamesh": "Gil-gah-mesh",
+    # syllable swallowed. Gilgahmesh keeps the open ah and final mesh
+    # without the three separate stresses in "Gil-gah-mesh".
+    "Gilgamesh": "Gilgahmesh",
     # A Fontaine NPC, and French: both engines read the name by English
     # rules — lˈɛpInpˈɔlɪn, "LEP-ine-PAW-lin", an /aɪ/ in the first half and
     # the "au" of "Paul" in the second. The gloss is the user's,
@@ -166,7 +167,7 @@ FIXES = {
     # full-name key is dead config and is retired below (a shorter key sorts
     # first and wins the substitution).
     # ˌæɹətˈæki on both — "a-ra-TACK-ee", the English flat a twice over.
-    "Arataki": "Ah-rah-tah-kee",
+    "Arataki": "Ahrahtahki",
     # the initial a is swallowed into the /aɪ/ of "eye" on both engines:
     # Iˈɑkə, "eye-AH-kuh". "Ah-yah-kah" is ˈɑjˈɑkˈɑ.
     "Ayaka": "Ah-yah-kah",
@@ -200,7 +201,7 @@ FIXES = {
     # kjˈuʤu, "KYOO-joo" — an English u in both syllables. "Koo-joh" is
     # kˈuʤˈO on both.
     "Kujou": "Koo-joh",
-    "Kuki Shinobu": "Koo-kee Shee-noh-boo",
+    "Kuki Shinobu": "Kookee Sheenohboo",
     # mɪzˈuki, "mih-ZOO-kee". "Mee-zoo-kee" is mˈizˈukˈi on both.
     "Mizuki": "Mee-zoo-kee",
     # sˈæŋɡənˌɑmɪjə — the flat a of "fat", then two syllables swallowed:
@@ -216,9 +217,9 @@ FIXES = {
     # against espeak's ʃikˈɑn-, a stress split of the kind "Ah-shah" was
     # rejected for; "Shee-kah-" pins the same vowels on both.
     "Shikanoin": "Shee-kah-no-in",
-    # ʃˈɪnəbˌu, "SHIN-uh-boo". "Shee-noh-boo" is ʃˈinˈObˈu on both. Sorts
-    # after "Kuki Shinobu", so that entry still reads as itself.
-    "Shinobu": "Shee-noh-boo",
+    # ʃˈɪnəbˌu, "SHIN-uh-boo". Keep the same vowels in the full name
+    # above. Its substitution runs first and masks this entry.
+    "Shinobu": "Sheenohboo",
     # keyed on the surname alone: dialogue says "Yae" and "Miss Yae" more
     # often than the full name, and the old "Yae Miko" key left those reading
     # jˈi, "Yee". Word-bounded substitution covers "Yae Miko" too, and "Miko"
@@ -233,8 +234,8 @@ FIXES = {
     # "Kaedehara".)
     "Yumemizuki": "Yoo-meh-mee-zoo-kee",
     # --- Genshin: everywhere else ---
-    "Chiori": "Chee-oh-ree",
-    "Citlali": "Seet-lah-lee",
+    "Chiori": "Cheeohri",
+    "Citlali": "Seetlaali",
     # klˈɔɹɪnd on both, "KLOR-ind", where the duellist is French and said
     # "klo-RAHND". "Klo-rahnd" is klˈOɹˈɑnd on both, and is the user's own
     # gloss.
@@ -251,8 +252,8 @@ FIXES = {
     # "Doo-rin" is dˈuɹˈɪn.
     "Durin": "Doo-rin",
     "Escoffier": "Ess-koff-yay",
-    "Faruzan": "Fah-roo-zahn",
-    "Freminet": "Frem-ee-nay",
+    "Faruzan": "Fahroozahn",
+    "Freminet": "Fremeenaye",
     # the engines disagree: misaki kəʧˈinə is right, espeak kˈæʧInə is
     # "KATCH-eye-nuh". "Kah-chee-nah" is kˈɑʧˈinˈɑ on both.
     "Kachina": "Kah-chee-nah",
@@ -268,7 +269,7 @@ FIXES = {
     # "Lih-net" is lˈɪnˈɛt.
     "Lynette": "Lih-net",
     "Mavuika": "Mah-wee-kah",
-    "Mualani": "Moo-ah-lah-nee",
+    "Mualani": "Mooahlani",
     # both engines apply English spelling rules end to end: nˈæhɪdə,
     # "NAH-hid-uh", a flat first a and a schwa where the name ends open.
     # "Nah-hee-dah" is nˈɑhˈidˈɑ / nˈɑːhˈiːdˈɑː.
@@ -301,8 +302,8 @@ FIXES = {
     "Sandrone": "San-droh-nay",
     "Sigewinne": "Seej-ween",
     "Wriothesley": "Rees-lee",
-    # tɪɡnˈɑɹɹi — the doubled rhotic again. "Tig-nah-ree" is tˈɪɡnˈɑɹˈi.
-    "Tighnari": "Tig-nah-ree",
+    # tɪɡnˈɑɹɹi — the doubled rhotic again. Tignahri is tˈɪɡnɑɹi.
+    "Tighnari": "Tignahri",
     "Xilonen": "Shee-loh-nen",
     # --- Star Rail: pinyin ---
     "Bailu": "Bye-loo",
@@ -376,7 +377,7 @@ FIXES = {
     # vowels, ˈækəɹɹən, but a doubled rhotic) and "Ack-er-on" (ˈækˈɜɹˈɔn,
     # the "er" of "her").
     "Acheron": "Ack-uh-ron",
-    "Aglaea": "Ah-glay-uh",
+    "Aglaea": "Agleia",
     "Anaxa": "Ah-nak-sah",
     "Asta": "Ass-tuh",
     "Castorice": "Castor-ess",
@@ -673,9 +674,9 @@ TERMS = {
     # 218: fˈAjʌn — the ei read as /eɪ/ and the un clipped.
     # "Fay-yoon" is fˈAjˈun on both.
     "Feiyun": "Fay-yoon",
-    # 275: tˈɛməɹɹi, espeak's doubled rhotic. "Tem-ah-ree" is tˈɛmˈɑɹˈi on
-    # both; "Teh-mah-ree" is tˈAmˈɑɹˈi, the chunk-final "eh" trap again.
-    "Temari": "Tem-ah-ree",
+    # 275: tˈɛməɹɹi, espeak's doubled rhotic. Temahri keeps a single
+    # r and avoids the /eɪ/ in "Teh-mah-ree".
+    "Temari": "Temahri",
     # 264: sˈæŋɡO. "Sahn-go" is sˈɑŋɡˈO on both.
     "Sango": "Sahn-go",
     # 212: kˈænʤu. "Kahn-joh" is kˈɑnʤˈO on both.
@@ -744,14 +745,14 @@ TERMS = {
     "Manekin": "Man-uh-kin",
     "Manekina": "Man-uh-kee-nah",
     # 172: bɑɹbˈɑɾOz — "bar-BAH-doze", the t flapped. The z ending is
-    # right and stays; what was wrong is the middle vowel. "bar-bay-tohz"
-    # is bˈɑɹbˈAtˈOz on both.
-    "Barbatos": "bar-bay-tohz",
+    # right and stays. "Barbaytos" flaps the t in Kokoro and gave
+    # Qwen "bar-bye-toes". Barbeitoze keeps /eɪ/ and a hard t in Kokoro.
+    "Barbatos": "Barbeitoze",
     # 168: dˈʌnjɑɹzˌæd — "DUN-yar-zad", English vowels throughout.
-    "Dunyarzad": "doon-yar-zahd",
+    "Dunyarzad": "Doonyarzahd",
     # 197: ɪnˈæzjumən — the nation is "Ee-nah-zoo-mah" above, and the
     # demonym has to follow it.
-    "Inazuman": "Ee-nah-zoo-mun",
+    "Inazuman": "Eenahzooman",
     # 194: fɔntˈAniən. Keyed to match the "Fontaine" entry above, which is
     # the French "Fon-ten".
     "Fontainian": "Fon-ten-ee-un",
@@ -808,7 +809,8 @@ TERMS = {
     # 218: ʧˈɛnɪˌu. "Chen-yoo" is ʧˈɛnjˈu on both.
     "Chenyu": "Chen-yoo",
     # 298: kˌɪʧɪbˈWʃi — "kich-ih-BOW-shee".
-    "Kichiboushi": "Kee-chee-bow-shee",
+    # Qwen also read the "bow" in Keecheebowshee to rhyme with cow.
+    "Kichiboushi": "Keecheeboshi",
     # 234: jˈWkI — "YOW-kye" for the Japanese 妖怪.
     "youkai": "yoh-kye",
     # Sumeru and Natlan:
@@ -819,21 +821,20 @@ TERMS = {
     # syllable in that nobody says.
     "Khaenri'ah": "Kon-ree-ah",
     # 206: lˈæwəʧˌɜɹl, the flat a of "fat" on a hilichurl variant.
-    # "Lah-wah-cherl" is lˈɑwˈɑʧˈɜɹl on both. The glossed "La-wa-cherl"
+    # Lahwahcherl keeps both open vowels. The glossed "La-wa-cherl"
     # keeps the flat a the entry exists to remove (lˌæwˈɑʧˈɜɹl).
-    "Lawachurl": "Lah-wah-cherl",
+    "Lawachurl": "Lahwahcherl",
     # 277: pɹˈæmæd, the flat a twice over.
     "Pramad": "Prah-mahd",
     # 379: sˈɪkɹAn — "SICK-rain", where the Liyue bird is a cy-crane.
     # "sigh-crane" is sˌIkɹˈAn / sˈIkɹˈAn.
     "cycrane": "sigh-krane",
     # 273: dədˈOkO — the first syllable reduced to a schwa.
-    "Dodoco": "doh-doh-ko",
+    "Dodoco": "Doedoko",
     # Star Rail:
-    # 286: bˈɑɹθəlˌOz — the middle vowel reduced to a schwa. "bar-thoh-lowz"
-    # is bˈɑɹθˈOlˈOz on both; the glossed "bar-tho-lowz" voices the th to
-    # the ð of "the" (bˈɑɹðˈOlˈOz), so the h keeps its o.
-    "Bartholos": "bar-thoh-lowz",
+    # 286: bˈɑɹθəlˌOz — the middle vowel reduced to a schwa.
+    # Barthohloes keeps /θ/ and both long o sounds.
+    "Bartholos": "Barthohloes",
     # 244: ˈɔɹmOz — the stress on the first syllable. "Or-moze" is ɔɹmˈOz on
     # both; the glossed "oh-moz" drops the r altogether (ˈOmˈɑz).
     "Ormos": "Or-moze",
@@ -1101,7 +1102,7 @@ TERMS = {
     # 137: misaki hˈʌzbᵊnd — a z where the word has an s.
     "husband": "huss-bund",
     # 123: misaki ɑɹkˈAnə — "ar-KAY-nuh".
-    "Arcana": "ar-kah-nuh",
+    "Arcana": "Arkahna",
     #
     # 186: espeak pɹˈisiəns — "PREE-see-uhns". "presh-inz" is pɹˈɛʃˈɪnts on
     # both. The tail is the compromise: every spelling of "-ence"/"-ense"
@@ -1141,10 +1142,8 @@ TERMS = {
     "Guili": "Gway-lee",
     # ˈɔɹəbˌæksi / ˈɔːɹəbˌæksi, "OR-uh-BAK-see" — an open "or" where the word
     # starts on "oh", and a schwa swallowing the second syllable.
-    # "Oh-roh-bak-shi" is ˈOɹˈObˈækʃi on both, identically. The last chunk is
-    # "-shi" rather than "-shee" on purpose: "-shee" takes a stress of its
-    # own (ˈækʃˈi), and the name ends unstressed.
-    "Orobaxi": "Oh-roh-bak-shi",
+    # Ohrohbakshi keeps both long o sounds and the unstressed -shi.
+    "Orobaxi": "Ohrohbakshi",
     # nˌɑɹɹukˈɑmi / nˌɑːɹɹuːkˈɑːmi — the vowels are close, but "ru" doubles
     # the rhotic (ɹɹ), which is a trill the name doesn't have.
     # "Nah-roo-kah-mee" is nˈɑɹˈukˈɑmˈi / nˈɑːɹˈuːkˈɑːmˈiː: one r, and even
