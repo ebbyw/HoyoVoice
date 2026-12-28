@@ -93,7 +93,7 @@ Start HoyoVoice normally and open [Dialogue engine](http://127.0.0.1:8470/#engin
 
 While the centered HP readout is visible, the reader can scan the bottom 32% between full reads. It returns to full reads if the HP bar disappears or a menu or choice is detected. An OCR worker without region support keeps scanning the full frame. No manual crop or extra install is needed.
 
-Short, complete lines from a known nameplate can start after two matching observations. The game voice check still applies. A new call can interrupt one in progress. If you hear premature starts during longer conversations, switch combat mode off.
+Short, complete lines can start after two matching observations. The speaker must be in Casting, or the nameplate's gold must be visible above the line. The second case covers a boss met mid-fight and `???`, which the narrator reads. The game voice check still applies. A new call can interrupt one in progress. If you hear premature starts during longer conversations, switch combat mode off.
 
 Compare **Bottom OCR** and **Full OCR** for the median time of up to 30 recent reads per region. **Fast starts** counts accelerated playback starts, **single reads** counts eligible lines seen just once before changing or disappearing, and **voiced skips** counts calls withheld for game speech. A line missed by OCR entirely won't appear in these counts.
 

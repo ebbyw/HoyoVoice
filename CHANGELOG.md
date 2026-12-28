@@ -135,7 +135,37 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   and text indexes, which contain both source text and the chosen name.
   The reporting guide asks for a redacted excerpt first.
 
+- **Genshin combat mode also speeds up speakers you have not met.** Combat
+  mode started a short line after two matching reads only for a speaker
+  already in Casting. A boss talking through its fight is not cast until
+  its first line has been spoken, and `???` never is, so their short calls
+  still waited four reads and could leave the screen first. Combat mode
+  now accepts the nameplate's gold as proof as well, the same pixel check
+  that lets open-play lines be read at all. A readable name must still
+  match the plate exactly. An unreadable plate is read by the narrator.
+  The gold is checked on both reads, and the HP readout, the
+  complete-sentence test and the game voice check still apply. In a
+  simulated fight, a call shown for two reads from an uncast boss and
+  from `???` went unread before and is spoken now. This was checked with
+  simulated frames on a Mac and has not run in a live fight on Windows.
+
 ### Fixed
+
+- **A page is read top to bottom even when some rows are read late.**
+  A row of a book, note or chat is queued once it reads the same on two
+  frames in a row, and each row was judged alone. A row that passed one
+  frame late was queued after the rows below it. In a Windows session a
+  19-row note was spoken as the page with four rows missing from its
+  middle, then those four rows by themselves, then the rows a scroll had
+  revealed. Two August logs show the same thing on book pages, one with
+  the back half of a sentence spoken before its front half. The reader
+  now waits when a new row has not settled and settled rows sit below
+  it, and queues them together on the frame that settles it. The wait
+  ends after a second and a half, so a row that never settles cannot
+  silence the rest of the page. A row above text that was already read
+  never causes a wait. The log does not hold the frames where the four
+  rows were read late, so the test replays the order of events with
+  invented text. This has not yet run live on Windows.
 
 - **Genshin speakers you have not met yet are read during open play.**
   Dialogue that plays over the world has no box and no auto-play toggle,

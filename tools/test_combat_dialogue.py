@@ -27,6 +27,18 @@ def frame(text, *, plate=PLATE, conf=1, hud=True):
             + ([HP, CHROME[-1]] if hud else CHROME))
 
 
+# Open-play dialogue as test_world_plate measured it: the nameplate rides
+# .0425 above a one-row line. Nobody here is in Casting, so the only thing
+# vouching for the frame is the plate's gold ink (live.plate_drawn).
+STRANGER = "The Glimmering Two"
+
+
+def world(text, name=STRANGER, *, conf=1, hud=True):
+    plate = [block(name, .50, .2125, w=.146, h=.027, conf=conf)] if name else []
+    return (plate + [block(text, .50, .170, w=.18, h=.03)]
+            + ([HP, CHROME[-1]] if hud else [CHROME[-1]]))
+
+
 class CombatTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, HOYOVOICE_BACKEND="")
@@ -62,7 +74,13 @@ class CombatTests(unittest.TestCase):
                 live.VOICES["settings"]["textmap"] = {"genshin": "fixture"}
             run_frames()
             heard = [e["text"] for e in live.events if e["cls"] == "spoken"]
+            speech.speakers = [e["speaker"] for e in live.events if e["cls"] == "spoken"]
         return speech, heard
+
+    def open_play(self, frames, *, ink=True, **kw):
+        # The pixel test itself is pinned on real images in test_world_plate.
+        with patch.object(live, "plate_drawn", return_value=ink):
+            return self.scene(frames, **kw)
 
     def test_back_to_back_short_calls(self):
         frames = [frame(t) for t in CALLS for _ in range(2)]
@@ -154,6 +172,39 @@ class CombatTests(unittest.TestCase):
         self.assertFalse(heard)
         self.assertFalse(speech.player.clips)
         self.assertEqual(speech.combat.voiced, 1)
+
+    def test_uncast_speaker_under_a_drawn_plate_starts_after_two_reads(self):
+        speech, heard = self.open_play([world("Kneel!")] * 2)
+        self.assertEqual(heard, ["Kneel!"])
+        self.assertEqual(speech.speakers, [STRANGER])
+        self.assertEqual(speech.combat.accelerated, 1)
+
+    def test_unread_plate_starts_after_two_reads_as_the_narrator(self):
+        for name in (None, "121"):
+            with self.subTest(plate=name):
+                speech, heard = self.open_play([world("Kneel!", name)] * 2)
+                self.assertEqual(heard, ["Kneel!"])
+                self.assertEqual(speech.speakers, [None])
+                self.assertEqual(speech.combat.accelerated, 1)
+
+    def test_ink_is_checked_on_both_reads_of_an_unread_plate(self):
+        with patch.object(live, "plate_drawn", side_effect=[True, False]):
+            speech, heard = self.scene([world("Kneel!", None)] * 2)
+        self.assertFalse(heard)
+        self.assertEqual(speech.combat.accelerated, 0)
+
+    def test_strangers_without_ink_hp_or_a_sure_plate_stay_patient(self):
+        for why, frames, ink in (
+                ("no ink", [world("Kneel!")] * 2, False),
+                ("no ink, unread", [world("Kneel!", None)] * 2, False),
+                ("no HP", [world("Kneel!", hud=False)] * 2, True),
+                ("no HP, unread", [world("Kneel!", None, hud=False)] * 2, True),
+                ("unsure plate", [world("Kneel!", conf=.5)] * 2, True),
+                ("still typing", [world("Kneel")] * 2, True)):
+            with self.subTest(why=why):
+                speech, heard = self.open_play(frames, ink=ink)
+                self.assertFalse(heard)
+                self.assertEqual(speech.combat.accelerated, 0)
 
     def test_bounded_region_and_exit_on_missing_hp(self):
         combat = CombatDialogue()
