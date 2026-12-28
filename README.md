@@ -238,7 +238,9 @@ The catalog includes American and British English voices, plus voices from Spani
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
 | Genshin Quest and Gadget inventory | Optional [item names and descriptions](#optional-accessibility-controls) from the selected card. Both start off. |
 | Genshin field tutorials | The narrator reads the centered instructions below the illustration once while the Confirm prompt is visible. |
+| Genshin note cards | The narrator reads the centered line under a clue card pinned over the notebook, once, while the Continue prompt is visible. The notebook behind the card stays silent. |
 | Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
+| Genshin dialogue over open play | A companion while you walk or a boss mid-fight, in the speaker's cast voice. Someone new is cast on their first line. A speaker the game shows as `???` is read by the narrator. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
 | Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
 | Star Rail story chats and group messages | Each message in its sender's voice, with system notices read by the narrator. |

@@ -127,6 +127,59 @@ class Genshin(Profile):
     # Placed between the two plate clusters, not next to either.
     SUBTITLE_PLATE_MIN_CY = 0.215
 
+    # World dialogue's plate, located from the LINE rather than read. The
+    # only evidence a chrome-less line has is its nameplate, and reading
+    # the plate is the weak way to find it: `???` over a stained-glass
+    # door was never returned at all (Windows, 2026-12-27 16:49, shots
+    # #4/#5 — Apple Vision gives nothing for one and "121" for the other),
+    # and a name that IS read proves nothing until someone has cast it —
+    # a boss's six lines went unread mid-fight the same evening with the
+    # plate read at 1.0 on every frame. So the profile says where the
+    # plate must be and tools/plate_ink.py looks for its colour there.
+    #
+    # The plate rides a fixed height over the TOP row, whatever the row
+    # count: 0.039-0.042 across those shots (one row: plate 0.208-0.2125
+    # over 0.169-0.171; two rows: 0.225 over 0.183) and 0.036-0.040 on
+    # nine 1080p frames of rec_20260812_083939. Its glyphs span +-0.015
+    # of that; the slot is that span with the margin the rise varies by.
+    WORLD_PLATE_RISE = (0.024, 0.058)
+    # ...and a plate that was read has to sit at that rise too. A boxed
+    # plate is 0.032-0.059 over its first row and can overlap, which is
+    # fine: the boxed layout has its own chrome and never asks.
+    WORLD_PLATE_READ_RISE = (0.030, 0.048)
+    # The slot is the middle of the plate, not all of it. `???` is 0.022
+    # wide and every name is wider, so +-0.02 is full of glyphs for any
+    # plate — while a slot sized for a long name took in scenery: five of
+    # fifty plate-less menu frames had 12-14 gold pixels at the far edge
+    # of a +-0.06 slot.
+    WORLD_PLATE_HALF_W = 0.02
+    # The top row of a world line: 0.165-0.171 alone, 0.183 over a second
+    # row. The floor keeps out the launcher's status line (cy 0.120, on
+    # 21 of those fifty frames); the ceiling is the plate-less band's.
+    WORLD_ROW_CY = (0.15, 0.21)
+    # A finished world row is centered: cx 0.499-0.507, the widest miss
+    # being a stray glyph OCR hung on the end of a three-word line. A row
+    # still being typed is not — it grows rightward from its final left
+    # edge, like the boxed rows — so the test is one-sided: the row may
+    # sit left of the axis, never right of it. Demanding a centered row
+    # held every line back until its last letter and logged the half-typed
+    # frames as skips (40 of 367 world frames in the 2026-12-27 sweep).
+    WORLD_ROW_MAX_DX = 0.02
+    # Plate gold. Mean of the matching pixels on six shots was
+    # (212-223, 187-196, 100-108); dialogue text is white, damage numbers
+    # are the one other thing on screen in this colour (see the letters
+    # test in world_plate_slot).
+    PLATE_INK = {"r_min": 190, "g_min": 140, "b_max": 120, "rb_gap": 90}
+    # Share of the slot in plate ink. Measured, 1080p frames: 11.8-20.9%
+    # under 356 plated world frames from three recordings, 0.00% under
+    # all 24 frames behind past no-speaker skips that get as far as this
+    # test. The saved shots are 854x480 JPEGs, where chroma subsampling
+    # smears small gold thin: 4.7-5.2% under a name, 3.4% and 1.6% under
+    # the two `???`. The live frame is 1080p (the same plates re-encoded
+    # at 480p lose a factor of 2-4), so the floor sits under the worst
+    # 480p reading rather than between the 1080p clusters.
+    PLATE_INK_FLOOR = 0.015
+
     # Dialogue: rows run from just under the plate down to cy=0.134 (the
     # deepest row seen, a 3-row line). The span is measured from the plate's
     # BOTTOM EDGE (`plate["y"]`), not its center — a distinction that cost a
@@ -699,13 +752,78 @@ class Genshin(Profile):
             return None
         return [" ".join(b["text"].strip() for b in rows)]
 
+    # Note card: a clue pinned up over the dimmed notebook, one centered
+    # line of the Traveler's thoughts under it, 'Continue' in the corner.
+    # Measured off rec_20261227_171431 (1080p, 11 frames at 2 fps, all
+    # agreeing to 0.002): caption cx=0.5007 cy=0.3088 h=0.0233; 'Continue'
+    # cx=0.9208 cy=0.0762; the card's lower edge at y=0.396 (pixel row 652).
+    #
+    # Nothing read it. The caption sits above the plate band (0.204-0.28),
+    # so classify() has no line; and the narration fallback demands an
+    # otherwise empty screen, which the notebook behind the card is not —
+    # dimmed, its heading still came back at confidence 1.0 (cx=0.302
+    # cy=0.7545). That heading is also why this is not left to the
+    # narration reader with a wider band: on a page whose heading sat
+    # 0.005 lower it would have been spoken as the caption's first word.
+    #
+    # So only CENTERED rows are looked at. The notebook is everywhere
+    # behind the card, slot included, and its text is on the pages either
+    # side of the spine, not on it.
+    NOTE_CONTINUE = {"x": (0.86, 0.96), "y": (0.05, 0.10)}
+    # From the dialogue rows' ceiling up to the card's lower edge. A
+    # narration card shows the same Continue hint; its text is centered on
+    # the screen (cy=0.512), and one long enough to reach down here has a
+    # row above the caption's too — the band is 0.065 taller than the first
+    # row's slot against a narration pitch of 0.045 — so the topmost row
+    # falls outside NOTE_FIRST and the frame is refused.
+    NOTE_CAPTION = {"x": (0.21, 0.79), "y": (0.20, 0.39)}
+    NOTE_ROW = {"x": (0.48, 0.52), "y": (0.20, 0.39)}
+    NOTE_FIRST = {"x": (0.48, 0.52), "y": (0.295, 0.325)}
+    # Caption rows measure 0.0233, narration rows 0.045. Midpoint.
+    NOTE_MAX_H = 0.034
+    # The capture's caption fits one row, so a wrapped one is unmeasured:
+    # following rows are taken at the field tutorial's pitch (0.025-0.032)
+    # rather than left behind as the second half of a sentence.
+    NOTE_MAX_PITCH = 0.04
+    # A thought can be short ("What is this thing?"), so not _is_prose's
+    # 40 characters — but more than a label.
+    NOTE_MIN_CHARS = 12
+    NOTE_MIN_WORDS = 3
+
+    def _note_card(self, conf):
+        if not any(in_region(b, self.NOTE_CONTINUE)
+                   and self._is_hint(b["text"], ("continue",)) for b in conf):
+            return None
+        # a dialogue box draws Auto beside its hint; a card never does
+        if any(b["y"] < 0.10 and self._is_hint(b["text"], ("auto",))
+               for b in conf):
+            return None
+        band = [b for b in conf if in_region(b, self.NOTE_CAPTION)]
+        rows = [r for r in map(_bounds, self._reading_rows(band))
+                if in_region(r, self.NOTE_ROW)]
+        if (not rows or not in_region(rows[0], self.NOTE_FIRST)
+                or rows[0]["h"] > self.NOTE_MAX_H):
+            return None
+        centers = [b["y"] + b["h"] / 2 for b in rows]
+        if any(a - b > self.NOTE_MAX_PITCH
+               for a, b in zip(centers, centers[1:])):
+            return None
+        text = " ".join(b["text"].strip() for b in rows)
+        if (len(text) < self.NOTE_MIN_CHARS
+                or len(text.split()) < self.NOTE_MIN_WORDS
+                or sum(c.isdigit() for c in text)
+                > self.NARRATION_MAX_DIGIT_RATIO * len(text)):
+            return None
+        return [text]
+
     def classify_infoscreen(self, blocks):
-        """Read a trial guide or the caption under a field tutorial."""
+        """Read a trial guide, or the caption under a field tutorial or a
+        note card."""
         if "infoscreen" not in self.SCREENS:
             return None
         conf = self.confident(blocks)
         if self._tutorial_pager(conf) is None:
-            return self._field_tutorial(conf)
+            return self._field_tutorial(conf) or self._note_card(conf)
         pool = [b for b in blocks
                 if b["confidence"] >= self.READABLE_MIN_CONF
                 and b["text"].strip() not in self.IGNORE]
@@ -773,6 +891,48 @@ class Genshin(Profile):
         # asking the player something. The nameplate is required with it:
         # the teleport map lists waypoints in the same column, and has none.
         return bool(self.choice_blocks(blocks)) and self.find_plate(blocks) is not None
+
+    def world_plate_slot(self, blocks, state):
+        """The region a world-dialogue nameplate occupies over this
+        frame's line, or None if the frame is not a world line.
+
+        Not a trust decision — the caller still has to find plate ink in
+        the region (tools/plate_ink.py). This is the half that can be
+        said from the blocks: a row of words at world height, centered or
+        still being typed toward it, with the plate (if one was read at
+        all) at the world rise above it."""
+        if not state.get("dialogue") or self.is_menu(blocks):
+            return None
+        # A damage number is drawn in plate-like orange and floats through
+        # the dialogue band; "112" was read as a line with its neighbours
+        # in the slot above it (shot #8, 2026-12-27 17:04). A line has
+        # words.
+        if sum(c.isalpha() for c in state["dialogue"]) < 3:
+            return None
+        plate = self.find_plate(blocks)
+        rows = [b for b in state.get("boxes", ())
+                if b is not plate and not in_region(b, self.CHOICES)]
+        if not rows:
+            return None
+        top_row = max(self._row(b) for b in rows)
+        top = _bounds([b for b in rows if self._row(b) == top_row])
+        cy = top["y"] + top["h"] / 2
+        if not (self.WORLD_ROW_CY[0] <= cy <= self.WORLD_ROW_CY[1]
+                and top["x"] < 0.5
+                and top["x"] + top["w"] / 2 <= 0.5 + self.WORLD_ROW_MAX_DX):
+            return None
+        if state.get("speaker"):
+            # a speaker classify() found some other way (the left-anchored
+            # plate) is not this layout's
+            if plate is None or not (
+                    self.WORLD_PLATE_READ_RISE[0]
+                    <= plate["y"] + plate["h"] / 2 - cy
+                    <= self.WORLD_PLATE_READ_RISE[1]):
+                return None
+        return {"x": (0.5 - self.WORLD_PLATE_HALF_W,
+                      0.5 + self.WORLD_PLATE_HALF_W),
+                "y": (cy + self.WORLD_PLATE_RISE[0],
+                      cy + self.WORLD_PLATE_RISE[1])}
 
     # Loading screens ("Elements", "Elemental Reaction"…): a centered
     # title with centered prose under it, low on an otherwise empty screen,

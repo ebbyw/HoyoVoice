@@ -44,6 +44,7 @@ from dialogue_prediction import Prediction, Take  # noqa: E402
 from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
+from plate_ink import plate_drawn  # noqa: E402
 from pronounce_names import NPC_GENDERS  # noqa: E402
 from textmap import TextMap  # noqa: E402
 from vad import CHUNK, BoundedVAD  # noqa: E402
@@ -578,6 +579,30 @@ def frame_is_dark():
         return sum(px) / len(px) < 28
     except Exception:
         return False
+
+
+def world_speaker(profile, blocks, state, frame=None):
+    """Who to read a chrome-less line as, or False to leave it skipped.
+
+    The unknown-speaker gate's last resort, after story chrome and the
+    comms layout have both said no. World dialogue has neither, so the
+    line was only ever read for a speaker who was already cast — and an
+    unnamed `???`, or anyone met for the first time mid-fight, is by
+    definition not. What such a line does have is a nameplate DRAWN over
+    it, which a menu faking the layout does not: the profile says where,
+    the frame's pixels say whether (tools/plate_ink.py).
+
+    Returns the speaker to carry on with. A name the engine read stands;
+    no read at all, or a junk one ("121" for `???`), is None — the
+    narrator, and ONE identity for a plate that reads three different
+    ways across the frames of a single line."""
+    slot = profile.world_plate_slot(blocks, state)
+    if slot is None or not plate_drawn(frame or FRAME, slot,
+                                       profile.PLATE_INK,
+                                       profile.PLATE_INK_FLOOR):
+        return False
+    spk = normalize_speaker(state["speaker"])
+    return None if not spk or junk_speaker(spk) else spk
 
 
 # raw blocks of the current frame (debug), plus the subset the last read
@@ -2441,8 +2466,7 @@ def guess_gender(speaker):
 
 
 def pick_voice(speaker):
-    # No nameplate, the game's own unquoted narrator label, or an
-    # organization/location "speaker" ("The Xianzhou Alliance") → narrator.
+    # No nameplate, or the game's own unquoted narrator label → narrator.
     # Sentence fragments (misparsed screens) also go to narrator and are
     # never registered as characters.
     if not speaker or speaker.lower() == "narrator":
@@ -2450,10 +2474,15 @@ def pick_voice(speaker):
     c = VOICES["characters"].get(speaker)
     if c:
         return c["voice"], c.get("speed", 1.0)
-    # "The Herta" is a real nameplate. A cast assignment beats the
-    # organization and sentence heuristics just as it beats junk_speaker.
-    if (speaker.startswith("The ") or len(speaker) > 30
-            or len(speaker.split()) > 4):
+    # A cast assignment beats the sentence heuristics just as it beats
+    # junk_speaker. There used to be a third test here, a leading "The ",
+    # meant for an organization's title card read as a speaker ("The
+    # Xianzhou Alliance"). In 69 session logs it never caught one — those
+    # cards are stopped earlier, for want of story chrome, and none seen
+    # starts with "The" — while "The Shimmering One" and "The Herta" are
+    # nameplates. Length and word count are what a misread line has that
+    # a name does not.
+    if len(speaker) > 30 or len(speaker.split()) > 4:
         return VOICES["defaults"]["narrator"], 1.0
     # OCR garbage in the speaker slot (`iii`, `Lv. 90`, `???`) must not
     # earn a permanent casting row and a pooled voice — but the LINE is
@@ -5042,10 +5071,18 @@ def main():
                     # the trust signal instead, and it carries the speaker
                     # find_plate's centered band can't take
                     comms = screens.classify_comms(blocks)
+                    # world dialogue has no chrome either, but it does
+                    # have a nameplate drawn over it — asked last, and
+                    # only of a frame already shaped like a world line,
+                    # because the answer costs a full frame decode
+                    drawn = (False if comms
+                             else world_speaker(screens, blocks, state))
                     if comms:
                         state = {"speaker": comms[0], "dialogue": comms[1],
                                  "choices": []}
                         screen_kind = "comms"
+                    elif drawn is not False:
+                        state = dict(state, speaker=drawn)
                     else:
                         # visible in the log (once per line): silent drops
                         # here made missing-speaker/missing-hint issues

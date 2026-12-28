@@ -57,6 +57,18 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   dialogue rows and stays centered. Replay queued one reading in nine seconds,
   and RapidOCR returned the same complete passage on all nine sampled frames.
 
+- **Genshin note cards.** When a clue is pinned up over the notebook, the
+  narrator reads the line of the Traveler's thoughts beneath the card. The
+  recording of one had no reading in it. The line sits above every row the
+  dialogue reader looks at, and the narration reader wants an otherwise
+  empty screen. The notebook behind the card is dimmed, yet its heading
+  still came back from Apple Vision at full confidence. The reader now
+  takes only centered rows in the slot under the card, so the notebook is
+  never read with it. Narration cards show the same Continue prompt; their
+  text is taller and centered on the screen, and they stay with the
+  narration reader. All 11 sampled frames of the six-second recording
+  returned the same line, and replay queued one reading.
+
 - **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
   now launches its own target process. The first Windows run separated two
   tones, but that could not establish whether screen-reader speech leaked
@@ -117,6 +129,36 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   The reporting guide asks for a redacted excerpt first.
 
 ### Fixed
+
+- **Genshin speakers you have not met yet are read during open play.**
+  Dialogue that plays over the world has no box and no auto-play toggle,
+  so the reader used to trust it only for a speaker who was already cast.
+  In two Windows sessions an unnamed `???` voice behind a door and a boss
+  talking through its fight went unread, eight lines in all. The boss's
+  nameplate was read correctly every time. The `???` was not read at all
+  over a bright stained-glass door, and Apple Vision returned nothing or
+  `121` for the same two frames, even from an enlarged crop. The reader
+  now looks at the pixels where the nameplate sits above the line and
+  trusts the line when it finds the nameplate's gold there. A readable
+  name is cast as usual. An unreadable one goes to the narrator. In 356
+  recorded 1080p frames the gold covered 12 to 21 percent of that spot.
+  In the saved 480p screenshots it covered 4.7 to 5.2 percent under the
+  boss's name and 1.6 and 3.4 percent under the two `???`. All 54 frames
+  behind earlier menu and launcher skips still stay silent, and the 24
+  of them that reach the pixel check measured zero. This was checked
+  against recordings and screenshots on a Mac and has not yet run live
+  on Windows.
+
+- **A name that starts with "The" gets its own voice.** A boss called The
+  Shimmering One would have been read by the narrator, with no Casting
+  row to change. An early rule sent every uncast name beginning with
+  "The" to the narrator, in case an organization's title card was read
+  as a speaker. In 69 session logs that never happened. Those cards are
+  already skipped for having no story controls, and none of them began
+  with "The". The Herta had to be cast by hand for the same reason. Names
+  like these are now cast on their first line. A sentence misread as a
+  nameplate still goes to the narrator, judged by its length and word
+  count.
 
 - **An idle dialogue box keeps its first voiceover decision.** In a Windows
   session the game voiced a short reply. After the choices appeared, OCR
@@ -183,8 +225,8 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Honor the cast in chats and choices.** Muting a character used to
   silence their dialogue while their messages and choice prompts still
   played. The reader now checks both queues, including text synthesized
-  ahead. A manually cast name such as The Herta also beats the rule
-  that sends organization labels to the narrator.
+  ahead. A manually cast name also beats the rules that send a misread
+  sentence to the narrator.
 - **Keep replay state private.** A copied cast could carry over the real
   recordings folder and dashboard network settings. Replay keeps both
   local, writes its OCR vocabulary into its own folder and streams game
