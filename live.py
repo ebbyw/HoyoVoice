@@ -5020,12 +5020,13 @@ def main():
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
             dialogue = screen_kind in ("spoken", "comms")
-            # Full-screen narration is the scene's narrator, between two
-            # spoken lines, so its voice takes the dialogue engine as well.
-            # Only the render, the log and Repeat follow `acted`. The box
-            # tracking, the name prefix and the wait for a whole line stay
-            # with `dialogue`: a narration card has no box and no nameplate.
-            acted = dialogue or screen_kind == "narration"
+            # Full-screen narration, lore cards and loading tips are the
+            # narrator between two spoken lines, so that voice takes the
+            # dialogue engine as well. Only the render, the log and Repeat
+            # follow `acted`. The box tracking, the name prefix and the wait
+            # for a whole line stay with `dialogue`: a card has no box and
+            # no nameplate. The overlay bubble is not the narrator.
+            acted = dialogue or screen_kind in ("narration", "lore card", "loading screen")
             # Waiting through a period can outlive the nameplate. Retain a
             # known speaker while this same box grows, even before it fires.
             # Once confirmed, extension_speaker also handles late additions.
