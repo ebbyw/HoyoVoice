@@ -32,6 +32,9 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   regular and streaming Qwen. Simply dropping hyphens left Kichiboushi
   with a “bow” that rhymed with “cow”, so the new spelling uses “boshi”.
   Shinobu now uses the same spelling alone and in her full name.
+  A second listen caught “Barbie toes” in both Kokoro voices. Moving
+  the stress to “bay” softened the t but kept the name continuous.
+  Tighnari now starts like “tie” and has no hard g.
   Run `tools/pronounce_names.py --write --offline`
   with the reader’s Python to update an existing installation.
 
