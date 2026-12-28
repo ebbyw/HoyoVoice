@@ -274,6 +274,32 @@ class Profile:
     def _row(self, b):
         return round((b["y"] + b["h"] / 2) / self.LINE_H)
 
+    def _cluster_rows(self, blocks):
+        """Group blocks into visual rows by vertical proximity (top-down),
+        each row sorted left-to-right.
+
+        Fixed-grid quantization (`round(cy / LINE_H)`) splits fragments of
+        one drawn line whenever they straddle a half-bucket edge — e.g. a
+        trailing '?' box (cy=0.1773) and its sentence (cy=0.1722) are 0.0051
+        apart yet landed in different buckets, sorting '?' ABOVE the line.
+        Clustering by actual center distance (half a row pitch) keeps same-
+        line fragments together while separating adjacent rows (one full
+        pitch apart).
+        """
+        ordered = sorted(blocks, key=lambda b: -(b["y"] + b["h"] / 2))
+        rows, cur, anchor = [], [], None
+        tol = 0.5 * self.LINE_H
+        for b in ordered:
+            cy = b["y"] + b["h"] / 2
+            if anchor is None or anchor - cy > tol:
+                cur = []
+                rows.append(cur)
+                anchor = cy
+            cur.append(b)
+        for row in rows:
+            row.sort(key=lambda b: b["x"])
+        return rows
+
     # ------------------------------------------------------------------
     # Chrome. `trusts_dialogue` is the gate that lets an UNKNOWN speaker's
     # line be read at all: boards, menus and info popups fake the dialogue
@@ -314,11 +340,14 @@ class Profile:
                 and dlg_bot <= b["y"] + b["h"] / 2 <= dlg_top
                 and self.DIALOGUE_WIDE_X[0] <= b["x"] + b["w"] / 2
                 <= self.DIALOGUE_WIDE_X[1]]
-        seed_rows = {self._row(b) for b in band if self.is_dialogue_seed(b)}
+        seed_cys = [b["y"] + b["h"] / 2 for b in band
+                    if self.is_dialogue_seed(b)]
+        row_tol = 0.5 * self.LINE_H
         for b in conf:
             if b is plate:
                 continue
-            if b in band and self._row(b) in seed_rows:
+            if b in band and any(abs((b["y"] + b["h"] / 2) - scy) <= row_tol
+                                 for scy in seed_cys):
                 state["dialogue"].append(b)
             elif (in_region(b, self.CHOICES)
                   and self.CHOICE_LEFT_EDGE[0] <= b["x"] <= self.CHOICE_LEFT_EDGE[1]
@@ -383,9 +412,8 @@ class Profile:
         state["dialogue"] = kept
 
         # Merge: rows top-to-bottom, fragments left-to-right within a row
-        state["dialogue"].sort(
-            key=lambda b: (round((1 - (b["y"] + b["h"] / 2)) / self.LINE_H),
-                           b["x"]))
+        state["dialogue"] = [b for row in self._cluster_rows(state["dialogue"])
+                             for b in row]
         dialogue_text = " ".join(b["text"] for b in state["dialogue"])
 
         # A nameplate with nothing under it is not a nameplate. Un-nameplated

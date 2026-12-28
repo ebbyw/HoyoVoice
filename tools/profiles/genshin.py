@@ -198,7 +198,15 @@ class Genshin(Profile):
     # axis (measured 0.24 and 0.38 on rows that finished at 0.50). Nothing
     # else lands in the band — the Auto/Confirm chrome row is at cy~=0.067,
     # well below its floor — so the column bounds are all that is needed.
-    DIALOGUE_X = (0.15, 0.85)
+    # Right-side combat HUD counters (ammo readouts "200", "240", "75", "184"
+    # in the 6.x aiming/gun segments) sit at x=0.836-0.847 (cx=0.847-0.854)
+    # at dialogue height (cy=0.177-0.200). Measured across 196 real Genshin
+    # dialogue boxes in the 2026-12-27 session, dialogue rows stay within
+    # x=0.180-0.820. Capping both the seed and row-mate columns at 0.83 keeps
+    # every real dialogue fragment while blocking those HUD numbers from
+    # either seeding a row or attaching as row-mates.
+    DIALOGUE_X = (0.15, 0.83)
+    DIALOGUE_WIDE_X = (0.15, 0.83)
     DIALOGUE_SPAN = 0.125
     # …but never below this, whatever the span works out to. The world
     # plate sits 0.018 lower than the boxed one, so the same span reaches
@@ -923,8 +931,7 @@ class Genshin(Profile):
                 if b is not plate and not in_region(b, self.CHOICES)]
         if not rows:
             return None
-        top_row = max(self._row(b) for b in rows)
-        top = _bounds([b for b in rows if self._row(b) == top_row])
+        top = _bounds(self._cluster_rows(rows)[0])
         cy = top["y"] + top["h"] / 2
         if not (self.WORLD_ROW_CY[0] <= cy <= self.WORLD_ROW_CY[1]
                 and top["x"] < 0.5
@@ -1142,8 +1149,7 @@ class Genshin(Profile):
                 <= plate["x"] - min(b["x"] for b in rows)
                 <= self.COMMS_ALIGN[1]):
             return None
-        rows.sort(key=lambda b: (round((1 - (b["y"] + b["h"] / 2))
-                                       / self.LINE_H), b["x"]))
+        rows = [b for row in self._cluster_rows(rows) for b in row]
         text = " ".join(b["text"] for b in rows)
         return (plate["text"], text) if len(text) >= 12 else None
 
