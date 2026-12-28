@@ -111,7 +111,13 @@
     </section>
     <section aria-labelledby="feedback">
       <h2 id="feedback">What worked for you?</h2>
-      <p>Which scene or control was hard to find? Did a voice interrupt your screen reader? Was anything missing? Note the scene number, browser and screen reader if you share feedback. This preview sends nothing.</p>
+      <p>Which scene or control was hard to find? Did a voice interrupt your screen reader? Was anything missing?</p>
+      <label for="notes">Your notes (optional)</label>
+      <textarea id="notes" rows="4" autocomplete="off" spellcheck="false" aria-describedby="privacy"></textarea>
+      <p id="privacy">Notes stay in this tab until you reload or close it. Save a plain text copy to keep them. This page sends nothing.</p>
+      <button id="download" type="button">Save notes as text</button>
+      <p id="notesResult" role="status"></p>
+      <p>If you choose to share feedback on <a href="https://github.com/ebbyw/HoyoVoice/issues/6" rel="noreferrer">GitHub issue 6</a>, include your browser and screen reader. The issue is public. Leave out personal details.</p>
     </section>
   </div>
 </main>

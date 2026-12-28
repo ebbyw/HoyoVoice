@@ -142,6 +142,22 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   el(button).click();
 });
+el('notes').value = '';
+el('download').onclick = () => {
+  const notes = el('notes').value.trim();
+  if (!notes) {
+    el('notesResult').textContent = 'Write a note first.';
+    el('notes').focus();
+    return;
+  }
+  const file = new Blob([notes + '\n'], {type:'text/plain;charset=utf-8'});
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(file);
+  link.download = 'HoyoVoice-preview-notes.txt';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  el('notesResult').textContent = 'Check your browser downloads for HoyoVoice-preview-notes.txt.';
+};
 window.addEventListener('pagehide', () => stop());
 if (typeof recordings === 'undefined' && location.pathname.endsWith('/preview/')) {
   el('back').hidden = el('liveNote').hidden = false;

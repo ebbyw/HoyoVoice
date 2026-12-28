@@ -38,6 +38,7 @@ legend { padding-inline: .4rem; font-weight: 650 }
 label { display: flex; gap: .65rem; align-items: center; min-height: 2.8rem; cursor: pointer }
 .toolbar label { flex-wrap: wrap; margin-right: .5rem }
 input { margin: 0; accent-color: var(--mint); width: 1.3rem; height: 1.3rem; flex: none }
+textarea { width: 100%; font: inherit; color: inherit; background: #162631; padding: .6rem; border: 1px solid var(--edge); border-radius: .5rem }
 button, select {
   padding: .52rem .85rem;
   color: inherit;

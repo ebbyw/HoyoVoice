@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const {pathToFileURL} = require('node:url');
 const {resolve} = require('node:path');
+const fs = require('node:fs');
 const playwright = require('playwright');
 
 async function check(browser, file) {
@@ -68,7 +69,18 @@ async function check(browser, file) {
   assert.equal(await page.evaluate(() => audio.paused), true);
   await click('previous');
   assert.match(await transcript(), /^Interaction/);
+  await click('stop');
+  await click('download');
+  assert.equal(await active(), 'notes');
+  await page.locator('#notes').fill('Mira spoke clearly.');
+  await page.locator('#notes').press('Alt+Shift+r');
+  assert.equal(await page.evaluate(() => audio.paused), true);
+  const pending = page.waitForEvent('download');
+  await click('download');
+  const fileCopy = await pending;
+  assert.equal(fs.readFileSync(await fileCopy.path(), 'utf8'), 'Mira spoke clearly.\n');
   await page.reload();
+  assert.equal(await page.locator('#notes').inputValue(), '');
   assert.equal(await page.locator('#shortcuts').isChecked(), false);
   await page.locator('#speed').selectOption('2');
   await click('auto');
@@ -102,6 +114,7 @@ async function check(browser, file) {
   });
   try {
     const files = [resolve(__dirname, '../../preview/index.html'), ...process.argv.slice(2)];
-    await Promise.all(files.map(file => check(browser, file)));
+    // Only one page can own keyboard focus at a time in Firefox.
+    for(const file of files) await check(browser, file);
   } finally { await browser.close(); }
 })();

@@ -141,9 +141,10 @@ that needed help. No game, account or desktop capture is needed.
 4. In **Preview settings**, turn off names and numbers. Replay the choices,
    move back to Mira and compare. Enable automatic playback, replay and try
    pausing between scenes. Check that Stop prevents the next scene.
-5. Listen for the new quest objective after the key description. Note any
-   confusing interruptions, missed prompts or words that need more space.
-   Reload and confirm that the preferences reset.
+5. Listen for the new quest objective after the key description. Under
+   **What worked for you?**, note confusing interruptions, missed prompts
+   or words that need more space. Choose **Save notes as text** and check
+   the downloaded file. Reload and confirm that preferences and notes reset.
 
 ### Live dashboard (about ten minutes, installed reader)
 
@@ -169,22 +170,27 @@ that needed help. No game, account or desktop capture is needed.
 The plain Python tests need no browser. Optional browser checks use Node
 with `playwright` and `axe-core` available to Node, plus a Playwright browser.
 Run `node tools/browser_checks/dashboard.cjs` and
-`node tools/browser_checks/preview.cjs`. Set `BROWSER=webkit` to repeat in
-WebKit. `BROWSER_PATH` can select a compatible local browser executable.
+`node tools/browser_checks/preview.cjs`. Set `BROWSER` to `webkit` or
+`firefox` to repeat with another engine. `BROWSER_PATH` can select a
+compatible local browser executable.
 The dashboard test uses Flask's test client, a temporary configuration,
 fictional devices and intercepted requests. It does not connect to a live
 reader. The preview test plays local MP3s and accepts a second HTML file to
 check alongside the extracted folder.
 
-Use `python tools/build_preview.py --standalone preview-copy.html` to make
-a single offline copy outside the source folder. Use the project Python
+Use `python tools/build_preview.py --bundle ../HoyoVoice-Accessibility-Preview.zip`
+for a tester download with a plain text introduction and notices. For the
+HTML alone, use `python tools/build_preview.py --standalone ../preview-copy.html`.
+Both use the standard library and already rendered audio. Use the project Python
 with `--check` to compare the included text to the current reader. Only use
 `--render` after editing the fictional inputs or intentionally updating
 the clips. It needs the local Kokoro model and ffmpeg.
 
 On 2026-12-28, axe found low contrast, missing field and select labels,
 empty table headers, an unnamed link and missing landmark coverage on the
-populated dashboard. Chromium and WebKit passed the revised fixture at
-desktop width and reflow checks at 640 and 320 CSS pixels. Automated checks
+populated dashboard. Chromium, Firefox and WebKit passed the revised fixture
+at desktop width and reflow checks at 640 and 320 CSS pixels. Both the
+extracted preview and single-file version played the story, stopped and
+resumed, and saved notes locally in all three engines. Automated checks
 cannot verify speech timing or independent use with NVDA. The physical
 Windows walkthrough above is still pending.

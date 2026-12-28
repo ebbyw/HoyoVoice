@@ -2,7 +2,8 @@
 
 --render needs a normal local Kokoro installation and ffmpeg. The checked-in
 output plays from disk. --standalone bundles it into one shareable HTML file
-with just the standard library. Neither command starts capture or the server.
+with just the standard library. --bundle adds a plain text introduction
+and project notices to a ZIP. None of these commands starts capture or the server.
 """
 import argparse
 import base64
@@ -11,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,15 +125,19 @@ def write_story(render):
         return story
 
 
+def clip_names():
+    script = (PREVIEW / "story.js").read_text(encoding="utf-8")
+    return json.loads(script.removeprefix("const story = ").strip().removesuffix(";"))["clips"].keys()
+
+
 def standalone():
     def read(name):
         return (PREVIEW / name).read_text(encoding="utf-8")
 
     html = read("index.html").replace('<link rel="stylesheet" href="style.css">',
                                       '<style>' + read("style.css") + '</style>')
-    keys = json.loads(read("story.js").removeprefix("const story = ").strip().removesuffix(";"))["clips"]
     audio = {}
-    for key in keys:
+    for key in clip_names():
         data = (PREVIEW / "speech" / (key + ".mp3")).read_bytes()
         audio[key] = "data:audio/mpeg;base64," + base64.b64encode(data).decode("ascii")
     html = html.replace('<script src="story.js"></script>',
@@ -139,14 +145,26 @@ def standalone():
     return html.replace('<script src="preview.js"></script>', '<script>' + read("preview.js") + '</script>')
 
 
+def bundle(path):
+    # Keep the tester download independent of any installed reader or checkout.
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("HoyoVoice-Accessibility-Preview.html", standalone())
+        for source in (PREVIEW / "Start Here.txt", ROOT / "LICENSE", ROOT / "NOTICE"):
+            name = source.name if source.suffix else source.name + ".txt"
+            archive.writestr(name, source.read_text(encoding="utf-8").replace("\n", "\r\n"))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--standalone", type=Path, metavar="FILE")
+    action.add_argument("--bundle", type=Path, metavar="ZIP")
     action.add_argument("--render", action="store_true")
     action.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if args.standalone:
         args.standalone.write_text(standalone(), encoding="utf-8")
+    elif args.bundle:
+        bundle(args.bundle)
     else:
         write_story(args.render)

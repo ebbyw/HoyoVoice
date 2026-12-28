@@ -1,0 +1,29 @@
+HoyoVoice accessibility preview
+The Last Ferry
+
+Allow about five minutes. You need a browser and speakers or headphones.
+No installation, game, account, capture card or internet connection is needed.
+The eight fictional scenes use prerecorded synthetic speech. Read screen
+reads the fictional scene. This preview never captures your computer.
+
+1. Extract the ZIP. Open HoyoVoice-Accessibility-Preview.html in your browser.
+   If you have the full project folder, open preview/index.html instead.
+   The page waits for you to start. Leave your screen reader on.
+
+2. Tab to Test sound and press Enter. You should hear a narrator asking
+   whether you can hear clearly. If not, check your browser tab and volume.
+
+3. Tab to Start story and press Enter. Listen to Mira, then press Enter
+   again for three choices. The story follows one path. You can listen
+   to the choices without having to choose a reply.
+
+4. Try Stop speaking, then Repeat last line. Try Read screen, then Repeat
+   last line again. Did you hear the choices both times? Use Next scene
+   to continue. Under Preview settings you can adjust speed, volume,
+   speaker names, numbering and automatic playback.
+
+5. At the What worked for you? heading you can write notes and save them
+   to a text file before closing the page. Nothing is sent automatically.
+   Sharing feedback is optional. It helps to know which browser and screen
+   reader you used, the first step where you needed help, and whether
+   any of the voices interrupted each other. Please omit personal details.
