@@ -857,6 +857,37 @@ class Genshin(Profile):
                    and b["y"] < 0.10 and b["x"] + b["w"] / 2 > 0.70
                    for b in self.confident(blocks))
 
+    def classify_cryo_dragon(self, blocks, box):
+        """Read only the words framed by the blue particle effect.
+
+        The box supplies the speaker. The bottom instance in
+        rec_20261227_214705 has Continue, but the timed ones can turn
+        up anywhere over the HUD with no button or nameplate at all.
+        """
+        if not box:
+            return None
+        (left, right), (low, high) = box["x"], box["y"]
+        # The lettering spans x=.435–.565 between broken strokes that
+        # start as far in as .433. Allow one gap at the ends, but keep
+        # the smaller ornament strokes above and below the text out.
+        inside = [b for b in self.speakable(blocks)
+                  if left - .016 <= b["x"] and b["x"] + b["w"] <= right + .016
+                  and low + .02 <= b["y"] + b["h"] / 2 <= high - .02
+                  and b["h"] < self.FUSED_ROW_H]
+        rows = self._dialogue_rows(inside)
+        if not rows:
+            return None
+        extent = _bounds(rows)
+        # The two engines put the text center 0.003–0.006 below the
+        # frame's. Test the whole line so OCR can split a row or wrap it.
+        if (abs(extent["x"] + extent["w"] / 2 - (left + right) / 2) > .025
+                or abs(extent["y"] + extent["h"] / 2 - (low + high) / 2) > .015
+                or not any(c.isalpha() for c in extent["text"])):
+            return None
+        return {"speaker": "Cryo Dragon", "choices": [], "boxes": rows,
+                "dialogue": " ".join(b["text"].strip() for b in rows),
+                "conf": extent["confidence"]}
+
     # Keep the hint strip, speaker plate, wrapped rows, HP bar and UID in view.
     COMBAT_ROI = {"x": (0., 1.), "y": (0., .32)}
 

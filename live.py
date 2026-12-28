@@ -38,7 +38,8 @@ STATE = Path(os.environ.get("HOYOVOICE_STATE_DIR", str(ROOT)))
 sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
-from adaptive_ocr import AdaptiveOCR, BURST_FPS, NORMAL_FPS  # noqa: E402
+from adaptive_ocr import (AdaptiveOCR, BURST_FPS, NORMAL_FPS,  # noqa: E402
+                          inspect_frame, read_dragon)
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from combat_dialogue import REFRESH_AFTER, CombatDialogue  # noqa: E402
 from dialogue_prediction import Prediction, Take  # noqa: E402
@@ -4193,7 +4194,12 @@ def read_frame(ocr, combat=None, *, confirm_prediction=False):
     # The pixel gate watches existing boxes. A second row can appear
     # outside them, so confirm a prediction or combat call with a fresh OCR read.
     confirm = confirm_prediction or (combat is not None and combat.seen == 1)
-    if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due or confirm):
+    same, frame_gray, dragon_box = inspect_frame(
+        gate, FRAME, latest_ocr["text_blocks"], force=due or confirm,
+        anchors=anchor_state["enabled"],
+        watch_dragon=game.auto or game.profile.name == "genshin")
+    latest_ocr["dragon"] = None
+    if same:
         anchor_state["crop_run"] += 1
         return latest_ocr["blocks"], False, None
 
@@ -4211,12 +4217,6 @@ def read_frame(ocr, combat=None, *, confirm_prediction=False):
     # reads the file itself for the OCR, a few ms later; with
     # ffmpeg's atomic rename that is a whole frame, at worst
     # the next one, never a torn one.
-    frame_gray = gate.last_gray
-    if frame_gray is None and anchor_state["enabled"]:
-        try:
-            frame_gray = decode_half(FRAME)
-        except Exception:
-            frame_gray = None
     roi = (match_anchors(game.profile.name, frame_gray)
            if anchor_state["enabled"] else None)
     # The region rides on the request line and the daemon
@@ -4232,11 +4232,16 @@ def read_frame(ocr, combat=None, *, confirm_prediction=False):
     # observed combat HUD can supply a region even without story anchors.
     if combat and combat.scanning and roi is None:
         roi = game.profile.COMBAT_ROI
-    if due or not (roi is not None and anchor_state["roi"]
-                   and ocr.supports_regions()):
-        roi = None
     t0 = time.monotonic()
-    blocks = ocr.recognize(FRAME, roi)
+    if dragon_box:
+        blocks, roi, latest_ocr["dragon"] = read_dragon(
+            functools.partial(ocr.recognize, FRAME), dragon_box,
+            crop=not due and anchor_state["roi"] and ocr.supports_regions())
+    else:
+        if due or not (roi is not None and anchor_state["roi"]
+                       and ocr.supports_regions()):
+            roi = None
+        blocks = ocr.recognize(FRAME, roi)
     if combat:
         bottom = roi is game.profile.COMBAT_ROI
         if blocks is not None and (bottom or roi is None):
@@ -4683,7 +4688,7 @@ def main():
         last_sequence = 0
         gate.reset()
         anchor_state["crop_run"] = ANCHOR_MAX_CROP_RUN
-        latest_ocr.update(blocks=None, text_blocks=None, jpeg=None, full=False)
+        latest_ocr.update(blocks=None, text_blocks=None, jpeg=None, full=False, dragon=None)
         reset_observations()
         if combat:
             combat.reset()
@@ -4838,7 +4843,7 @@ def main():
                     video.fps = SAMPLE_FPS
                     if not recording["on"] and not recording["finalizing"] and not video_swapping():
                         video.restart()
-            context = ((game.profile.name, fast, hud_enabled())
+            context = ((game.profile.name, fast, hud_enabled(), game.auto)
                        if scan.enabled and not replay else None)
             if context != scan_context:
                 reset_scan()
@@ -4853,7 +4858,7 @@ def main():
                     scan.start(FRAME, ocr, game.profile, combat=fast, hud=context[2],
                                gate=gate, regions=anchor_state["roi"],
                                anchors=match if anchor_state["enabled"] else None,
-                               samples=stats["ocr_ms"])
+                               samples=stats["ocr_ms"], auto=game.auto)
                 item = scan.take()
                 if item is None:
                     continue
@@ -4870,7 +4875,7 @@ def main():
                     continue
                 blocks, fresh_read, frame_gray = item.blocks, item.fresh, item.gray
                 latest_ocr.update(blocks=blocks, text_blocks=None, full=item.full,
-                                  jpeg=item.jpeg)
+                                  jpeg=item.jpeg, dragon=item.dragon)
                 if fast:
                     combat.scanning = item.hud
                 if blocks is None or (item.full and not blocks):
@@ -4884,7 +4889,9 @@ def main():
             full_read = fresh_read and latest_ocr.get("full", True)
             # A dashboard game change takes effect even on a blank frame.
             # Only nonempty reads can vote for an automatic profile switch.
-            screens = game.observe(blocks) if blocks else game.profile
+            dragon = latest_ocr.get("dragon")
+            screens = (game.observe(blocks, visual="genshin" if dragon else None)
+                       if blocks else game.profile)
             if screens.name != active_game:
                 fast = False
                 if combat:
@@ -4911,6 +4918,13 @@ def main():
                 if blocks is not None:
                     watch_prompt("")
                 continue
+            if dragon:
+                # Don't teach the Auto anchor a piece of scenery under a
+                # Continue prompt, or take the framed line for a note card.
+                # Keep the original blocks in latest_ocr for screenshots.
+                if screens.name != "genshin":
+                    continue  # a previously confirmed game is still switching
+                blocks = dragon["boxes"]
 
             # Anchor self-calibration: template PNGs don't ship (the
             # games' pixels are HoYoverse's), so a pack with pending
@@ -5163,7 +5177,7 @@ def main():
                     pending_choice = None
                 continue
 
-            state = screens.classify(blocks)
+            state = dragon or screens.classify(blocks)
             # A skipped OCR still decoded the current frame for the pixel
             # gate. Never fetch a second frame just for repeat detection.
             dialogue_gray = frame_gray if fresh_read or item else gate.last_gray
@@ -5201,7 +5215,7 @@ def main():
             # none), so a genuine prompt over an empty dialogue box is
             # dropped with it. Reported once per distinct prompt: a map on
             # screen would otherwise write a row per frame.
-            if not opts:
+            if not opts and not dragon:
                 shown = " · ".join(b["text"]
                                    for b in screens.choice_blocks(blocks))
                 snorm = normalize_text(shown)
@@ -5398,7 +5412,7 @@ def main():
                         print(f"  ↳ synth heard: {tts_text(rendered)}", flush=True)
             choice_prev = opts_norm
 
-            loading = screens.classify_loading(blocks)
+            loading = None if dragon else screens.classify_loading(blocks)
             # chrome-free lore/loading cards (title + prose, no story-chrome
             # hint, no UID strip, no HUD) — classify() sees the title as a
             # nameplate, so without this they're skipped as unknown speakers
@@ -5459,7 +5473,7 @@ def main():
                         candidate, candidate_count = None, 0
                         fired_text_left = True
                     continue
-            else:
+            elif not dragon:
                 # dialogue from an UNKNOWN speaker needs the game's story
                 # chrome (HSR's Continue hint, Genshin's Auto toggle);
                 # boards/menus fake the layout but show other hints
@@ -5511,7 +5525,8 @@ def main():
             if hud.cues:
                 interrupt_hud()
             miss_streak = 0          # a real read: the line is on screen
-            state["speaker"] = normalize_speaker(state["speaker"])
+            if not dragon:  # an identified box supplies an exact cast name
+                state["speaker"] = normalize_speaker(state["speaker"])
             state["dialogue"] = fix_ocr_text(state["dialogue"])
             # BEFORE streaming: the health warning is long enough that the
             # first sentence would be spoken while the rest is still being
@@ -5701,6 +5716,10 @@ def main():
                 # The map knows a continuation. Allow a longer typewriter
                 # pause, but fall back to visible words if it never comes.
                 required = STABLE_READS + 4
+            elif complete and dragon and not candidate_growing:
+                # A self-dismissing call can be gone by Realtime's fourth
+                # read. Two fresh sightings of the complete box suffice.
+                required = STABLE_READS
             elif complete and wait_for_line and getattr(speech.qwen, "realtime", False):
                 # A typewriter can pause at ANY period, including the very
                 # first screen read. Keep the whole box for two more reads.
@@ -5746,7 +5765,7 @@ def main():
             if item:
                 scan.prioritize_voice()
             timed = (screens.name == "genshin" and dialogue
-                     and (screen_kind == "comms" or plate_ink
+                     and (dragon is not None or screen_kind == "comms" or plate_ink
                           or (not screens.trusts_dialogue(blocks)
                               and (screens.combat_hud(blocks)
                                    or screens.world_plate_slot(blocks, state) is not None))))

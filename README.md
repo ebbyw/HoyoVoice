@@ -242,6 +242,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Genshin note cards | The narrator reads the centered line under a clue card pinned over the notebook, once, while the Continue prompt is visible. The notebook behind the card stays silent. |
 | Genshin character trials | The guide title and text on each page, including new rows revealed by scrolling. |
 | Genshin dialogue over open play | A companion while you walk or a boss mid-fight, in the speaker's cast voice. Someone new is cast on their first line. A speaker the game shows as `???` is read by the narrator. |
+| Genshin Cryo Dragon | The blue, sparkling quest box can appear anywhere on the screen, with or without Continue. HoyoVoice assigns **Cryo Dragon** a voice on the first line. Change it in **Casting**. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
 | Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
 | Star Rail story chats and group messages | Each message in its sender's voice, with system notices read by the narrator. |
@@ -256,7 +257,7 @@ HoyoVoice samples the feed at six frames per second. It reuses a stable screen r
 
 Kokoro warms up silently during the initial pause. For a confirmed line with several sentences, the reader can play the first sentence while Kokoro prepares the rest. It needs at least a second of opening audio ready and can start as soon as the voiceover checks clear.
 
-**Genshin combat, field and comms subtitles** play in order, even if the next line appears mid-sentence. This works with Kokoro and Qwen. Combat mode speeds up recognition and is optional. Stop or Pause clears the backlog.
+**Genshin combat, field, Cryo Dragon and comms subtitles** play in order, even if the box disappears or the next line appears mid-sentence. This works with Kokoro and Qwen. Combat mode speeds up recognition and is optional. Stop or Pause clears the backlog.
 
 For these timed lines, HoyoVoice checks the words in the game audio against the subtitle visible at the time. Short calls require an exact match after ignoring case and punctuation. For longer lines, four or more matching opening words can be enough. A [short preview](docs/README.md#timed-genshin-subtitles) lets clearly unrelated idle speech pass sooner. Ambiguous openings wait for the full check. If recognition misses the words, the game uses a different spoken language, or the model is unavailable, you may hear both voices. Audio stays local.
 

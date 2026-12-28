@@ -12,6 +12,7 @@ from anchors import decode_half
 from change_gate import ChangeGate
 from combat_dialogue import REFRESH_AFTER
 from plate_ink import plate_drawn
+from profiles import cryo_dragon, get_profile
 
 NORMAL_FPS = 6
 BURST_FPS = 12
@@ -31,6 +32,49 @@ class Observation:
     sampled: float
     finished: float
     sequence: int
+    dragon: dict | None = None
+
+
+def inspect_frame(gate, frame, boxes, *, force, anchors, watch_dragon):
+    """Check the whole image before reusing old text or cropping to the HUD.
+
+    Both readers can otherwise spend the life of a short subtitle watching
+    a completely different part of the screen. Use the gate's decode even
+    on a cache hit. Only the rare framed line needs a colour check.
+    """
+    if watch_dragon and not isinstance(frame, bytes):
+        # ffmpeg can replace the file between the gray and colour checks.
+        try:
+            frame = Path(frame).read_bytes()
+        except OSError:
+            frame = b""
+    same = gate.unchanged(frame, boxes, force=force)
+    gray = gate.last_gray
+    if gray is None and (anchors or watch_dragon):
+        try:
+            gray = decode_half(frame)
+        except (OSError, ValueError):
+            pass
+    box = cryo_dragon.find_box(gray, frame) if watch_dragon else None
+    if box:
+        # The next call can move or vanish independently of the HUD.
+        if same:
+            gate.skips -= 1
+        gate.reset()
+    return same and not box, gray, box
+
+
+def read_dragon(recognize, box, *, crop):
+    """A missing or unconvincing crop gets the normal full-frame read."""
+    profile = get_profile("genshin")
+    if crop:
+        region = cryo_dragon.text_region(box)
+        blocks = recognize(region)
+        line = profile.classify_cryo_dragon(blocks or [], box)
+        if line:
+            return blocks, region, line
+    blocks = recognize(None)
+    return blocks, None, profile.classify_cryo_dragon(blocks or [], box)
 
 
 def dialogue_region(profile, blocks, jpeg, combat):
@@ -56,8 +100,9 @@ def dialogue_region(profile, blocks, jpeg, combat):
 
 class ScanPlan:
     """Worker-private timing, region and pixel history for a single profile."""
-    def __init__(self, profile, combat, hud, gate):
+    def __init__(self, profile, combat, hud, gate, *, auto=False):
         self.profile = profile
+        self.watch_dragon = auto or profile.name == "genshin"
         self.combat = combat
         self.limit = 2 if hud else REFRESH_AFTER
         self.gate = ChangeGate(gate.enabled, gate.frac)
@@ -128,7 +173,8 @@ class AdaptiveOCR:
                         region_ms=round(median(self._region)) if self._region else None,
                         age_ms=round(median(self._age)) if self._age else None)
 
-    def start(self, path, ocr, profile, *, combat, hud, gate, regions, anchors, samples):
+    def start(self, path, ocr, profile, *, combat, hud, gate, regions, anchors, samples,
+              auto=False):
         if self.thread is not None:
             return
         self._stop.clear()
@@ -140,7 +186,7 @@ class AdaptiveOCR:
             self._voice_until = 0.
             self._slow = False
             self._late_reads = 0
-        plan = ScanPlan(profile, combat, hud, gate)
+        plan = ScanPlan(profile, combat, hud, gate, auto=auto)
         self.thread = threading.Thread(
             target=self._run, args=(path, ocr, plan, regions, anchors, samples),
             daemon=True, name="adaptive-ocr")
@@ -267,24 +313,15 @@ class AdaptiveOCR:
         confirm = self.confirm.is_set()
         if confirm:
             self.confirm.clear()
-        same = plan.gate.unchanged(jpeg, plan.boxes, force=due or confirm or plan.matches < 2)
-        gray = plan.gate.last_gray
+        same, gray, dragon_box = inspect_frame(
+            plan.gate, jpeg, plan.boxes, force=due or confirm or plan.matches < 2,
+            anchors=anchors, watch_dragon=plan.watch_dragon)
         if same and plan.previous:
             plan.deferred += 1
             self.skips += 1
             prev = plan.previous
             return Observation(prev.blocks, gray, jpeg, False, False, prev.hud,
                                started, time.monotonic(), seq)
-        if gray is None and anchors:
-            try:
-                gray = decode_half(jpeg)
-            except (OSError, ValueError):
-                gray = None
-        anchor = anchors(gray) if anchors and not due else None
-        region = (anchor or plan.region) if regions and not due else None
-        if region and not ocr.supports_regions():
-            region = None
-
         path.write_bytes(jpeg)
 
         def recognize(roi):
@@ -298,19 +335,32 @@ class AdaptiveOCR:
                     self.crops += int(bool(roi))
             return result
 
-        blocks = recognize(region)
-        layout = dialogue_region(plan.profile, blocks, jpeg, plan.combat)
-        if region and not anchor and not self._stop.is_set():
-            # A changed layout, partial menu or missing plate invalidates a
-            # speculative crop. Only expose the whole frame in that case.
-            if (layout[0] is not region or
-                    (plan.had_hp and not plan.profile.combat_hud(blocks))):
+        dragon = None
+        if dragon_box:
+            blocks, region, dragon = read_dragon(
+                recognize, dragon_box, crop=regions and not due and ocr.supports_regions())
+            # The next box may be anywhere. Burst on new words without
+            # carrying the current position into the next scan.
+            key = (dragon["speaker"], dragon["dialogue"]) if dragon else None
+            layout = None, key, None
+        else:
+            anchor = anchors(gray) if anchors and not due else None
+            region = (anchor or plan.region) if regions and not due else None
+            if region and not ocr.supports_regions():
                 region = None
-                blocks = recognize(None)
-                layout = dialogue_region(plan.profile, blocks, jpeg, plan.combat)
+            blocks = recognize(region)
+            layout = dialogue_region(plan.profile, blocks, jpeg, plan.combat)
+            if region and not anchor and not self._stop.is_set():
+                # A changed layout, partial menu or missing plate invalidates a
+                # speculative crop. Only expose the whole frame in that case.
+                if (layout[0] is not region or
+                        (plan.had_hp and not plan.profile.combat_hud(blocks))):
+                    region = None
+                    blocks = recognize(None)
+                    layout = dialogue_region(plan.profile, blocks, jpeg, plan.combat)
         full = region is None
         plan.observe(blocks, layout, full, time.monotonic())
         hud = plan.combat and plan.had_hp
         plan.previous = Observation(blocks, gray, jpeg, True, full, hud,
-                                    started, time.monotonic(), seq)
+                                    started, time.monotonic(), seq, dragon)
         return plan.previous

@@ -7,6 +7,22 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+### Added
+
+- **The Cryo Dragon gets a voice in Genshin world quests.** The blue box
+  has no nameplate and can disappear on its own. In the six-second
+  recording, Continue let the narrator read the line at the bottom.
+  The reader now finds the glowing borders and blue fill anywhere on
+  screen, casts **Cryo Dragon** and lets each confirmed line finish in
+  order. The original clip and three copies with Continue removed and
+  the box placed at the top, middle and bottom each played once in replay.
+  A fourth copy stayed up for only 0.85 seconds. RapidOCR confirmed the
+  line in 132 ms and Kokoro's audio reached the simulated player after
+  the box had gone.
+  Reading just inside the borders also kept the final exclamation mark
+  in all 148 test frames on both Apple Vision and RapidOCR. Vision had
+  read it as a period 21 times on the full frames.
+
 ### Fixed
 
 - **Novokitezhgrad keeps its middle syllables.** In “Back to Novokitezhgrad
