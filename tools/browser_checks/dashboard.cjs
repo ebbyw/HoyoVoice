@@ -1,0 +1,147 @@
+// Use Flask's own templates and response shapes, with no server or capture devices.
+const assert = require('node:assert/strict');
+const {execFileSync} = require('node:child_process');
+const {resolve} = require('node:path');
+const playwright = require('playwright');
+const root = resolve(__dirname, '../..');
+const py = process.env.PYTHON || resolve(root, process.platform === 'win32' ?
+  '.venv/Scripts/python.exe' : '.venv/bin/python');
+const routes = JSON.parse(execFileSync(py, [resolve(__dirname, 'fixture.py')]));
+const state = routes['/api/state'];
+const origin = 'https://fixture.test';
+const errors = [], posts = [];
+let disconnected = false, saveError = false;
+
+async function fixture(route) {
+  const req = route.request(), url = new URL(req.url());
+  if (url.protocol === 'file:') return route.continue();
+  assert.equal(url.origin, origin);
+  const path = url.pathname;
+  if (disconnected) return route.abort();
+  if (req.method() === 'POST') {
+    const body = req.postDataJSON();
+    posts.push({path,body});
+    if (path === '/api/accessibility') {
+      if (saveError) return route.fulfill({status:500,json:{error:'Settings unchanged.'}});
+      state.accessibility = body.values;
+      return route.fulfill({json:body.values});
+    }
+    return route.fulfill({json:{ok:true}});
+  }
+  if (path === '/live.jpg' || path.startsWith('/shots/')) return route.fulfill({status:404});
+  const body = routes[path];
+  assert.ok(body, 'Unexpected request for ' + path);
+  return route.fulfill(typeof body === 'string' ? {contentType:'text/html; charset=utf-8',body} : {json:body});
+}
+
+async function audit(p, label) {
+  await p.addScriptTag({path:require.resolve('axe-core/axe.min.js')});
+  const failures = await p.evaluate(async () => (await axe.run()).violations.map(v =>
+    [v.id, v.nodes.map(n => n.target.join(', '))]));
+  assert.deepEqual(failures, [], label);
+  for (const width of [640, 320]) {
+    await p.setViewportSize({width, height:720});
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), width, label);
+  }
+  await p.setViewportSize({width:1280,height:900});
+  console.log('ok   ', label, 'axe and reflow');
+}
+
+async function run(browser) {
+  const p = await browser.newPage();
+  p.setDefaultTimeout(5000);
+  p.on('pageerror', error => errors.push(error.message));
+  await p.route('**/*', fixture);
+  const key = k => p.keyboard.press(k);
+  const active = selector => p.locator(selector).evaluate(el => el === document.activeElement);
+  const tab = process.platform === 'darwin' && browser.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
+  const navigate = async path => {
+    await p.goto(origin + path);
+    if (path === '/') await p.waitForSelector('#casting select');
+    if (path === '/accessibility') await p.waitForSelector('#preferences');
+  };
+  await navigate('/');
+  await audit(p, 'Dashboard');
+  await key(tab);
+  await key('Enter');
+  assert.ok(await active('#vidDev'));
+  await navigate('/');
+  await key(tab);
+  await key(tab);
+  await key('Enter');
+  assert.ok(await active('#sayText'));
+  await p.getByRole('button', {name:'Speak',exact:true}).click();
+  assert.ok(await active('#sayText'));
+  assert.equal(posts.length, 0);
+  assert.equal(await p.getByRole('checkbox', {name:'Muted for Mira'}).count(), 1);
+  assert.equal(await p.getByRole('combobox', {name:'Voice for Finn'}).count(), 1);
+  assert.equal(await p.getByRole('link', {name:/Open live/}).count(), 0);
+  const replay = '#log button', del = '[data-ch="Mira"][data-role="del"]';
+  for (const [selector, change] of [
+    ['#recordings a', () => state.recordings[0].mb++],
+    [replay, () => state.events[0].text = 'A second observation.'],
+    [del, () => state.characters.Ann = {voice:'af_bella'}],
+  ]) {
+    await p.locator(selector).focus();
+    change();
+    await p.waitForTimeout(1300);
+    assert.ok(await active(selector), 'focus lost on ' + selector);
+  }
+  await key(tab);
+  await p.waitForSelector('[aria-label="Voice for Ann"]');
+  await p.locator('#toggleLog').click();
+  assert.equal(await p.locator('#toggleLog').getAttribute('aria-expanded'), 'false');
+  await p.locator('#toggleLog').click();
+  state.observing = true;
+  state.dialogue_engine = 'qwen';
+  state.qwen_realtime = true;
+  state.can_switch_engine = true;
+  await p.waitForSelector('#previewLink');
+  await audit(p, 'Live dashboard with Qwen');
+  await navigate('/accessibility');
+  await audit(p, 'Accessibility');
+  const setting = name => p.locator('input[name="'+name+'"]');
+  for (const name of ['enabled','repeat','stop','shortcuts','shortcut_repeat','status']) {
+    await setting(name).focus();
+    await key('Space');
+  }
+  await p.waitForTimeout(1300);
+  assert.ok(await setting('status').isChecked());
+  const save = p.getByRole('button',{name:'Save settings'});
+  saveError = true;
+  await save.focus();
+  await key('Enter');
+  await p.getByText(/Could not save/).waitFor();
+  assert.ok(await active('button[type=submit]'));
+  assert.ok(await p.locator('#repeat').isHidden());
+  saveError = false;
+  await key('Enter');
+  await p.getByText('Settings saved.').waitFor();
+  assert.ok(await active('button[type=submit]'));
+  await p.locator('#jump').focus();
+  await key('Enter');
+  assert.ok(await active('#repeat'));
+  await key('Alt+Shift+r');
+  await p.waitForTimeout(200);
+  assert.deepEqual(posts.at(-1).body,{action:'repeat',shortcut:true});
+  await p.locator('#stop').focus();
+  await key('Space');
+  await p.getByText('Speech stopped.').waitFor();
+  state.accessibility.enabled = false;
+  await p.locator('#stop').waitFor({state:'hidden'});
+  assert.ok(await setting('enabled').evaluate(el => el === document.activeElement));
+  const count = posts.length;
+  await key('Alt+Shift+r');
+  disconnected = true;
+  await p.locator('#connection').getByText(/Disconnected/).waitFor();
+  disconnected = false;
+  await p.locator('#connection').waitFor({state:'hidden'});
+  assert.equal(posts.length, count);
+  assert.deepEqual(errors, []);
+  console.log('ok    keyboard, focus across polls, failed save, stale tabs and reconnect');
+}
+
+(async () => {
+  const browser = await playwright[process.env.BROWSER || 'chromium'].launch({executablePath:process.env.BROWSER_PATH});
+  try { await run(browser); } finally { await browser.close(); }
+})();

@@ -122,23 +122,50 @@ VOICE_CATALOG = [
 ]  # af_nicole omitted: broken in the packaged model
 
 STYLE = """
-body{font:14px -apple-system,sans-serif;background:#14151a;color:#e8e8ec;margin:0;padding:16px}
+*{box-sizing:border-box}
+body{font:14px/1.45 system-ui,sans-serif;background:#14151a;color:#e8e8ec;margin:0;padding:16px}
 :focus-visible{outline:3px solid #ffd479;outline-offset:2px}
 label.muted{color:#b5b8c4}
 .skip{position:absolute;left:-9999px}
 .skip:focus{left:12px;top:8px;background:#14151a;color:white;padding:12px;z-index:20}
 h1{font-size:18px;margin:0 0 12px}h2{font-size:14px;color:#9aa;margin:18px 0 6px}
-h1 a{color:#8ab4f8;font-size:13px;font-weight:normal;text-decoration:none;margin-left:8px}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.toolbar h1{margin:0 6px 0 0}
+a{color:#9ec6ff}
+select,input,textarea,button,.btn{max-width:100%;min-height:34px;vertical-align:middle}
+input[type=checkbox]{min-height:0;width:18px;height:18px;accent-color:#afceff}
+button,.btn{min-width:34px}
+select:focus-visible,button:focus-visible,input:focus-visible,a:focus-visible{outline-offset:1px}
+[hidden]{display:none!important}
+table select{max-width:16rem}
+.tableScroll{overflow:auto}
+.tableScroll:focus-within{scroll-padding:6px}
+#recordings a{overflow-wrap:anywhere;max-width:100%}
+#recordings:empty{display:none}
+#casting,#log{min-width:32rem}
+#log td{overflow-wrap:anywhere}
+#log .shot{display:inline-block;padding:5px}
+#log button{margin:2px}
+#casting td:first-child{overflow-wrap:anywhere}
+#engineButtons{flex-wrap:wrap;max-width:100%}
+@media (max-width:640px){
+  body{padding:10px}
+  button,a.btn,select{min-height:44px;margin-block:3px}
+  .toolbar a.btn{display:inline-flex;align-items:center}
+  #castDialog footer{flex-wrap:wrap}
+  #engineButtons button{padding:5px 8px}
+}
+@media (forced-colors:active){:focus-visible{outline-color:Highlight}}
 table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;text-align:left;border-bottom:1px solid #26272e;vertical-align:top}
-.act-spoken{color:#7ec97e}.act-skip{color:#888}.act-yield{color:#d9a441}.act-always{color:#888}
+.act-spoken{color:#7ec97e}.act-skip{color:#a2a8b4}.act-yield{color:#d9a441}.act-always{color:#a2a8b4}
 .act-choice{color:#8ab4f8}
-select,input,textarea,button{background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px}
+select,input,textarea,button{background:#1e2027;color:#e8e8ec;border:1px solid #7d8494;border-radius:6px;padding:4px 8px}
 button{cursor:pointer}button:hover{border-color:#7ec97e}
-a.btn{display:inline-block;background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
+a.btn{display:inline-block;background:#1e2027;color:#e8e8ec;border:1px solid #7d8494;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
 a.btn:hover{border-color:#7ec97e}
 .pill{display:inline-block;background:#1e2027;border-radius:10px;padding:2px 10px;margin:2px 6px 2px 0;font-size:12px}
-#log.hidden{display:none}.muted{color:#778}.voice{color:#8ab4f8}
-.live{color:#7ec97e}.paused{color:#e0605e}
+.muted{color:#b5b8c4}.voice{color:#8ab4f8}
+.live{color:#7ec97e}.paused{color:#ff9d97}
 #enginePanel{background:#1b1e26;border:1px solid #383e4c;border-radius:10px;padding:12px 14px;margin:0 0 15px}
 #sayText{font:inherit;vertical-align:middle;resize:vertical;width:min(29em,92%)}
 #enginePanel h2{margin:0;color:#f1f3f9;font-size:15px}
@@ -159,9 +186,9 @@ a.btn:hover{border-color:#7ec97e}
 #combineSentences,#qwenRealtime,#qwenPredict,#qwenCombat,#adaptiveOCR{width:17px;height:17px;accent-color:#afceff;margin:0}
 #sentenceHelp,#realtimeHelp,#predictHelp,#combatHelp,#scanHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
-.cols>div:first-child{flex:1;min-width:260px}
-.cols>div:last-child{flex:0 1 480px;min-width:300px}
-.castwrap{max-height:280px;overflow-y:auto;border:1px solid #26272e;border-radius:8px}
+.cols>div:first-child{flex:1;min-width:min(100%,340px);max-width:100%}
+.cols>div:last-child{flex:0 1 480px;min-width:0;max-width:100%}
+.castwrap{max-height:280px;overflow:auto;border:1px solid #26272e;border-radius:8px}
 .castwrap table{margin:0}
 #castDialog{background:#14151a;color:inherit;border:1px solid #454854;border-radius:12px;width:min(720px,85vw)}
 #castDialog::backdrop{background:#000a}
@@ -175,19 +202,25 @@ a.btn:hover{border-color:#7ec97e}
 #recordings .pill{display:block;margin:2px 0;width:fit-content}
 .shot{position:relative;text-decoration:none}
 .shot img{display:none;position:absolute;right:0;bottom:22px;width:340px;border:1px solid #444;border-radius:6px;z-index:10}
-.shot:hover img{display:block}
+.shot:not(.dismissed):is(:hover,:focus-visible) img{display:block;max-width:70vw;pointer-events:none}
+@media(min-width:560px){.tableScroll:has(#log){overflow:visible}}
 """
 
 PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HoyoVoice</title><style>__STYLE__</style></head><body>
+<main>
 <a class="skip" href="#vidDev">Skip to capture devices</a>
 <a class="skip" href="#sayText">Skip to Test TTS</a>
-<h1>HoyoVoice <span class="muted" style="font-size:12px;font-weight:normal">v__VERSION__</span>
-<button id="observeBtn" onclick="toggleObserve()">Pause</button>
-<button id="recordBtn" onclick="toggleRecord()">⏺ Record</button>
-<button onclick="post('/api/screenshot',{})" title="Save the current frame (full size, with its OCR blocks as .json) to the recordings folder">📷 Screenshot</button>
-<a class="btn" href="/accessibility">Accessibility</a></h1>
+<div class="toolbar">
+<h1>HoyoVoice <span class="muted" style="font-size:12px;font-weight:normal">v__VERSION__</span></h1>
+<button id="observeBtn" disabled onclick="toggleObserve()">Checking reader…</button>
+<button id="recordBtn" disabled onclick="toggleRecord()">Record</button>
+<button onclick="requestControl('/api/screenshot',{})" title="Save the current frame (full size, with its OCR blocks as .json) to the recordings folder"><span aria-hidden="true">📷</span> Screenshot</button>
+<a class="btn" href="/accessibility">Accessibility</a>
+<a class="btn" href="/preview/">Try accessibility preview</a>
+</div>
+<div id="commandError" role="alert" class="paused"></div>
 <div id="readerAnnouncement" aria-live="polite" aria-atomic="true" style="position:absolute;clip-path:inset(50%)"></div>
 
 <div class="cols">
@@ -229,19 +262,21 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       </div>
     </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
-    <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
+    <h2 id="castHeading">Casting</h2>
+    <p class="muted">Muted skips this character. Always reads every line, even during game speech.</p>
+    <a class="skip" href="#sayText">Skip casting</a>
     <div style="margin-bottom:6px">
-      <input id="castSearch" placeholder="search cast… (fuzzy: 'zhl' finds Zhongli)" size="28" autocomplete="off" oninput="filterCast()">
-      <span id="castCount" class="muted"></span>
+      <input id="castSearch" aria-label="Search cast" placeholder="search cast… (fuzzy: 'zhl' finds Zhongli)" size="28" autocomplete="off" oninput="filterCast()">
+      <span id="castCount" class="muted" role="status"></span>
     </div>
-    <div class="castwrap">
-    <table id="casting"><thead><tr><th>character</th><th>voice</th><th id="qwenCol" hidden title="The Qwen voice for dialogue. It belongs to the Kokoro voice, so it applies to every character cast to that voice. Kokoro keeps the voice on Kokoro.">Qwen voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="castwrap tableScroll" role="region" tabindex="0" aria-labelledby="castHeading">
+    <table id="casting" aria-labelledby="castHeading"><thead><tr><th>character</th><th>voice</th><th id="qwenCol" hidden title="The Qwen voice for dialogue. It belongs to the Kokoro voice, so it applies to every character cast to that voice. Kokoro keeps the voice on Kokoro.">Qwen voice</th><th>muted</th><th>always</th><th>remove</th></tr></thead><tbody></tbody></table>
     </div>
     <div style="margin-top:8px">
-      <span class="muted">Add cast</span>
+      <label class="muted" for="newChar">Add cast</label>
       <input id="newChar" placeholder="exact nameplate name…" size="16" autocomplete="off">
-      <select id="newVoice"></select>
-      <button onclick="addChar()">Add</button>
+      <select id="newVoice" aria-label="Voice for new character"></select>
+      <button onclick="addChar()">Add character</button>
     </div>
     <div style="margin-top:8px">
       <a class="pill" href="/api/cast/export" download>⤓ Export cast</a>
@@ -252,7 +287,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <button id="castImport" onclick="document.getElementById('castFile').click()">Import cast…</button>
       <dialog id="castDialog" aria-labelledby="castTitle">
         <form method="dialog">
-          <h1 id="castTitle">Resolve cast conflicts</h1>
+          <h2 id="castTitle">Resolve cast conflicts</h2>
           <p id="castPrompt"></p>
           <div style="max-height:55vh;overflow:auto">
             <table style="table-layout:fixed"><thead><tr><th>Entry</th><th>Keep local</th><th>Use file</th></tr></thead>
@@ -268,10 +303,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <div id="castResult" class="muted" role="status"></div>
     </div>
     <div style="margin-top:8px">
-      <label class="muted" for="sayText">Test TTS</label>
+      <h2><label for="sayText">Test TTS</label></h2>
       <textarea id="sayText" rows="2" placeholder="Paste one speaker’s dialogue, including line breaks…" autocomplete="off"></textarea>
       <select id="sayVoice" aria-label="Test voice"></select>
       <button onclick="say()">Speak</button>
+      <div role="status" id="sayResult"></div>
       <div id="qwenStatus" class="voice" hidden></div>
     </div>
     <div style="margin-top:8px">
@@ -280,33 +316,45 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
   </div>
   <div>
     <div style="margin-bottom:6px">
-      <label class="muted" for="vidDev">video</label> <select id="vidDev"></select>
-      <label class="muted" for="audDev">audio</label> <select id="audDev"></select>
-      <label class="muted" for="outDev" title="Where HoyoVoice speaks. Leave on System default to follow Windows.">speaks to</label>
+      <h2 style="margin-top:0">Capture devices</h2>
+      <label class="muted" for="vidDev">Video</label> <select id="vidDev"></select>
+      <label class="muted" for="audDev">Audio input</label> <select id="audDev"></select>
+      <label class="muted" for="outDev" title="Where HoyoVoice speaks. Leave on System default to follow Windows.">Speaks to</label>
       <select id="outDev"></select>
       <button onclick="applyDev()">Apply</button>
     </div>
     <div style="margin-bottom:6px">
-      <label class="muted" for="gameSel">game</label> <select id="gameSel" onchange="setGame()"></select>
+      <label class="muted" for="gameSel">Game</label> <select id="gameSel" onchange="setGame()"></select>
       <span class="muted" id="gameActive"></span>
     </div>
-    <a href="/live.jpg" target="_blank"><img id="preview" alt="Open live capture in a new tab" style="width:100%;border-radius:8px;border:1px solid #26272e"></a>
-    <div id="previewOff" style="display:none;width:100%;aspect-ratio:16/9;border-radius:8px;border:1px solid #26272e;background:#0c0d10;color:#e0605e;align-items:center;justify-content:center;font-size:15px">reader paused · capture active</div>
-    <div style="margin-top:6px"><span class="muted">recordings + screenshots save to</span>
-      <input id="recDir" size="24" autocomplete="off"><button id="recSet" onclick="setRecDir()">Set</button></div>
-    <div id="recordings" class="muted" style="margin-top:6px">none yet</div>
+    <a id="previewLink" hidden href="/live.jpg" target="_blank"><img id="preview" alt="Open live capture in a new tab" style="width:100%;border-radius:8px;border:1px solid #26272e"></a>
+    <div id="previewOff" style="display:none;width:100%;aspect-ratio:16/9;border-radius:8px;border:1px solid #26272e;background:#0c0d10;color:#ff9d97;align-items:center;justify-content:center;font-size:15px">reader paused · capture active</div>
+    <h2 id="recordingHeading">Recordings and screenshots</h2>
+    <div style="margin-top:6px"><label class="muted" for="recDir">Save to</label>
+      <input id="recDir" size="24" autocomplete="off"><button id="recSet" onclick="setRecDir()">Set folder</button></div>
+    <div id="recordings" role="region" tabindex="0" aria-labelledby="recordingHeading" class="muted" style="margin-top:6px">none yet</div>
   </div>
 </div>
 
-<h2>Log <button id="toggleLog" onclick="toggleLog()">Hide</button>
-<button onclick="post('/api/clearlog',{})" title="Empty the log and forget the recent-lines window, so replayed content is read again instead of being skipped as a repeat">Clear</button>
-<a class="btn" href="/log.txt" download title="Download this session's decisions + console log as a text file">⤓ Download log</a></h2>
-<table id="log"><thead><tr><th>time</th><th>speaker</th><th>line</th><th>voice</th><th>action</th><th></th></tr></thead><tbody></tbody></table>
+<div class="toolbar"><h2 id="logHeading">Log</h2>
+<button id="toggleLog" aria-expanded="true" aria-controls="logRegion" onclick="toggleLog()">Hide log</button>
+<button onclick="requestControl('/api/clearlog',{})" title="Empty the log and forget the recent-lines window, so replayed content is read again instead of being skipped as a repeat">Clear log</button>
+<a class="btn" href="/log.txt" download title="Download this session's decisions + console log as a text file">⤓ Download log</a></div>
+<div id="logRegion" class="tableScroll" tabindex="0" role="region" aria-labelledby="logHeading">
+<table id="log" aria-labelledby="logHeading"><thead><tr><th>time</th><th>speaker</th><th>line</th><th>voice</th><th>action</th><th>controls</th></tr></thead><tbody></tbody></table>
+</div></main>
 
 <script>
-let hidden=false, observing=true, recOn=false, lastCastFp='';
+let hidden=false, observing=false, recOn=false, lastCastFp='', lastFiles=null;
 let lastVoicesFp='', lastLogFp='';
-function toggleRecord(){post('/api/record',{on:!recOn});}
+async function requestControl(url,body){
+  const error=document.getElementById('commandError');
+  error.textContent='';
+  try{
+    if(!(await post(url,body)).ok) throw Error();
+  }catch{error.textContent='Could not send the command. Check the reader and try again.';}
+}
+function toggleRecord(){requestControl('/api/record',{on:!recOn});}
 async function setRecDir(){
   const r=await post('/api/recdir',{dir:document.getElementById('recDir').value});
   if(!r.ok) alert((await r.json()).error||'Could not change folder.');
@@ -348,9 +396,8 @@ async function loadDevices(){
 }
 loadDevices();
 setInterval(()=>{if(observing)document.getElementById('preview').src='/live.jpg?'+Date.now();},600);
-function interacting(id){const el=document.getElementById(id);
-  const a=document.activeElement;   // block only for open controls, not mere hover
-  return a&&el.contains(a)&&(a.tagName==='SELECT'||a.tagName==='INPUT');}
+// A poll must not remove a focused button, link or picker from under Tab.
+function interacting(id){return document.getElementById(id).contains(document.activeElement);}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
 let switching=false, engineVersion=0;
 function showEngine(s){
@@ -442,11 +489,22 @@ async function updateEngine(url,body){
     refreshDashboard();
   }
 }
-function toggleObserve(){post('/api/observe',{on:!observing});}
-function toggleLog(){hidden=!hidden;document.getElementById('log').classList.toggle('hidden',hidden);
-  document.getElementById('toggleLog').textContent=hidden?'Show':'Hide';}
-function say(){post('/api/say',{text:document.getElementById('sayText').value,
-  voice:document.getElementById('sayVoice').value});}
+function toggleObserve(){requestControl('/api/observe',{on:!observing});}
+function toggleLog(){hidden=!hidden;document.getElementById('logRegion').hidden=hidden;
+  const button=document.getElementById('toggleLog');
+  button.textContent=hidden?'Show log':'Hide log';
+  button.setAttribute('aria-expanded',String(!hidden));}
+async function say(){
+  const field=document.getElementById('sayText'), status=document.getElementById('sayResult');
+  if(!field.value.trim()){status.textContent='Enter some text to speak.';field.focus();return;}
+  const voice=document.getElementById('sayVoice').value;
+  if(!voice){status.textContent='Waiting for voices. Try again in a moment.';return;}
+  status.textContent='Sending test…';
+  try{
+    const response=await post('/api/say',{text:field.value,voice});
+    status.textContent=response.ok?'Test requested.':'Could not request speech. Check the reader.';
+  }catch{status.textContent='Reader disconnected. Start HoyoVoice and try again.';}
+}
 function resolveCast(rows,changed){
   const dialog=document.getElementById('castDialog'), body=document.getElementById('castChoices');
   const apply=dialog.querySelector('[value=apply]'), choices=Array(rows.length).fill(null);
@@ -471,6 +529,7 @@ function resolveCast(rows,changed){
         if(entry.voice)text.push(entry.speed+'×',entry.auto?'auto':'manual');
         text.push(entry.flag==='always_read'?'always':entry.flag==='always_voiced'?'muted':'normal');
       }
+      radio.setAttribute('aria-label',(j?'Use file for ':'Keep local for ')+title.textContent+', '+text.join(', '));
       radio.onchange=()=>{choices[i]=j?'file':'local';update();};
       label.append(radio,' '+text.join(' · '));
       tr.insertCell().append(label);
@@ -509,14 +568,14 @@ async function importCast(input){
       body=JSON.stringify({cast:JSON.parse(await file.text()),review:{token:result.token,choices}});
     }
   }catch(e){status.textContent='Could not confirm import. Check the dashboard connection and cast.';}
-  finally{button.disabled=false;}
+  finally{button.disabled=false;if(document.activeElement===document.body)button.focus();}
 }
 function addChar(){const n=document.getElementById('newChar').value.trim();
   if(!n) return;
   post('/api/assign',{character:n,voice:document.getElementById('newVoice').value});
   document.getElementById('newChar').value='';
   lastCastFp='';}
-function replay(id){post('/api/replay',{id:id});}
+function replay(id){requestControl('/api/replay',{id:id});}
 // fuzzy match: substring anywhere, or query chars appearing in order
 // ("zhl" finds Zhongli). Case-insensitive.
 function fuzzy(q,s){
@@ -535,6 +594,12 @@ function filterCast(){
   document.getElementById('castCount').textContent=
     q?(shown+' of '+total+(shown?'':' — no match')):'';}
 function esc(s){const d=document.createElement('div');d.textContent=s??'';return d.innerHTML.replace(/"/g,'&quot;');}
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape') document.querySelectorAll('.shot:hover,.shot:focus').forEach(a=>a.classList.add('dismissed'));
+});
+for(const event of ['focusin','mouseover']) document.addEventListener(event,e=>{
+  e.target.closest('.shot')?.classList.remove('dismissed');
+});
 document.addEventListener('change',e=>{
   const t=e.target;
   if(t.dataset.role==='cast'&&t.value)
@@ -561,7 +626,7 @@ document.addEventListener('change',e=>{
 });
 document.addEventListener('click',e=>{
   if(e.target.dataset.role==='del'){
-    e.target.blur();
+    document.getElementById('castSearch').focus();
     lastCastFp='';   // force re-render on next poll
     post('/api/delete',{character:decodeURIComponent(e.target.dataset.ch)});
   }
@@ -584,9 +649,12 @@ async function tick(){
     const announcement=document.getElementById('readerAnnouncement');
     const statusText=s.accessibility?.enabled && s.accessibility.status?s.reader_status:'';
     if(announcement.textContent!==statusText) announcement.textContent=statusText;
-    document.getElementById('preview').style.display=observing?'':'none';
+    const link=document.getElementById('previewLink');
+    if(!observing&&interacting('previewLink')) document.getElementById('observeBtn').focus();
+    link.hidden=!observing;
     document.getElementById('previewOff').style.display=observing?'none':'flex';
     const observeButton=document.getElementById('observeBtn');
+    observeButton.disabled=false;
     const label=observing?'Pause':'Resume';
     if(observeButton.textContent!==label) observeButton.textContent=label;
     const st=document.getElementById('status');
@@ -602,7 +670,8 @@ async function tick(){
     recOn=s.recording;
     const rb=document.getElementById('recordBtn');
     rb.disabled=s.finalizing;
-    rb.textContent=s.finalizing?'Finishing recording…':recOn?'⏹ Stop recording':'⏺ Record';
+    const recLabel=s.finalizing?'Finishing recording…':recOn?'Stop recording':'Record';
+    if(rb.textContent!==recLabel) rb.textContent=recLabel;
     rb.style.borderColor=recOn?'#e0605e':'';
     const rd=document.getElementById('recDir');
     if(document.activeElement!==rd) rd.value=s.rec_dir;
@@ -610,9 +679,13 @@ async function tick(){
     const setDir=document.getElementById('recSet');
     setDir.disabled=rd.readOnly;
     setDir.title=rd.readOnly?'Change folders on the HoyoVoice computer':'';
-    document.getElementById('recordings').innerHTML=
-      s.recordings.length?s.recordings.map(r=>'<a class="pill" href="/recordings/'+
-      encodeURIComponent(r.name)+'" download>'+esc(r.name)+' ('+r.mb+' MB)</a>').join(''):'none yet';
+    const files=JSON.stringify(s.recordings);
+    if(files!==lastFiles&&!interacting('recordings')){
+      lastFiles=files;
+      document.getElementById('recordings').innerHTML=
+        s.recordings.length?s.recordings.map(r=>'<a class="pill" href="/recordings/'+
+        encodeURIComponent(r.name)+'" download>'+esc(r.name)+' ('+r.mb+' MB)</a>').join(''):'none yet';
+    }
     const m=s.metrics;
     document.getElementById('metrics').innerHTML=
       ['vad '+m.vad,'spoken '+m.spoken,'skipped(voiced) '+m.skipped_voiced,'yielded '+m.yielded,
@@ -633,12 +706,12 @@ async function tick(){
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
     const qwenOn=s.dialogue_engine==='qwen'||s.dialogue_engine==='loading';
     document.getElementById('qwenCol').hidden=!qwenOn;
-    const qwenPick=voice=>{
+    const qwenPick=(voice,name)=>{
       if(!qwenOn) return '';
       if(!voice) return '<td></td>';
       const cur=s.qwen_overrides[voice]||'';
       const o=(v,label)=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(label)+'</option>';
-      return '<td><select data-role="qwen" data-voice="'+esc(voice)+'" aria-label="Qwen voice for '+esc(voice)+'">'+
+      return '<td><select data-role="qwen" data-voice="'+esc(voice)+'" aria-label="Qwen voice for '+esc(name)+', shared by '+esc(voice)+'">'+
         o('','Auto: '+(s.qwen_auto[voice]===voice?'its own voice':s.qwen_auto[voice]||'Kokoro'))+
         s.qwen_presets.map(x=>o(x,x)).join('')+
         (cur&&cur!=='kokoro'&&!s.qwen_presets.includes(cur)?o(cur,cur):'')+
@@ -647,17 +720,17 @@ async function tick(){
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
         always=s.always_read.includes(ch);
       return '<tr data-ch="'+enc+'"><td>'+esc(ch)+(assigned?(auto?' <span class="muted">(auto)</span>':''):' <span class="muted">(unassigned)</span>')+'</td>'+
-        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+qwenPick(voice)+
-        '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
-        '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
-        '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
+        '<td><select aria-label="Voice for '+esc(ch)+'" data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+qwenPick(voice,ch)+
+        '<td><input type="checkbox" aria-label="Muted for '+esc(ch)+'" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
+        '<td><input type="checkbox" aria-label="Always read '+esc(ch)+'" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
+        '<td><button aria-label="Remove '+esc(ch)+' from cast" data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
     // Defaults count as used during the first pass through each pool.
     const slotTitle={narrator:'narration, lore cards, loading tips and any line with no speaker',
       female:'reserved until the pool runs out of unused voices',
       male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
-      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+qwenPick(voice)+
+      '<td><select aria-label="Default '+slot+' voice" data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+qwenPick(voice,slot)+
       '<td></td><td></td><td></td></tr>';
     const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices,s.qwen_overrides,qwenOn]);
     if(castFp!==lastCastFp&&!interacting('casting')){
@@ -676,7 +749,10 @@ async function tick(){
     for(const id of ['sayVoice','newVoice']){
       const el=document.getElementById(id);
       // rebuilt when a voice is installed or removed; the current pick survives
-      if(!el.options.length||voicesFp!==lastVoicesFp) el.innerHTML=opts(el.value||'af_heart');
+      if(!el.options.length||(voicesFp!==el.dataset.voices&&el!==document.activeElement)){
+        el.innerHTML=opts(el.value||'af_heart');
+        el.dataset.voices=voicesFp;
+      }
     }
     if(voicesFp!==lastVoicesFp){lastVoicesFp=voicesFp; lastCastFp='';}
     // Rebuilt only when the log actually changed, and held while a
@@ -690,19 +766,20 @@ async function tick(){
     const sel=window.getSelection();
     const selInLog=sel&&!sel.isCollapsed&&document.getElementById('log').contains(sel.anchorNode);
     const logFp=JSON.stringify(s.events);
-    if(logFp!==lastLogFp&&!document.querySelector('#log .shot:hover')&&!selInLog){
+    if(logFp!==lastLogFp&&!interacting('log')&&!document.querySelector('#log .shot:hover')&&!selInLog){
       lastLogFp=logFp;
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
       '<td class="voice">'+esc(e.actor?e.actor+' (qw)'+(e.mixed?' → '+e.voice+' (ko)':''):e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
       '<td class="act-'+e.cls+'">'+esc(e.action)+(e.sentence_mode?' · '+esc(e.sentence_mode):'')+'</td>'+
-      '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
-      (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
+      '<td>'+(e.shot?'<a class="shot" aria-label="Open screenshot at '+esc(e.t)+' in a new tab" href="/shots/'+e.id+'.jpg" target="_blank">📷<img alt="" loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
+      (e.can_replay?'<button aria-label="Replay '+esc(e.speaker||'line')+' at '+esc(e.t)+'" onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
   }catch(err){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
-    document.getElementById('engineInfo').textContent='Waiting for the reader…';
+    const info=document.getElementById('engineInfo');
+    if(info.textContent!=='Waiting for the reader…') info.textContent='Waiting for the reader…';
     document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=document.getElementById('adaptiveOCR').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }

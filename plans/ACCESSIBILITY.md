@@ -118,3 +118,73 @@ evaluation with fluent testers. If supported, expose an explicit language
 choice in Accessibility and retain English by default. Keep combat tracking,
 pathfinding, directional guidance and gameplay automation outside this plan.
 Visible text alone cannot establish a safe route or reliably locate enemies.
+
+## Keyboard and screen reader checks
+
+The offline preview and the live dashboard answer different questions.
+The first asks whether the words and controls make sense. The second asks
+whether a player can find and use those controls while the dashboard polls.
+Record the OS, browser, screen reader versions, commit and the first step
+that needed help. No game, account or desktop capture is needed.
+
+### Offline preview (about five minutes)
+
+1. Start NVDA before opening `preview/index.html` from an extracted copy.
+   The page should be quiet until you press a button. Use Tab to find
+   **Test sound**. On macOS with VoiceOver, Safari may require Option+Tab.
+2. Press Enter. Check that the narrator is audible and NVDA does not also
+   read the transcript. Find **Start story**, then **Next scene**. The
+   first voice should introduce Mira. The second should count three options.
+3. Stop partway through a choice. Repeat it. Use **Read screen**, then
+   **Repeat last line**. The numbered list should return. Find the
+   **Transcript** heading and check the order against what you heard.
+4. In **Preview settings**, turn off names and numbers. Replay the choices,
+   move back to Mira and compare. Enable automatic playback, replay and try
+   pausing between scenes. Check that Stop prevents the next scene.
+5. Listen for the new quest objective after the key description. Note any
+   confusing interruptions, missed prompts or words that need more space.
+   Reload and confirm that the preferences reset.
+
+### Live dashboard (about ten minutes, installed reader)
+
+1. With the reader paused, Tab to **Skip to capture devices** and press
+   Enter. Repeat with **Skip to Test TTS**. Test speech without typing
+   first, then enter a line and listen. Check that the paused preview
+   contributes no empty link to NVDA's elements list.
+2. Find **Accessibility**. Choose names, numbering, Repeat, Stop and reader
+   status. Save. Focus should stay on Save. Tab past Reset to **Go to
+   playback controls**. Press Enter. Repeat with no prior story should
+   explain why it cannot play. Stop should confirm once.
+3. Leave focus on each available recording link, replay button and cast
+   checkbox for several refreshes. Check that NVDA still names the same
+   control and its character or time. There should be no chatter from
+   uptime, the audio meter or an unchanged reader status. Check at 200%
+   browser zoom. Use Escape to dismiss a screenshot preview.
+4. Disable the master switch, save and re-enable. The individual choices
+   should survive. Restore the initial preferences when done. Stop the
+   reader and check for one disconnect announcement, then reconnect.
+
+### Reproducing the automated audit
+
+The plain Python tests need no browser. Optional browser checks use Node
+with `playwright` and `axe-core` available to Node, plus a Playwright browser.
+Run `node tools/browser_checks/dashboard.cjs` and
+`node tools/browser_checks/preview.cjs`. Set `BROWSER=webkit` to repeat in
+WebKit. `BROWSER_PATH` can select a compatible local browser executable.
+The dashboard test uses Flask's test client, a temporary configuration,
+fictional devices and intercepted requests. It does not connect to a live
+reader. The preview test plays local MP3s and accepts a second HTML file to
+check alongside the extracted folder.
+
+Use `python tools/build_preview.py --standalone preview-copy.html` to make
+a single offline copy outside the source folder. Use the project Python
+with `--check` to compare the included text to the current reader. Only use
+`--render` after editing the fictional inputs or intentionally updating
+the clips. It needs the local Kokoro model and ffmpeg.
+
+On 2026-12-28, axe found low contrast, missing field and select labels,
+empty table headers, an unnamed link and missing landmark coverage on the
+populated dashboard. Chromium and WebKit passed the revised fixture at
+desktop width and reflow checks at 640 and 320 CSS pixels. Automated checks
+cannot verify speech timing or independent use with NVDA. The physical
+Windows walkthrough above is still pending.

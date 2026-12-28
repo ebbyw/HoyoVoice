@@ -18,6 +18,19 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   and reading-order code, then renders with Kokoro. This keeps the exercise
   repeatable without opening a device or changing anyone’s cast.
 
+### Fixed
+
+- **Keep keyboard focus as the dashboard updates.** Even an unchanged list
+  of recordings replaced its links once a second. The dashboard now waits
+  while focus is inside the recordings, casting or log controls. Screen
+  readers get character names on the voice and mute controls and a speaker
+  and time on replay buttons. A paused preview no longer leaves an empty link.
+  In the two-character test dashboard, Chromium and WebKit reported seven
+  kinds of axe findings before these fixes and none afterward. Both kept
+  focus on a recording, a replay and a Remove button across updates. The
+  [NVDA walkthrough](plans/ACCESSIBILITY.md#keyboard-and-screen-reader-checks)
+  covers announcement timing that browser checks cannot measure.
+
 ## [0.17.0] - 2026-12-28
 
 ### Added

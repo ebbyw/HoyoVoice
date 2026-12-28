@@ -7,15 +7,15 @@ PAGE = """<!doctype html>
 <title>Accessibility · HoyoVoice</title>
 <style>
 :root{color-scheme:dark}
-body{margin:auto;max-width:42rem;padding:1rem;background:#14151a;color:#e8e8ec;font:1rem/1.5 system-ui,sans-serif}
+body{overflow-wrap:anywhere;margin:auto;max-width:42rem;padding:1rem;background:#14151a;color:#e8e8ec;font:1rem/1.5 system-ui,sans-serif}
 h1{font-size:1.6rem;margin:.5rem 0}h2{font-size:1.15rem;margin:0 0 .4rem}
 a{color:#9ec6ff}
 section{background:#1e2027;padding:1rem;border-radius:.7rem;margin:.8rem 0}
-label{display:block;padding:.4rem 0;font-weight:600;cursor:pointer}
+label{display:block;padding:.65rem 0;font-weight:600;cursor:pointer}
 input{margin:0 .6rem 0 0;vertical-align:middle;width:1.2rem;height:1.2rem;accent-color:#9ec6ff}
 p{margin:.3rem 0;color:#c0c4d0}
 label+p{margin:0 0 .35rem 1.8rem;font-size:.95rem}
-button{font:inherit;background:#252833;color:inherit;border:1px solid #828799;
+button{font:inherit;min-height:2.8rem;max-width:100%;background:#252833;color:inherit;border:1px solid #828799;
   border-radius:.4rem;cursor:pointer;padding:.45rem .85rem;margin:.25rem .3rem .25rem 0}
 button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 :focus-visible{outline:3px solid #ffd479;outline-offset:3px}
@@ -28,22 +28,24 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 The live reader keeps running separately.</p>
 <p id="loading" role="status">Loading preferences…</p>
 <p id="error" role="alert"></p>
-<div id="actions" hidden>
+<div id="actions" role="group" aria-label="Playback controls" hidden>
   <button id="read_screen" type="button">Read screen</button>
   <button id="repeat" type="button">Repeat last line</button>
   <button id="stop" type="button">Stop speaking</button>
 </div>
+<p id="actionResult" role="status"></p>
 <p id="screenResult" role="status" aria-atomic="true"></p>
 <p id="reader" aria-live="polite" aria-atomic="true"></p>
+<p id="connection" role="status"></p>
 <form id="preferences" hidden autocomplete="off">
   <label><input type="checkbox" name="enabled" aria-describedby="mode">Enable accessibility features</label>
   <p id="mode"></p>
   <section>
     <h2>Dialogue</h2>
-    <label><input type="checkbox" name="speaker_names">Say speaker names</label>
-    <p>Say the name once before each dialogue line HoyoVoice reads.</p>
-    <label><input type="checkbox" name="number_choices">Number choices</label>
-    <p>Say the count and number each option from top to bottom. Numbers describe order only.</p>
+    <label><input type="checkbox" name="speaker_names" aria-describedby="speaker_namesHelp">Say speaker names</label>
+    <p id="speaker_namesHelp">Say the name once before each dialogue line HoyoVoice reads.</p>
+    <label><input type="checkbox" name="number_choices" aria-describedby="number_choicesHelp">Number choices</label>
+    <p id="number_choicesHelp">Say the count and number each option from top to bottom. Numbers describe order only.</p>
   </section>
   <section>
     <h2>Genshin Impact</h2>
@@ -61,15 +63,15 @@ The live reader keeps running separately.</p>
     <p>Show these buttons at the top of this page.</p>
     <label><input type="checkbox" name="read_screen" aria-describedby="readHelp">Read screen</label>
     <p id="readHelp">Ask the narrator to read visible text once. Press again to replace the reading with a fresh one. Menu text and notifications may be read aloud.</p>
-    <label><input type="checkbox" name="repeat">Repeat last line</label>
-    <p>Hear the last available story line or choice list again.</p>
-    <label><input type="checkbox" name="stop">Stop speaking</label>
-    <p>Cancel the current read. The next new line can still play.</p>
+    <label><input type="checkbox" name="repeat" aria-describedby="repeatHelp">Repeat last line</label>
+    <p id="repeatHelp">Hear the last available story line or choice list again.</p>
+    <label><input type="checkbox" name="stop" aria-describedby="stopHelp">Stop speaking</label>
+    <p id="stopHelp">Cancel the current read. The next new line can still play.</p>
   </section>
   <section>
     <h2>Keyboard shortcuts</h2>
-    <label><input type="checkbox" name="shortcuts">Enable keyboard shortcuts</label>
-    <p>Choose individual shortcuts below. They work only on this page. Read screen, Repeat and Stop also require their playback buttons. On Mac use Option for Alt.</p>
+    <label><input type="checkbox" name="shortcuts" aria-describedby="shortcutsHelp">Enable keyboard shortcuts</label>
+    <p id="shortcutsHelp">Choose individual shortcuts below. They work only on this page. Read screen, Repeat and Stop also require their playback buttons. On Mac use Option for Alt.</p>
     <label><input type="checkbox" name="shortcut_pause">Alt + Shift + P — Pause or resume</label>
     <label><input type="checkbox" name="shortcut_read_screen">Alt + Shift + D — Read screen</label>
     <label><input type="checkbox" name="shortcut_repeat">Alt + Shift + R — Repeat last line</label>
@@ -77,14 +79,15 @@ The live reader keeps running separately.</p>
   </section>
   <section>
     <h2>Dashboard</h2>
-    <label><input type="checkbox" name="status">Announce reader status</label>
-    <p>Let your screen reader announce changes on this page and the dashboard.</p>
+    <label><input type="checkbox" name="status" aria-describedby="statusHelp">Announce reader status</label>
+    <p id="statusHelp">Let your screen reader announce changes on this page and the dashboard.</p>
   </section>
   <button type="submit">Save settings</button>
   <button type="button" id="reset">Reset accessibility settings</button>
   <p id="pending"></p>
 </form>
 <p id="message" role="status"></p>
+<a id="jump" href="#actions" hidden>Go to playback controls</a>
 </main>
 <script>
 const byId=id=>document.getElementById(id);
@@ -116,8 +119,13 @@ async function post(path,data){
 async function run(action,shortcut=false){
   const request=++revision;
   byId('error').textContent='';
+  byId('actionResult').textContent='';
   if(action==='read_screen') byId('screenResult').textContent='';
-  try{await post('/action',{action,shortcut});}
+  try{
+    await post('/action',{action,shortcut});
+    if(revision===request && canUse(action) && action==='stop')
+      byId('actionResult').textContent='Speech stopped.';
+  }
   catch(error){
     if(revision===request && canUse(action)) byId('error').textContent=error.message;
   }
@@ -125,10 +133,12 @@ async function run(action,shortcut=false){
 for(const action of buttons) byId(action).onclick=()=>run(action);
 
 function describe(){
-  byId('mode').textContent=form.elements.enabled.checked
+  const mode=form.elements.enabled.checked
     ? 'Choose the features to use, then save settings.'
     : 'Features are inactive when disabled. Your selections are remembered.';
-  byId('pending').textContent=dirty?'Unsaved changes':'';
+  if(byId('mode').textContent!==mode) byId('mode').textContent=mode;
+  const pending=dirty?'Unsaved changes':'';
+  if(byId('pending').textContent!==pending) byId('pending').textContent=pending;
 }
 function apply(settings){
   saved=settings;
@@ -137,8 +147,15 @@ function apply(settings){
     for(const box of boxes) box.checked=saved[box.name];
     describe();
   }
+  const focus=document.activeElement;
+  if(buttons.includes(focus.id) && !canUse(focus.id)) form.elements.enabled.focus();
   for(const action of buttons) byId(action).hidden=!canUse(action);
-  byId('actions').hidden=!buttons.some(canUse);
+  const first=buttons.find(canUse);
+  byId('actions').hidden=byId('jump').hidden=!first;
+  if(first){
+    if(byId('jump').hash!=='#'+first) byId('jump').href='#'+first;
+  }else if(focus===byId('jump')) form.elements.enabled.focus();
+  if(!first) byId('actionResult').textContent='';
   if(!canUse('read_screen')) byId('screenResult').textContent='';
   if(saved.enabled && saved.shortcuts) document.addEventListener('keydown',shortcut);
   else document.removeEventListener('keydown',shortcut);
@@ -157,6 +174,7 @@ form.onchange=()=>{
 async function save(reset){
   if(saving) return;
   saving=true;
+  form.setAttribute('aria-busy','true');
   revision++;
   for(const box of boxes) box.disabled=true;
   byId('error').textContent='';
@@ -173,6 +191,7 @@ async function save(reset){
   }finally{
     revision++;
     for(const box of boxes) box.disabled=false;
+    form.removeAttribute('aria-busy');
     saving=false;
   }
 }
@@ -187,6 +206,7 @@ async function refresh(){
     const state=await response.json();
     // A poll begun before the save must not restore a disabled shortcut.
     if(before!==revision || saving) return;
+    if(byId('connection').textContent) byId('connection').textContent='';
     apply(state.accessibility);
     const result=canUse('read_screen') ? state.screen_read || '' : '';
     if(byId('screenResult').textContent!==result) byId('screenResult').textContent=result;
@@ -195,9 +215,12 @@ async function refresh(){
   }catch{
     if(before!==revision || saving) return;
     byId('screenResult').textContent='';
-    if(form.hidden) byId('loading').textContent='Waiting for HoyoVoice…';
-    else if(saved.enabled && saved.status && byId('reader').textContent!=='Disconnected')
-      byId('reader').textContent='Disconnected';
+    byId('reader').textContent='';
+    if(form.hidden){
+      const prompt='Waiting for HoyoVoice. Start the reader or try the preview.';
+      if(byId('loading').textContent!==prompt) byId('loading').textContent=prompt;
+    }else if(!byId('connection').textContent)
+      byId('connection').textContent='Disconnected. Check the reader. Retrying automatically.';
   }finally{
     setTimeout(refresh,1000);
   }
