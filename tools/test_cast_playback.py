@@ -33,7 +33,7 @@ def reader(game, frames, **features):
                       _play_lock=threading.RLock())
         speech.advance_dialogue.return_value = None
         speech.join.side_effect = "".join
-        speech.try_synth.side_effect = lambda spk, text, voice, speed: (text, speed, 0)
+        speech.try_synth.side_effect = lambda spk, text, voice, speed, **kw: (text, speed, 0)
         ticks = itertools.count(1)
         frame = SimpleNamespace(parent=state, stat=lambda: SimpleNamespace(
             st_mtime=next(ticks)))

@@ -148,6 +148,26 @@ class RealtimeTests(unittest.TestCase):
                     self.assertEqual(live.events[-1]["sentence_mode"], "realtime")
                     self.assertEqual(len(speech.player.clips[0]), len(BLOCK) * 2)
 
+    def test_choice_reply_keeps_the_realtime_voice(self):
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        prompt = (dialogue("What happened?", choices=True), True, None)
+
+        def frames():
+            yield from [prompt] * 6
+            speech.player.playing = False  # the line under the reply has finished
+            yield from [prompt] * 4
+
+        with conversation(frames()), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False):
+            run_frames()
+            self.assertEqual([call.args[:2] for call in speech.qwen.synth.call_args_list], [
+                ("What happened?", "Serena"),
+                ("Any sign of the missing cart? … Maybe it rolled away.", "Serena")])
+            self.assertEqual([e["action"] for e in live.events], ["spoken", "choice (read)"])
+            self.assertEqual(live.events[-1]["actor"], "Serena")
+            self.assertEqual(len(speech.player.clips), 2)
+
     def test_genshin_wrapped_rows_and_new_nameplate(self):
         from test_genshin_chrome import CHROME, block as box
         from test_cast_playback import reader as capture
