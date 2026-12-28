@@ -2375,8 +2375,7 @@ def guess_gender(speaker):
 
 
 def pick_voice(speaker):
-    # No nameplate, the game's own unquoted narrator label, or an
-    # organization/location "speaker" ("The Xianzhou Alliance") → narrator.
+    # No nameplate, or the game's own unquoted narrator label → narrator.
     # Sentence fragments (misparsed screens) also go to narrator and are
     # never registered as characters.
     if not speaker or speaker.lower() == "narrator":
@@ -2384,10 +2383,15 @@ def pick_voice(speaker):
     c = VOICES["characters"].get(speaker)
     if c:
         return c["voice"], c.get("speed", 1.0)
-    # "The Herta" is a real nameplate. A cast assignment beats the
-    # organization and sentence heuristics just as it beats junk_speaker.
-    if (speaker.startswith("The ") or len(speaker) > 30
-            or len(speaker.split()) > 4):
+    # A cast assignment beats the sentence heuristics just as it beats
+    # junk_speaker. There used to be a third test here, a leading "The ",
+    # meant for an organization's title card read as a speaker ("The
+    # Xianzhou Alliance"). In 69 session logs it never caught one — those
+    # cards are stopped earlier, for want of story chrome, and none seen
+    # starts with "The" — while "The Shimmering One" and "The Herta" are
+    # nameplates. Length and word count are what a misread line has that
+    # a name does not.
+    if len(speaker) > 30 or len(speaker.split()) > 4:
         return VOICES["defaults"]["narrator"], 1.0
     # OCR garbage in the speaker slot (`iii`, `Lv. 90`, `???`) must not
     # earn a permanent casting row and a pooled voice — but the LINE is
