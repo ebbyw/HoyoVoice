@@ -130,6 +130,25 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Genshin speakers you have not met yet are read during open play.**
+  Dialogue that plays over the world has no box and no auto-play toggle,
+  so the reader used to trust it only for a speaker who was already cast.
+  In two Windows sessions an unnamed `???` voice behind a door and a boss
+  talking through its fight went unread, eight lines in all. The boss's
+  nameplate was read correctly every time. The `???` was not read at all
+  over a bright stained-glass door, and Apple Vision returned nothing or
+  `121` for the same two frames, even from an enlarged crop. The reader
+  now looks at the pixels where the nameplate sits above the line and
+  trusts the line when it finds the nameplate's gold there. A readable
+  name is cast as usual. An unreadable one goes to the narrator. In 356
+  recorded 1080p frames the gold covered 12 to 21 percent of that spot.
+  In the saved 480p screenshots it covered 4.7 to 5.2 percent under the
+  boss's name and 1.6 and 3.4 percent under the two `???`. All 54 frames
+  behind earlier menu and launcher skips still stay silent, and the 24
+  of them that reach the pixel check measured zero. This was checked
+  against recordings and screenshots on a Mac and has not yet run live
+  on Windows.
+
 - **An idle dialogue box keeps its first voiceover decision.** In a Windows
   session the game voiced a short reply. After the choices appeared, OCR
   alternated between two spellings of an eight-letter line and even read
