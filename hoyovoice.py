@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """HoyoVoice control script (cross-platform).
 
-    python hoyovoice.py {start|stop|status|log|restart}
+    python hoyovoice.py {start|guide|stop|status|log|restart}
 
 On Windows this is THE launcher. On macOS ./hoyovoice.sh still works for
 start/stop/status/log/restart; this script additionally preflights the
@@ -11,6 +11,9 @@ Uses a pidfile + process groups: live.py's children (ffmpeg, the OCR
 daemon, sox on macOS) die with it — live.py's own SIGTERM/finally cleanup
 handles them, and the process-group/tree kill is the backstop.
 """
+import http.client
+import ipaddress
+import json
 import os
 import re
 import signal
@@ -18,6 +21,7 @@ import socket
 import subprocess
 import sys
 import time
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -28,9 +32,10 @@ VENV_PY = ROOT / (".venv/Scripts/python.exe" if WIN else ".venv/bin/python")
 
 sys.path.insert(0, str(ROOT / "tools"))
 try:                           # one source of truth, shared with the dashboard
-    from webui import DASHBOARD_PORT, LOG_NOISE
+    from webui import DASHBOARD_PORT, DEFAULT_BIND, LOG_NOISE
 except ImportError:            # flask not installed yet (pre-setup)
-    DASHBOARD_PORT = 8470
+    DASHBOARD_PORT = int(os.environ.get("HOYOVOICE_PORT", "8470"))
+    DEFAULT_BIND = "localhost"
     LOG_NOISE = re.compile(
         "pixel format|Supported|uyvy|yuyv|nv12|0rgb|bgr0|in#0|Fetching|"
         "vad: chunks")
@@ -94,18 +99,46 @@ def pid_alive(pid):
                          "Check the running command before retrying.") from exc
 
 
-def port_busy(port=DASHBOARD_PORT):
-    s = socket.socket()
-    s.settimeout(0.5)
+def dashboard_host():
+    # Resolve the same setting as Flask. A wildcard bind is for listening,
+    # never an address to send the user's browser to.
+    path = Path(os.environ.get("HOYOVOICE_STATE_DIR", ROOT)) / "voices.json"
     try:
-        return s.connect_ex(("127.0.0.1", port)) == 0
-    finally:
-        s.close()
+        settings = json.loads(path.read_text(encoding="utf-8")).get("settings", {})
+        host = settings.get("dashboard_bind", DEFAULT_BIND)
+    except FileNotFoundError:
+        return DEFAULT_BIND
+    except (OSError, ValueError, AttributeError) as exc:
+        raise SystemExit(f"Could not read {path}. Check the file before starting.") from exc
+    if not isinstance(host, str):
+        raise SystemExit("Check dashboard_bind in voices.json.")
+    if not host or host == "localhost":
+        return DEFAULT_BIND
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+            raise SystemExit("Check dashboard_bind in voices.json.")
+        return host
+    return DEFAULT_BIND if address.is_unspecified else str(address)
+
+
+def dashboard_url(host):
+    name = f"[{host}]" if ":" in host else host
+    return f"http://{name}:{DASHBOARD_PORT}/"
+
+
+def port_busy(port=DASHBOARD_PORT):
+    try:
+        with socket.create_connection((dashboard_host(), port), timeout=.5):
+            return True
+    except OSError:
+        return False
 
 
 def start():
     if pid_alive(read_pid()):
-        print(f"Already running. Check Dialogue engine at http://127.0.0.1:{DASHBOARD_PORT}/ "
+        print(f"Already running. Check Dialogue engine at {dashboard_url(dashboard_host())} "
               "or restart the reader after updating it.")
         return
     if port_busy():
@@ -133,7 +166,48 @@ def start():
                          stdin=subprocess.DEVNULL, **kw)
     PIDFILE.write_text(str(p.pid), encoding="utf-8")
     print(f"started (pid {p.pid}) — tail with: python hoyovoice.py log")
-    print(f"Dialogue engine: http://127.0.0.1:{DASHBOARD_PORT}/#enginePanel")
+    print(f"Dialogue engine: {dashboard_url(dashboard_host())}#enginePanel")
+    return p
+
+
+def setup_ready(host):
+    # Don't navigate to an unrelated service on a busy dashboard port.
+    conn = http.client.HTTPConnection(host, DASHBOARD_PORT, timeout=1)
+    try:
+        conn.request("HEAD", "/setup")
+        response = conn.getresponse()
+        return response.status == 200 and response.getheader("X-HoyoVoice-Setup") == "1"
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        conn.close()
+
+
+def guide():
+    host = dashboard_host()
+    url = dashboard_url(host) + "setup"
+    process = start()
+    print("Waiting for the reader. The guide will open in your browser.", flush=True)
+    deadline = time.monotonic() + 120
+    next_update = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if process and process.poll() is not None:
+            raise SystemExit("The reader stopped during startup. Check the log and rerun setup.")
+        if setup_ready(host):
+            print(f"Setup guide: {url}", flush=True)
+            try:
+                if webbrowser.open(url):
+                    return
+            except (OSError, webbrowser.Error):
+                pass
+            print("Open the address above in your browser. The reader is running.")
+            return
+        if time.monotonic() >= next_update:
+            print("Still waiting for the reader. Check the log if startup stalls.", flush=True)
+            next_update = time.monotonic() + 15
+        time.sleep(.5)
+    raise SystemExit("The guide did not answer within two minutes. Check status and log. "
+                     "If the reader came from an older version, stop it and try again.")
 
 
 def stop():
@@ -200,6 +274,8 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "start":
         start()
+    elif cmd == "guide":
+        guide()
     elif cmd == "stop":
         stop()
     elif cmd == "restart":
@@ -210,7 +286,7 @@ def main():
     elif cmd == "log":
         log()
     else:
-        print(f"usage: {sys.argv[0]} {{start|stop|status|log|restart}}")
+        print(f"usage: {sys.argv[0]} {{start|guide|stop|status|log|restart}}")
 
 
 if __name__ == "__main__":

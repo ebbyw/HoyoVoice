@@ -482,6 +482,7 @@ recording = {"on": False, "t0": None, "clips": [], "raw": None,
              "parts": [], "finalizing": False}
 record_request = {"want": None}
 device_request = {"want": None}
+capture_status = {"since": time.time()}
 # set by casting edits (assign/delete): the OCR lexicon file is stale.
 # Only DASHBOARD edits raise it — auto-cast also adds characters, but
 # restarting the daemon every time a new NPC speaks would be churn for a
@@ -3818,7 +3819,51 @@ def set_scan_mode(scan, enabled):
     print(f"[ocr] Adaptive OCR {enabled}, capture {video.fps} fps", flush=True)
 
 
+def setup_devices(speech, changes, previous):
+    """A guided change is explicit and acknowledged, never deferred to after a take."""
+    if (observing["on"] or recording["on"] or recording["finalizing"]
+            or record_request["want"] or device_request["want"] is not None
+            or device_request.get("restart") or video_swapping()):
+        raise RuntimeError("Pause the reader and finish any recording or device change first.")
+    if any(DEVICES[k] != previous[k] for k in changes):
+        raise RuntimeError("Devices changed in another tab. Refresh the device list and try again.")
+    if changes.keys() == {"output"}:
+        # Test the exact output before saving. A Windows player can recover
+        # on the system default when the selected endpoint fails to open.
+        try:
+            audio = speech.screen_audio(SMOKE_LINE)
+            if audio is None or not len(audio):
+                raise RuntimeError("No audio rendered")
+            # Keep the candidate private to playback. A simultaneous
+            # /api/devices request must still see the last saved choice.
+            current = speech.player.devices
+            try:
+                speech.player.devices = {**DEVICES, **changes}
+                speech.play(audio)
+            finally:
+                speech.player.devices = current
+        except Exception as exc:
+            raise RuntimeError("Sound check failed. Check the speakers and speech model. "
+                               "Output setting unchanged.") from exc
+        if getattr(speech.player, "output_fallback", False):
+            raise RuntimeError("The test used the system default because the selected output "
+                               "did not open. Output setting unchanged.")
+    settings = {**VOICES.get("settings", {}), **{k + "_device": v for k, v in changes.items()}}
+    save_voices({**VOICES, "settings": settings})
+    VOICES["settings"] = settings
+    DEVICES.update(changes)
+    if "video" in changes:
+        # Selecting the same pair after reconnecting a card also needs a restart.
+        capture_status["since"] = time.time()
+        device_request["restart"] = True
+    else:
+        return {"ok": True, "duration": len(audio) / 24000}
+    return {"ok": True}
+
+
 def reader_command(speech, cmd):
+    if cmd[0] == "setup_devices":
+        return setup_devices(speech, cmd[1], cmd[2])
     if cmd[0] == "adaptive_ocr":
         set_scan_mode(speech.adaptive, cmd[1])
         return {"ok": True}
@@ -3896,7 +3941,7 @@ def handle_commands(speech, recent_lines):
             speech.prediction.reset()
         if hasattr(speech, "combat"):
             speech.combat.reset()
-        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "adaptive_ocr",
+        if cmd[0] in ("accessibility", "setup_devices", "reader_action", "dialogue_engine", "adaptive_ocr",
                       "qwen_combine", "qwen_realtime", "qwen_predict", "qwen_combat"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
@@ -4353,7 +4398,8 @@ def main():
                         "rec_dir": REC_DIR,
                         "log_path": str(STATE / "live.log"),
                         "recording": recording, "game": game,
-                        "devices": DEVICES, "list_devices_fn": list_devices})
+                        "devices": DEVICES, "list_devices_fn": list_devices,
+                        "capture_status": capture_status})
     print(f"dashboard: http://127.0.0.1:{port}", flush=True)
 
     threading.Thread(target=audio_thread, daemon=True).start()
@@ -4752,12 +4798,16 @@ def main():
                     save_voices()
                     print(f"[devices] video={DEVICES['video']} "
                           f"audio={DEVICES['audio']}", flush=True)
-                    if scan.thread:
-                        reset_scan()
-                    with video_lock:    # waits out an in-flight swap
-                        video.restart()
-                    audio_cap.restart()
-                    last_frame_change = time.monotonic()
+                    device_request["restart"] = True
+
+            if device_request.pop("restart", False):
+                if scan.thread:
+                    reset_scan()
+                with video_lock:    # waits out an in-flight swap
+                    capture_status["since"] = time.time()
+                    video.restart()
+                audio_cap.restart()
+                last_frame_change = time.monotonic()
 
             if record_request["want"] is not None:
                 want, record_request["want"] = record_request["want"], None

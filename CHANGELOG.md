@@ -9,14 +9,25 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
-- **Try the reader without capture hardware.** The volunteer on [#6](https://github.com/ebbyw/HoyoVoice/issues/6)
-  uses NVDA on one PC. Asking them to install the live reader just to hear a
-  choice would require downloading models before they could try a single
-  control. Open `preview/index.html` instead. The eight fictional scenes
+- **Try the reader without capture hardware.** To try the controls in
+  [#6](https://github.com/ebbyw/HoyoVoice/issues/6) on one PC with NVDA,
+  open `preview/index.html`. The eight fictional scenes
   use 21 local speech clips, including plain and numbered replies. The
   builder passes sample OCR blocks through the game profile, announcement
   and reading-order code, then renders with Kokoro. This keeps the exercise
-  repeatable without opening a device or changing anyone’s cast.
+  repeatable without opening a capture device or changing anyone’s cast.
+  Feedback can be saved locally as a text file. The page sends no notes.
+
+- **A keyboard path through Windows setup.** Open `HoyoVoice.cmd` and
+  press 1 to try the story, 2 to install or 3 to open the setup guide.
+  Seven progress messages replace the changing download bars. A fresh
+  install seeds the bundled pronunciations only after the merge succeeds.
+  The guide waits for the dashboard before opening a browser. Test speech
+  while paused without selecting a camera or microphone. If Windows fell
+  back to the default speakers, the selected output cannot be confirmed,
+  so the guide reports the fallback and leaves the old preference alone.
+  The input check waits out the previous three seconds of voice activity
+  history before reporting audio from a newly connected card.
 
 ### Fixed
 

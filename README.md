@@ -11,8 +11,9 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 ## Accessibility preview
 
 **You can try the reader without a game, capture card or installation.**
-Download the source ZIP and extract the whole folder. In the extracted
-`preview` folder open **index.html** in your browser. If HoyoVoice is
+From the repository’s **Code** menu, choose **Download ZIP** and extract the whole folder. In the extracted
+`preview` folder open **index.html** in your browser. On Windows you can
+also open **HoyoVoice.cmd** and press **1**. If HoyoVoice is
 already running, follow **Accessibility → Try the accessibility preview**.
 A running reader keeps capturing separately.
 
@@ -20,6 +21,7 @@ A running reader keeps capturing separately.
 2. Choose **Start story**. Press Enter on **Next scene** when you're ready. The eight fictional scenes include dialogue, choices, two quest updates, nearby actions and an inventory card. The story follows one path. You don't need to select a reply.
 3. Try **Pause**, **Resume** and **Stop speaking**. **Repeat last line** recalls dialogue or choices, even after **Read screen** reads the whole fictional screen. **Replay scene** also works for prompts and inventory.
 4. Under **Preview settings**, change the speed, volume or announcements, then replay a scene. Enable automatic playback to hear the timing between scenes. Shortcuts are optional. Find the **Transcript** heading to read along with a screen reader.
+5. To keep feedback, find **What worked for you?** and choose **Save notes as text** before reloading or closing the page. The file stays on your computer.
 
 The preview plays local Kokoro clips rendered from synthetic OCR examples.
 It never captures your desktop, uses a microphone, sends feedback or changes
@@ -27,7 +29,7 @@ the live settings. It can help you judge speech and controls. It cannot test
 live recognition, capture latency or playing on one PC. The requirements
 below are for the live reader.
 
-### Try Qwen3-TTS on Windows RTX
+## Try Qwen3-TTS on Windows RTX
 
 Run `.\Qwen.cmd setup` once in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Then start HoyoVoice normally. On Windows this branch detects Qwen in the current checkout and starts it for dialogue and **Test TTS**. If the reader was already running, finish any recording and restart it once after updating.
 
@@ -39,7 +41,7 @@ For fast Genshin subtitles, try [Genshin combat mode](voice_lab/Windows.md#try-g
 
 The separate [Adaptive OCR](voice_lab/Windows.md#try-adaptive-ocr) switch scans in the background and targets up to 12 scans per second during dialogue. It starts off each session and uses the existing OCR engine.
 
-### Optional voice comparison on Apple Silicon
+## Optional voice comparison on Apple Silicon
 
 [Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.
 
@@ -58,11 +60,11 @@ These changes are on `main`. See the [full comparison](https://github.com/ebbyw/
 - **Game feed** — a device running either game with English text, a USB HDMI capture card that supplies video and stereo audio, and headphones or speakers. On PS5, disable HDCP under **Settings → System → HDMI** for capture. A Genki ShadowCast 3 was used for development.
 - **Mac** — Apple Silicon, macOS 14 or later recommended, Homebrew, Xcode Command Line Tools (`xcode-select --install`) and Python 3.13 (`brew install python@3.13`).
 - **Windows** — Windows 10/11 with winget. Setup installs missing Python and ffmpeg. It checks downloaded models again on reruns and repairs incomplete files. A GPU with DirectML support is strongly recommended for accurate, responsive OCR. See the [Windows checklist](plans/WINDOWS-TESTING.md).
-- **Both** — Git, internet access for installation and model downloads, and about 2 GB free for the environment and models. Allow extra space for recordings.
+- **Both** — Git for cloning and updates, internet access for installation and model downloads, and about 2 GB free for the environment and models. Allow extra space for recordings.
 
 ## Quick start
 
-Connect the capture card to the game device over HDMI and to the computer over USB. Run the commands for your platform. The `--write --offline` step adds the complete bundled pronunciation table to your new `voices.json` without fetching rosters.
+Connect the capture card to the game device over HDMI and to the computer over USB. Follow the directions for your platform. Windows setup and the Mac `--write --offline` step add the bundled pronunciation table to a new `voices.json` without fetching rosters.
 
 ### macOS
 
@@ -78,29 +80,32 @@ Setup builds the Apple Vision reader and installs the audio tools. The first lau
 
 ### Windows
 
-Open PowerShell for setup.
+**Keyboard setup.** Open **HoyoVoice.cmd** in a clone or fully extracted
+source ZIP. The menu accepts a single key without Enter.
+
+1. Press **1** for the [offline preview](#accessibility-preview). This is all you need to try the fictional scenes.
+2. For the live reader, press **2**, then **Y**. Setup reports seven steps in the terminal. Allow several minutes for downloads. On failure, review the step number and message, correct the problem and retry. Setup reuses verified models and preserves existing settings.
+3. Press **3** to start HoyoVoice and open the setup guide. Starting the live reader opens its configured capture inputs even while paused. If the browser doesn't open, use the address printed in the terminal.
+4. Press **4** for status and recent log messages. Finish any recording before pressing **5** to stop. **Q** closes the menu only.
+
+**PowerShell alternative.** For a new installation using Git, run
 
 ```powershell
 git clone https://github.com/ebbyw/HoyoVoice.git
 cd HoyoVoice
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
-```
-
-If setup just installed Python, open a new PowerShell window in `HoyoVoice` and run the setup command again. Once setup finishes downloading the models, merge the bundled pronunciations and start the app.
-
-```powershell
-.\.venv\Scripts\python.exe tools\pronounce_names.py --write --offline
-python hoyovoice.py start
+.\.venv\Scripts\python.exe hoyovoice.py guide
 ```
 
 ### First session
 
-1. Open the [dashboard](http://127.0.0.1:8470/). HoyoVoice starts **paused**, so a blank preview is expected.
-2. Choose **video** and **audio** for the same capture card. On Windows, **speaks to** selects the output for HoyoVoice. Click **Apply**. Type a line in **Test TTS** and click **Speak** to check the output.
-3. To try a voice before playing, open the [studio](http://127.0.0.1:8470/voices) under **Test TTS**. Try **General → Generate 3 variations → Play all**. You can do this while paused.
-4. Return to the dashboard and click **Resume**. Check the preview, the active game and the **vad** speech meter. Stop on an unvoiced line and watch the log for `spoken`. The first read usually follows within a second or two of the text settling.
+1. In the [setup guide](http://127.0.0.1:8470/setup), keep the reader paused. Choose **Speech output** and **Test and save output**. Listen for “Voice check, one two three.” The test uses the reader computer’s speakers. If Windows falls back to another output, the guide keeps your previous setting.
+2. Pick video and audio for the same HDMI card and choose **Save and connect inputs**. Missing inputs stay unselected. If the signal is missing, reconnect the card, refresh the device list and try again. Receiving audio samples can include silence. Without a card, skip the inputs and try the preview.
+3. Open [Accessibility](#optional-accessibility-controls), enable any announcements and controls you want, then **Save settings**. With NVDA, try **Announce reader status**. The guide also opens from **Setup guide** on the [dashboard](http://127.0.0.1:8470/).
+4. On the dashboard, use **Test TTS → Speak** for a custom line. To compare voices, try the [studio](http://127.0.0.1:8470/voices) under Test TTS. Both work while paused.
+5. When the card is ready, choose **Resume**. To change inputs later use **Capture devices → Apply**. On Windows, **Speaks to** selects the reader’s output. You can skip directly to the inputs or Test TTS using the first two Tab stops.
 
-Use `./hoyovoice.sh stop` on Mac or `python hoyovoice.py stop` on Windows when done. Both launchers also accept `status`, `log` and `restart`.
+Use `./hoyovoice.sh stop` on Mac or `.\.venv\Scripts\python.exe hoyovoice.py stop` on Windows when done. Both launchers also accept `start`, `guide`, `status`, `log` and `restart`.
 
 ### Updating an existing installation
 
@@ -126,7 +131,7 @@ Setup copies the [starter file](voices.example.json) only when `voices.json` is 
 |---|---|
 | Switch inputs or headphones | Pick the devices and click **Apply**. Windows output changes apply to the next line. **System default** follows Windows. macOS uses the system output. |
 | See why a line was quiet | Check **Log** for the action, speaker and voice. Hover a camera icon for the captured frame or use **↻** to hear a replayable line. |
-| Read a scene again | **Clear** empties the log and recent-line history. Advance or re-enter the scene to present the line again. **Hide** just collapses the log. |
+| Read a scene again | **Clear log** empties the log and recent-line history. Advance or re-enter the scene to present the line again. **Hide log** just collapses the log. |
 | Understand performance | **ocr saved** counts skipped OCR calls, **roi crops** counts regional reads, **snapped** counts text matches and **synth saved** counts voice renders avoided on voiced lines. [Metric details](docs/README.md#reading-the-dashboard) |
 | Keep evidence | Use **Screenshot** for one screen, **Record** for timing, or **Download log** for the decisions and environment. [Debugging a session](#debugging-a-session) |
 
@@ -134,7 +139,7 @@ The dashboard listens on the local computer by default. It has **no login**. Onl
 
 ### Optional accessibility controls
 
-Open **Accessibility** beside Screenshot. Everything starts off. Check
+Open **Accessibility** on the dashboard. Everything starts off. Check
 **Enable accessibility features**, choose the features you want and select
 **Save settings**. Turning the master switch off keeps your choices for later.
 **Reset accessibility settings** clears just these preferences.
@@ -184,7 +189,7 @@ log. If you are recording, the video and narration still go into the recording.
 
 ## Adding your own voice actors
 
-In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add cast** with the exact nameplate spelling to cast someone in advance. **✕** removes a mistaken entry.
+In **Casting**, search for a speaker (`zhl` finds Zhongli). Change the dropdown to hear their last line in the new voice. Use **Add character** with the exact nameplate spelling to cast someone in advance. **Remove** (✕) removes a mistaken entry.
 
 - **(auto)** marks a voice chosen for a new speaker. The reader checks known names first, then titles and roles such as *Aunt*, *Mr.*, *Old Man* or *Fisherman*, then the name ending. *Fisherman Akira* now gets the role cue before the final *a*. *Captain* alone gives no cue.
 - **muted** silences automatic dialogue, chat and choice readings for that character. Manual auditions and replays still work. **always** reads their dialogue even over game speech and prevents the voiceover detector from cutting it short. Use it for silent characters whose music or ambience fools the detector. Each box clears the other. Leave both clear for normal detection.
@@ -316,7 +321,7 @@ See [all shipped defaults](voices.example.json) and the [settings reference](doc
 
 ## Recording and screenshots
 
-On the HoyoVoice computer, choose a dedicated folder under the preview and click **Set**. The starter configuration uses `~/Videos`. The dashboard lists and serves files matching HoyoVoice’s screenshot and recording names. Keep other media in a different folder.
+On the HoyoVoice computer, choose a dedicated folder under the preview and click **Set folder**. The starter configuration uses `~/Videos`. The dashboard lists and serves files matching HoyoVoice’s screenshot and recording names. Keep other media in a different folder.
 
 - **Screenshot** copies the current full-size frame to `shot_<time>.jpg`. If OCR data is available, a matching `.json` file in the folder holds the active game and latest text blocks. Use this pair for a missed panel or a misread name.
 - **Record** starts a video. Click **Stop recording** and wait for **Finishing recording…** to clear before quitting or starting another take. On failure, keep all raw MKV segments and the matching folder under `captures/rec_clips/` for recovery. The session log gives both locations. Use video for repeats, interruptions and missed voiceover.

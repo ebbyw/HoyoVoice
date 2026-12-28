@@ -22,7 +22,7 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 #message{color:#9ae6af}#error{color:#ffaaa3}
 </style></head>
 <body><main>
-<a href="/">Back to dashboard</a>
+<a id="back" href="/">Back to dashboard</a>
 <h1>Accessibility</h1>
 <p><a href="/preview/">Try the accessibility preview</a> with fictional scenes.
 The live reader keeps running separately.</p>
@@ -91,6 +91,10 @@ The live reader keeps running separately.</p>
 </main>
 <script>
 const byId=id=>document.getElementById(id);
+if(new URLSearchParams(location.search).get('from')==='setup'){
+  byId('back').href='/setup';
+  byId('back').textContent='Back to setup guide';
+}
 const form=byId('preferences');
 const boxes=Array.from(form.querySelectorAll('input'));
 const buttons=['read_screen','repeat','stop'];

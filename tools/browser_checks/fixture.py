@@ -28,9 +28,11 @@ with tempfile.TemporaryDirectory() as state:
         webui.start_webui(shared)
     client = app.test_client()
     data = {}
-    for url in ("/", "/accessibility", "/api/state", "/api/devices"):
+    for url in ("/", "/accessibility", "/api/state", "/api/devices", "/setup", "/api/setup/status"):
         response = client.get(url)
         assert response.status_code == 200, url
         data[url] = response.get_json() if response.is_json else response.get_data(as_text=True)
     data["/api/state"]["rec_dir"] = "Videos"
+    from build_preview import standalone
+    data["/preview/"] = standalone()
     print(json.dumps(data))

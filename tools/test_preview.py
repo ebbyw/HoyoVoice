@@ -1,9 +1,11 @@
 """The portable story must match the live reader and require no live state."""
+import json
 import os
 import queue
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,7 +26,6 @@ def test_preview():
                        check=True)
         assert not list(Path(tmp).iterdir())
 
-    import json
     story = json.loads((folder / "story.js").read_text(encoding="utf-8")
                        .removeprefix("const story = ").strip().removesuffix(";"))
     clips = story["clips"]
@@ -49,6 +50,14 @@ def test_preview():
             assert f'id="{part["feature"]}"' in html
             assert part["clip"] in clips and part.get("plain", "test") in clips
     assert all(term not in html for term in ("/api/", "getUserMedia", "getDisplayMedia", "fetch("))
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "story.zip"
+        build_preview.bundle(path)
+        with zipfile.ZipFile(path) as archive:
+            page = "HoyoVoice-Accessibility-Preview.html"
+            assert set(archive.namelist()) == {page, "Start Here.txt", "LICENSE.txt", "NOTICE.txt"}
+            assert archive.read(page).decode("utf-8") == html
+            assert page.encode() in archive.read("Start Here.txt")
 
 
 def test_routes():
@@ -60,8 +69,17 @@ def test_routes():
     for asset in ("", "story.js", "preview.js", "style.css", "speech/mira-plain.mp3"):
         with client.get("/preview/" + asset) as response:
             assert response.status_code == 200 and response.data
+            if asset.endswith(".js"):
+                assert response.mimetype == "text/javascript"
     for asset in ("../voices.json", "speech/../voices.json", "build_preview.py", "unrelated.html"):
         assert client.get("/preview/" + asset).status_code == 404
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "story.js").write_bytes((build_preview.PREVIEW / "story.js").read_bytes())
+        (root / "speech").mkdir()
+        (root / "speech" / "unrelated.mp3").write_bytes(b"private")
+        with patch.object(build_preview, "PREVIEW", root):
+            assert client.get("/preview/speech/unrelated.mp3").status_code == 404
     assert not shared["voices"] and shared["commands"].empty()
 
 

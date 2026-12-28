@@ -217,6 +217,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <button id="observeBtn" disabled onclick="toggleObserve()">Checking reader…</button>
 <button id="recordBtn" disabled onclick="toggleRecord()">Record</button>
 <button onclick="requestControl('/api/screenshot',{})" title="Save the current frame (full size, with its OCR blocks as .json) to the recordings folder"><span aria-hidden="true">📷</span> Screenshot</button>
+<a class="btn" href="/setup">Setup guide</a>
 <a class="btn" href="/accessibility">Accessibility</a>
 <a class="btn" href="/preview/">Try accessibility preview</a>
 </div>
@@ -322,6 +323,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <label class="muted" for="outDev" title="Where HoyoVoice speaks. Leave on System default to follow Windows.">Speaks to</label>
       <select id="outDev"></select>
       <button onclick="applyDev()">Apply</button>
+      <div id="deviceResult" role="status" class="muted"></div>
     </div>
     <div style="margin-bottom:6px">
       <label class="muted" for="gameSel">Game</label> <select id="gameSel" onchange="setGame()"></select>
@@ -361,19 +363,22 @@ async function setRecDir(){
 }
 function setGame(){post('/api/game',{game:document.getElementById('gameSel').value});}
 const deviceFields={video:'vidDev',audio:'audDev',output:'outDev'};
-function applyDev(){
-  const changes={};
+async function applyDev(){
+  const changes={}, result=document.getElementById('deviceResult');
   for(const [key,id] of Object.entries(deviceFields)){
     const el=document.getElementById(id);
     if(el.options.length && el.value!==el.dataset.current) changes[key]=el.value;
   }
-  if(Object.keys(changes).length){
-    post('/api/device',changes).then(r=>{
-      if(r.ok) for(const [key,id] of Object.entries(deviceFields)){
-        if(key in changes) document.getElementById(id).dataset.current=changes[key];
-      }
-    });
-  }
+  if(!Object.keys(changes).length){result.textContent='No device changes.';return;}
+  result.textContent='Sending device changes…';
+  try{
+    const response=await post('/api/device',changes);
+    if(!response.ok) throw Error();
+    for(const [key,id] of Object.entries(deviceFields)){
+      if(key in changes) document.getElementById(id).dataset.current=changes[key];
+    }
+    result.textContent='Changes requested. Capture changes wait for recording to finish.';
+  }catch{result.textContent='Could not change devices. Check the reader and try again.';}
 }
 async function loadDevices(){
   try{
@@ -392,7 +397,11 @@ async function loadDevices(){
     fill('vidDev',d.video,d.current_video);
     fill('audDev',d.audio,d.current_audio);
     fill('outDev',d.output||[],d.current_output||'',true);
-  }catch(e){}
+    if(!d.video.length||!d.audio.length) document.getElementById('deviceResult').textContent=
+      'Missing capture inputs. Use the setup guide to refresh devices or try the accessibility preview.';
+  }catch(e){
+    document.getElementById('deviceResult').textContent='Cannot list devices. Check the reader and open the setup guide.';
+  }
 }
 loadDevices();
 setInterval(()=>{if(observing)document.getElementById('preview').src='/live.jpg?'+Date.now();},600);
@@ -816,7 +825,8 @@ _MEDIA = re.compile(
     r"(?:rec_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?(?:\.mp4|_raw(?:\.p[0-9]+)?\.mkv)"
     r"|shot_[0-9]{8}_[0-9]{6}(?:_[0-9]+)?\.jpg)")
 _SHOT = re.compile(r"[0-9]+\.(?:jpg|json)")
-_LOOPBACK = ("127.0.0.1", "::1", "localhost")
+DEFAULT_BIND = "127.0.0.1"
+_LOOPBACK = (DEFAULT_BIND, "::1", "localhost")
 
 
 def _file_size(path):
@@ -909,7 +919,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
     app.config["MAX_CONTENT_LENGTH"] = 64 << 20
 
     bind = shared["voices"].get("settings", {}).get(
-        "dashboard_bind", "127.0.0.1")
+        "dashboard_bind", DEFAULT_BIND)
 
     @app.before_request
     def dashboard_origin():
@@ -1099,12 +1109,60 @@ def start_webui(shared, port=DASHBOARD_PORT):
     @app.get("/preview/")
     @app.get("/preview/<path:asset>")
     def preview(asset="index.html"):
+        from build_preview import PREVIEW, clip_names
         # Serve only the offline story, even if a browser is pointed at a
         # checkout with extra files. The preview never needs session state.
-        if asset not in ("index.html", "story.js", "preview.js", "style.css") and not re.fullmatch(
-                r"speech/[a-z-]+\.mp3", asset):
+        if asset not in ("index.html", "story.js", "preview.js", "style.css"):
+            clip = re.fullmatch(r"speech/([a-z-]+)\.mp3", asset)
+            if not clip or clip[1] not in clip_names():
+                return "", 404
+        if _file_size(PREVIEW / asset) is None:
             return "", 404
-        return send_from_directory(Path(__file__).resolve().parents[1] / "preview", asset)
+        # Windows file associations can map .js to text/plain, which
+        # browsers correctly refuse to execute under nosniff.
+        types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".mp3": "audio/mpeg"}
+        return send_from_directory(PREVIEW, asset, mimetype=types[Path(asset).suffix])
+
+    @app.get("/setup")
+    def first_session():
+        from setup_page import PAGE as page
+        return Response(page, headers={"X-HoyoVoice-Setup": "1"}, mimetype="text/html")
+
+    @app.get("/api/setup/status")
+    def setup_status():
+        now = time.time()
+        since = shared.get("capture_status", {}).get("since", 0)
+        try:
+            frame = shared["frame"].stat()
+            video = frame.st_size > 0 and frame.st_mtime >= since and now - frame.st_mtime <= 10
+        except (KeyError, OSError):
+            video = False
+        # The VAD reports a three-second history. Do not credit an input
+        # just selected with audio from the previous device.
+        audio = now - since > 3 and shared["metrics_fn"]()["vad"] != "NO AUDIO"
+        return jsonify(observing=shared["observing"]["on"], video=video, audio=audio,
+                       recording=shared["recording"]["on"] or shared["recording"].get("finalizing", False))
+
+    @app.post("/api/setup/devices")
+    def guided_change():
+        if shared.get("speech") is None or os.environ.get("HOYOVOICE_BACKEND") == "replay":
+            return jsonify(error="Start the live reader to set up devices."), 409
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify(error="Choose your devices first."), 400
+        changes, previous = data.get("changes"), data.get("previous")
+        if (not isinstance(changes, dict) or changes.keys() not in ({"video", "audio"}, {"output"})
+                or not isinstance(previous, dict) or changes.keys() != previous.keys()
+                or not all(isinstance(v, str) for v in [*changes.values(), *previous.values()])):
+            return jsonify(error="Choose the output or both capture inputs."), 400
+        if changes != {"output": ""}:
+            try:
+                inputs = dict(zip(("video", "audio", "output"), shared["list_devices_fn"]()))
+            except Exception:
+                return jsonify(error="Device list unavailable. Reconnect the devices and refresh."), 503
+            if any(not v or v not in inputs[k] for k, v in changes.items()):
+                return jsonify(error="Device no longer listed. Refresh the list and choose again."), 409
+        return reader_command("setup_devices", changes, previous)
 
     @app.get("/accessibility")
     def accessibility_page():

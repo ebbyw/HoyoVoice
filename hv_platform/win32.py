@@ -675,6 +675,11 @@ class Player:
     # every line would print the same complaint under every spoken line.
     RETRY_COOLDOWN = 10.0
 
+    @property
+    def output_fallback(self):
+        """The setup test must distinguish a selected output from fallback audio."""
+        return not self._ok
+
     def _output_index(self):
         """Resolve the dashboard's output NAME to an index. Cached, because
         query_devices() is slow and indices shift when devices come and go —

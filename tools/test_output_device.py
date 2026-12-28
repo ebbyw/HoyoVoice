@@ -174,6 +174,7 @@ devices = {"video": "x", "audio": "y",
            "output": "Headphones (Arctis Nova Pro Wireless)"}
 p = win32.Player(devices)
 p.play(None, audio=LINE, samplerate=24000)
+check("setup confirms the selected WASAPI output", not p.output_fallback)
 check("24 kHz mono reaches a WASAPI endpoint (auto-convert)",
       targets(sd) == [5], repr(sd.plays))
 
@@ -213,6 +214,7 @@ devices = {"video": "x", "audio": "y",
            "output": "Headphones (Arctis Nova Pro Wireless)"}
 p = win32.Player(devices)
 p.play(None, audio=LINE, samplerate=24000)
+check("setup can identify playback on the fallback", p.output_fallback)
 check("a stream that won't open still speaks, on the default",
       targets(sd) == [None], repr(sd.plays))
 

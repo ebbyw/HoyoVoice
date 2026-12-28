@@ -51,8 +51,9 @@ cd HoyoVoice
 powershell -ExecutionPolicy Bypass -File .\setup.ps1
 ```
 
-If winget just installed Python, open a new PowerShell window in `HoyoVoice`
-and rerun the setup command. Expect Silero VAD, Kokoro and its voices,
+Setup looks for a newly installed interpreter in the refreshed PATH and
+standard Python 3.13 locations. Reopen the terminal and retry only if
+step 1 still cannot find Python. Expect Silero VAD, Kokoro and its voices,
 and the English recognition model and dictionary (`models\rec_en.onnx`
 and `models\rec_en_dict.txt`). Look for `DirectML active: True` on a
 GPU setup. The installer removes the CPU ONNX Runtime wheel before
@@ -60,8 +61,34 @@ installing DirectML because the packages share import paths. On a second
 setup, confirm that the provider still loads. A missing native Windows OCR
 wheel is optional. If the native engine cannot initialize, automatic selection
 keeps a working RapidOCR engine even when the timing probe is slow.
-For a new install,
-[merge the bundled pronunciations](../README.md#windows) before first launch.
+Step 7 should seed bundled pronunciations on the first install and leave
+existing casting, preferences and pronunciations untouched on a second run.
+
+### Keyboard setup with NVDA (no game needed)
+
+1. Before installing anything, open `HoyoVoice.cmd` in a clean extracted
+   folder with spaces in its path. Press 1. Run the
+   [preview checks](ACCESSIBILITY.md#keyboard-and-screen-reader-checks)
+   and verify no reader process starts. Q closes the menu.
+2. In the menu, press 2, then N. Confirm cancellation. Press 2 again, then
+   Y. Verify that NVDA can follow all seven step announcements and hear
+   an error without the console disappearing. Press 3 when complete.
+   Check for the browser opening and a spoken address if the browser fails.
+3. With the card unplugged, test the default output, then headphones.
+   The guide should never select the webcam or microphone for a missing
+   card. Check the signal notices once while paused. Reconnect and refresh.
+   Choose both inputs deliberately. Reapply the same pair to test recovery.
+4. Follow the link to Accessibility, save preferences, return to the guide
+   and check the [dashboard walkthrough](ACCESSIBILITY.md#keyboard-and-screen-reader-checks).
+   Finish recordings before stopping with 5. Use 4 to verify the reader
+   stopped. Keep logs local unless redacted.
+
+For a hardware-free regression check, run `python tools/test_setup_windows.py`.
+It runs a disposable copy of the installer with simulated commands and
+downloads. On 2026-12-28 PowerShell 7 on macOS passed all ten runs, including
+a second install with an existing cast, a corrupt model download and a retry
+after a failed pronunciation merge. Windows PowerShell 5.1, the actual
+winget installers, audio routing and NVDA still need the walkthrough above.
 
 ## 1. Device enumeration
 
