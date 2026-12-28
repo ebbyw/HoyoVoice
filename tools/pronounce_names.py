@@ -302,8 +302,9 @@ FIXES = {
     "Sandrone": "San-droh-nay",
     "Sigewinne": "Seej-ween",
     "Wriothesley": "Rees-lee",
-    # tɪɡnˈɑɹɹi — the doubled rhotic again. Tignahri is tˈɪɡnɑɹi.
-    "Tighnari": "Tignahri",
+    # Literal "Tainari" starts with the vowel of "day" on both phonemizers.
+    # Tynahri keeps the vowel of "tie" and removes the hard g in Tignahri.
+    "Tighnari": "Tynahri",
     "Xilonen": "Shee-loh-nen",
     # --- Star Rail: pinyin ---
     "Bailu": "Bye-loo",
@@ -744,10 +745,10 @@ TERMS = {
     # mannequin. The feminine form needs its own entry.
     "Manekin": "Man-uh-kin",
     "Manekina": "Man-uh-kee-nah",
-    # 172: bɑɹbˈɑɾOz — "bar-BAH-doze", the t flapped. The z ending is
-    # right and stays. "Barbaytos" flaps the t in Kokoro and gave
-    # Qwen "bar-bye-toes". Barbeitoze keeps /eɪ/ and a hard t in Kokoro.
-    "Barbatos": "Barbeitoze",
+    # Barbeitoze kept a hard t but stressed BAR, heard as "Barbie toes"
+    # in both Kokoro voices. Barbaitoes puts the stress on BAY. Accept
+    # the American tapped t here to keep the middle vowel clear.
+    "Barbatos": "Barbaitoes",
     # 168: dˈʌnjɑɹzˌæd — "DUN-yar-zad", English vowels throughout.
     "Dunyarzad": "Doonyarzahd",
     # 197: ɪnˈæzjumən — the nation is "Ee-nah-zoo-mah" above, and the
