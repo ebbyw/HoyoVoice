@@ -7,6 +7,8 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-28
+
 ### Added
 
 - **Download log now separates voice matching from the playback queue.**
@@ -18,6 +20,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   zero additional milliseconds waiting for the gate.
 
 ### Fixed
+
+- **Windows playback keeps the selected output device.** Playback could
+  fall back to the Windows default even when the chosen device supported
+  the audio format. The worker threads that start playback now initialize
+  COM before opening a WASAPI stream.
 
 - **Snezhnograd and Imagenae flow as single words.** In a Qwen Realtime
   reading, “Snezh-noh-grahd” left gaps of about 450 and 310 ms inside the
