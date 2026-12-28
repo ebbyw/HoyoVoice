@@ -202,6 +202,43 @@ class RealtimeTests(unittest.TestCase):
                 self.assertEqual(live.events[-1]["sentence_mode"], "realtime")
                 self.assertEqual(len(speech.player.clips), 1)
 
+    def test_chats_and_pages_keep_the_realtime_voice(self):
+        import time
+        from test_cast_playback import reader as capture
+        from test_hsr_messages import SHOT_2
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+
+        def panel():
+            for _ in range(60):
+                speech.player.playing = False  # the simulated clip never ends
+                time.sleep(.005)  # a chunk renders on its own thread
+                yield SHOT_2, True, None
+
+        with capture("hsr", panel()), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"):
+            live.VOICES["characters"] = {"Rin Tohsaka": {"voice": "af_heart", "speed": 1.},
+                                         "Ebby": {"voice": "af_sarah", "speed": 1.}}
+            run_frames()
+            self.assertEqual([call.args[:2] for call in speech.qwen.synth.call_args_list], [
+                ("Ebby, are who here is over I heard it two necessary?", "Serena"),
+                ("Your, been is I old.", "Vivian")])
+            self.assertEqual([(e["action"], e["actor"]) for e in live.events],
+                             [("chat", "Serena"), ("chat", "Vivian")])
+            self.assertFalse(speech.tts.calls)
+        # Repeat plays a whole page. Realtime releases it as it arrives,
+        # so a page too long for regular Qwen still repeats in its voice.
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        page = ("The lighthouse keeper signed the report. " * 8).strip()
+        self.assertGreater(len(page), live.QWEN_COMBINE_LIMIT)
+        with conversation([]), patch.object(speech, "play"):
+            live.remember_story(None, page, acted=True, reader=True)
+            live.repeat_story(speech)
+            self.assertEqual(speech.qwen.synth.call_args.args[0], page)
+            self.assertFalse(speech.tts.calls)
+            self.assertTrue(live.events[-1]["actor"])
+
     def test_genshin_wrapped_rows_and_new_nameplate(self):
         from test_genshin_chrome import CHROME, block as box
         from test_cast_playback import reader as capture

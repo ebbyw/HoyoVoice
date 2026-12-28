@@ -213,6 +213,12 @@ SENTENCE_GAP = 0.08
 STREAM_MIN_SAMPLES = 24000
 # Bound the extra time to first audio when waiting for a whole dialogue box.
 QWEN_COMBINE_LIMIT = 200
+# Reader chunk size when Qwen speaks. Each chunk has to render inside the
+# one sounding before it, and the first is a single sentence. The Mac lab
+# renders at about half the audio's length (71 characters: 4.2 s of speech
+# in 1.9 s), so a 240-character chunk left three seconds of silence after
+# the opening sentence. Half that fits.
+QWEN_CHUNK = 120
 QWEN_TAKE_LIMIT = 480
 
 VAD_THRESHOLD = 0.5
@@ -3359,6 +3365,8 @@ class Story:
     # Spoken by the dialogue engine. A card, a bubble or a reply is, without
     # being a dialogue-box line that takes the speaker's name in front.
     acted: bool = False
+    # Came off the reader queue, where one item can be a whole page.
+    reader: bool = False
 
 
 # Log entries are clipped at 160 characters. A seven-option list needs the
@@ -3366,9 +3374,10 @@ class Story:
 last_story = deque(maxlen=1)
 
 
-def remember_story(speaker, text, *, options=None, dialogue=False, acted=None):
+def remember_story(speaker, text, *, options=None, dialogue=False, acted=None,
+                   reader=False):
     story = Story(speaker, text, options, dialogue,
-                  acted=dialogue if acted is None else acted)
+                  acted=dialogue if acted is None else acted, reader=reader)
     last_story.append(story)
     return story
 
@@ -3391,11 +3400,16 @@ def repeat_story(speech):
     else:
         spoken = text
     voice, base = pick_voice(speaker)
-    if (story.acted and getattr(getattr(speech, "qwen", None), "realtime", False)
-            and qwen_actor(speech, voice)):
+    realtime = getattr(getattr(speech, "qwen", None), "realtime", False)
+    # Repeat plays an item whole. Regular Qwen renders a take before its
+    # first word, so a page off the reader queue would be silent for half
+    # its length. It stays on Kokoro. Realtime plays it as it arrives.
+    acted = story.acted and not (
+        story.reader and not realtime and len(spoken) > QWEN_COMBINE_LIMIT)
+    if acted and realtime and qwen_actor(speech, voice):
         _, speed = speech.say(spoken, voice, base, note=story.note, features=features)
     else:
-        if story.acted:
+        if acted:
             audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
                                               note=story.note)
         else:
@@ -3405,7 +3419,7 @@ def repeat_story(speech):
         speech.play(audio, features=features)
     story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
-              **dialogue_log(speech, voice, story.acted))
+              **dialogue_log(speech, voice, acted))
 
 
 def qwen_cast(voice, qwen=None):
@@ -4722,8 +4736,12 @@ def main():
                 if skip_muted(spk, text):
                     continue
                 voice, base_speed = pick_voice(spk)
+                # A chat or a page is spoken by the dialogue engine too.
+                # Qwen takes smaller chunks, see QWEN_CHUNK.
                 read_active = {
-                    "chunks": deque(reader_chunks(text)), "spk": spk,
+                    "chunks": deque(reader_chunks(text, QWEN_CHUNK)
+                                    if qwen_actor(speech, voice)
+                                    else reader_chunks(text)), "spk": spk,
                     "voice": voice, "speed": base_speed, "text": text,
                     "kind": ("chat" if spk else
                              "chat notice" if chat is not None
@@ -4739,7 +4757,7 @@ def main():
                                      chunk=chunk, voice=read_active["voice"],
                                      spd=read_active["speed"]):
                         audio, speed, _ = speech.try_synth(
-                            spk, chunk, voice, spd)
+                            spk, chunk, voice, spd, dialogue=True)
                         if audio is not None and len(audio):
                             job["result"] = (audio, speed)
 
@@ -4758,9 +4776,13 @@ def main():
                     spk, text = read_active["spk"], read_active["text"]
                     kind, voice = read_active["kind"], read_active["voice"]
                     last_handled_norm = normalize_text(text)  # suppress repeats
-                    read_active["story"] = remember_story(spk, text)
+                    read_active["story"] = remember_story(
+                        spk, text, acted=True, reader=True)
+                    # Read after the first chunk rendered: a worker failure
+                    # has already put this voice back on Kokoro.
                     add_event(kind, "spoken", spk, text, voice, speed,
-                              can_replay=True, shot=True)
+                              can_replay=True, shot=True,
+                              actor=qwen_actor(speech, voice))
                     print(f"[{kind}{' ' + spk if spk else ''} → {voice}] "
                           f"{text[:70]}", flush=True)
             if qr is not None or chat is not None:
