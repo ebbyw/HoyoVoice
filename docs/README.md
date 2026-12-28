@@ -90,6 +90,23 @@ The median wait fell by 883 ms (74%) for the idle remark. An earlier cold run wa
 
 **Accuracy check.** At 736 ms one synthetic “Do you” sounded like “they use” to the preview. That is why short opening words get the full wait. With that guard, the preview released none of 360 matching samples early. The test covered 15 lines in four Kokoro voices, each cut at 672, 736 and 800 ms, with and without added white noise. In a separate comparison of the idle remark against “Break the shield!”, 9 of the 24 variants qualified for early playback. The rest waited for the full check. A mistaken early release can still cause brief overlap before the full check catches a match. [Timed dialogue tests](../tools/test_timed_dialogue.py) cover that handoff and fallback.
 
+#### Measuring a gameplay session
+
+Use **Download log** before Clear or restart. Under **VOICE MATCHING**, find **Qwen-Realtime** and start with the `speech detected` row. Its `wait_ms` measures how long an eligible line waited for playback approval, including the watcher's polling interval. Compare `path=preview` with `path=full` and check the sample counts. A fast preview on a few lines can coexist with a long wait on most of them. The summary also reports the median, nearest-rank 95th percentile and maximum. With fewer than 20 samples the 95th percentile is the maximum.
+
+The download keeps the latest 1,000 timed subtitles since launch or Clear, grouped by the engine selected for each line. The detail rows run oldest first. Match `id` to a shot number when present, or use the timestamp with the decision log. A pending read can gain more measurements on a later download. Skips have no playback wait. A line that started and later yielded keeps its start measurements.
+
+| Field | What the milliseconds measure |
+|---|---|
+| `confirmed_ms`, `queued_ms`, `ready_ms` | From first sight to confirmation, queue entry and first playable audio respectively. With `predicted=True`, audio can arrive before confirmation. `pcm=True` identifies streamed Qwen Realtime samples. |
+| `queue_ms` | Time the line was both queued and ready while earlier lines held the player. `ahead` counts those lines at entry. |
+| `wait_ms` | Additional wait once audio is ready and the line is first in the queue. `held=True` means the reader observed the voice gate actively holding ready audio. A quiet line can still wait one polling interval. |
+| `output_ms`, `play_ms` | From approval to player startup, and from first sight to that same startup. Hardware and headphone latency are outside this measurement. |
+| `preview_ms`, `full_ms`, `checks` | Duration of the short check and the first full check, plus the number of completed full checks. These can overlap synthesis, queueing and playback. Adding them to `wait_ms` double counts time. |
+| `match_ms` | From first sight to the matching transcript, even if an earlier line is still playing. |
+
+For a played line, `play_ms` is approximately `max(queued_ms, ready_ms) + queue_ms + wait_ms + output_ms` after rounding. The speech summary includes preview, full and timeout starts. Quiet, always-read and unavailable-recognizer starts appear separately. The timing section retains no recordings or transcripts.
+
 ### Player-advanced dialogue
 
 **Long sessions.** Silero processes 32 ms chunks. In one recorded Star Rail session, a processed voice scored 0.00 after minutes of music. Two staggered instances now reset every eight seconds. Once warm, the one with the longer history answers with four to eight seconds of context. The two failing lines scored 0.90 and 0.99 in the comparison. A 16-second reset period left the first at 0.59. [Bounded VAD tests](../tools/test_bounded_vad.py) cover the history window.

@@ -2672,6 +2672,8 @@ class Speech:
         self.prediction = Prediction()
         self.combat = CombatDialogue()
         self.timed = deque()
+        # Retain only scalar timings, never the audio, render or transcript.
+        self.match_timings = deque(maxlen=1000)
         self.adaptive = AdaptiveOCR()
         self.combine_sentences = False
         if self.qwen:
@@ -2786,6 +2788,7 @@ class Speech:
                     line.render.cancelled.set()
                     if not line.started:
                         line.event.update(action="queue cleared", cls="skip")
+                        line.timing["outcome"] = "cleared"
                 self.timed.clear()
             if not keep_timed and hasattr(self, "prediction"):
                 self.prediction.reset()
@@ -3049,12 +3052,18 @@ class Speech:
             self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
 
-    def enqueue_timed(self, line):
+    def enqueue_timed(self, line, *, engine="Kokoro"):
         with self._play_lock:
             if self.timed:
                 self.timed[-1].close(line.start)
             else:
                 self.stop(keep_timed=True)
+            line.queued = time.monotonic()
+            line.timing.update(id=line.event.get("id"), time=line.event.get("t"),
+                               engine=engine, queued_ms=line.ms(line.queued),
+                               predicted=line.predicted, confirmed_ms=line.ms(line.confirmed),
+                               ahead=len(self.timed), outcome="queued")
+            self.match_timings.append(line.timing)
             self.timed.append(line)
             self.advance_timed()
 
@@ -3067,10 +3076,13 @@ class Speech:
                 line.waiting = line.check(allow_preview=LATE_YIELD)
         while self.timed:
             line = self.timed[0]
+            if line.head is None:
+                line.head = time.monotonic() if line.timing["ahead"] else line.queued
             if line.started and not self._sounding():
                 self.timed.popleft()
                 continue
             if line.matched and (not line.started or LATE_YIELD):
+                line.timing["outcome"] = "yielded" if line.started else "skipped"
                 line.render.cancelled.set()
                 if line.started:
                     self.stop(keep_timed=True)
@@ -3086,26 +3098,35 @@ class Speech:
                 self.timed.popleft()
                 continue
             render = line.render
+            if not line.started and line.waiting and render.first_audio is not None:
+                line.timing["held"] = True
             if line.started or line.waiting or not render.ready.is_set():
                 return
+            allowed = time.monotonic()
             clips, done = render.take()
             if not clips and line.retry:
                 # A speculative Qwen take failed before publishing audio.
                 # Keep its place while the normal fallback renders.
                 self.prediction.discarded += 1
                 line.predicted = False
+                line.timing["retry"] = True
                 line.render = DialogueRender()
                 threading.Thread(target=line.render.run, args=(self, *line.retry, False),
                                  kwargs={"note": line.note}, daemon=True).start()
                 line.retry = None
                 return
             if not clips:
+                line.timing["outcome"] = "synth_failed"
                 line.event.update(action=f"synth failed — {render.error or 'no audio'}", cls="yield")
                 self.timed.popleft()
                 continue
+            path = line.release_path(allowed)
             self.play(self.join(clips), features=line.features,
                       stream=None if done else render, timed=True)
             line.started = True
+            line.log_start(allowed, self.t_play, path)
+            if line.timing["engine"] == "Qwen-Realtime":
+                line.timing["pcm"] = render.pcm
             line.event.update(action=line.kind, cls="spoken", speed=render.speed,
                               mixed=render.mixed)
             if line.fast:
@@ -4098,6 +4119,8 @@ def handle_commands(speech, recent_lines):
             # ALREADY on screen is not re-read: `fired_key` still holds it,
             # so pressing Clear can't make the app start talking at you.
             events.clear()
+            if hasattr(speech, "match_timings"):
+                speech.match_timings.clear()
             last_story.clear()
             clear_direction(speech)
             n = len(recent_lines)
@@ -4319,6 +4342,7 @@ def main():
         return data
 
     port = start_webui({"events": events, "voices": VOICES,
+                        "match_timings": getattr(speech, "match_timings", ()),
                         "speech": speech,
                         "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
@@ -5894,12 +5918,13 @@ def main():
                         always_read(name), screen_kind, fast=quick_since is not None,
                         observed_at=None if ext_base else observed_at,
                         predicted=full_since is not None, note=note, cue=cue,
-                        continuation=bool(following_prefix))
+                        continuation=bool(following_prefix), confirmed=confirmed_at)
                     if line.predicted:
                         line.retry = (rendered, voice, base_speed)
                     if line.fast:
                         combat.miss()
-                    speech.enqueue_timed(line)
+                    engine = "Qwen-Realtime" if realtime else "Qwen" if by_qwen else "Kokoro"
+                    speech.enqueue_timed(line, engine=engine)
                     last_handled_norm = yield_state["last_spoken_norm"] = new_norm
                     yield_state["speaker"] = name
                     yield_state["event_id"] = line.event["id"]

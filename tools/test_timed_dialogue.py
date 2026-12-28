@@ -8,6 +8,8 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 from test_dialogue_stream import Engine, make_speech
+from test_dashboard_privacy import client_for
+from test_webui_log import make_shared
 import live
 import timed_dialogue as td
 
@@ -36,6 +38,50 @@ class FieldTests(unittest.TestCase):
         self.speech._next_clip = time.monotonic()
         self.speech.advance_dialogue()
         self.speech.advance_timed()
+
+    def test_first_pcm_block_is_ready_even_before_confirmation(self):
+        line = self.line("Look out!", 1, start=100.)
+        line.render = live.DialogueRender()
+        with patch.object(live.time, "monotonic", side_effect=[100.1, 100.4]):
+            line.render.publish_pcm(np.ones(128), "Mira")
+            line.render.publish_pcm(np.ones(128), "Mira")
+        line.confirmed = 100.3
+        line.queued = 100.32
+        line.head = 100.6
+        line.released = True
+        line.log_start(100.9, 100.92, line.release_path(100.9))
+        self.assertEqual(line.timing, dict(outcome="played", path="preview",
+                                           ready_ms=100, queue_ms=280, wait_ms=300,
+                                           output_ms=20, play_ms=920))
+
+    def test_download_groups_engines_and_excludes_unplayed_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "session.log"
+            log.write_text("", encoding="utf-8")
+            shared = make_shared(log)
+            history = self.speech.match_timings
+            shared["match_timings"] = history
+            client = client_for(shared)
+            def download():
+                response = client.get("/log.txt")
+                self.assertEqual(response.status_code, 200)
+                body = response.get_data(as_text=True)
+                self.assertNotIn("INCOMPLETE", body)
+                return body
+            self.assertIn("latest 0 timed subtitles", download())
+            for i in range(1, 21):
+                history.append(dict(engine="Qwen-Realtime", id=i, preview_ms=80,
+                                    path="preview", wait_ms=i, outcome="played"))
+            history.append(dict(engine="Qwen-Realtime", outcome="skipped", full_ms=720))
+            history.append(dict(engine="Qwen-Realtime", outcome="queued"))
+            history.append(dict(engine="Kokoro", outcome="played", path="quiet", wait_ms=41))
+            body = download()
+            self.assertIn("VOICE MATCHING", body)
+            self.assertIn("Qwen-Realtime n=22 played=20 queued=1 skipped=1", body)
+            self.assertIn("path=preview wait_ms[n=20 median=10.5 p95=19 max=20]", body)
+            self.assertIn("path=quiet wait_ms[n=1 median=41", body)
+            self.assertIn("full_ms[n=1 median=720", body)
+            self.assertIn("id=20 preview_ms=80", body)
 
     def test_stream_gap_and_order(self):
         a = self.line("One. Two.", 1, finished=False)
@@ -96,6 +142,10 @@ class FieldTests(unittest.TestCase):
             self.assertFalse(a.matched)
             self.finish_clip()
             self.assertEqual(b.event["cls"], "skip")
+            self.assertIn("full_ms", b.timing)
+            self.assertIn("match_ms", b.timing)
+            self.assertNotIn("wait_ms", b.timing)
+            self.assertNotIn("Break the shield", str(b.timing))
             self.assertEqual(len(self.speech.player.clips), 1)
             self.assertTrue(decode.called)
 
@@ -143,6 +193,9 @@ class FieldTests(unittest.TestCase):
                 self.speech.advance_timed()
             full.assert_called_once()
             self.assertEqual(line.event["cls"], "yield")
+            self.assertEqual(line.timing["outcome"], "yielded")
+            self.assertEqual(line.timing["path"], "preview")
+            self.assertIn("preview_ms", line.timing)
 
     def test_unsupported_preview_keeps_normal_gate(self):
         start = time.monotonic() - .7

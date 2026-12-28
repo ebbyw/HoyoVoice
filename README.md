@@ -314,7 +314,7 @@ A recording with no reads has **only the game track**. macOS records H.264 throu
 
 ## Debugging a session
 
-1. **Download log** before clearing the log or restarting. It includes the build, environment, analytics, cast, decisions and console output. Look for `↳ synth heard:` to see how a name or stammer was pronounced.
+1. **Download log** before clearing the log or restarting. It includes the build, environment, analytics, cast, decisions and console output. For timed Genshin dialogue, [VOICE MATCHING](docs/README.md#measuring-a-gameplay-session) separates the wait for game speech from synthesis, queued lines and output startup. Look for `↳ synth heard:` to see how a name or stammer was pronounced.
 2. For a screen problem, save a [screenshot](#recording-and-screenshots). For events with a camera icon, the log's shot number also points to `captures/shots/<id>.jpg` and, when available, `captures/shots/<id>.json`. Copy these while the session is fresh. The app rotates old shots and reuses IDs.
 3. For a timing problem, note the timestamp and replay a short section of the recording. Replace `recording.mp4` with your own path. The examples start 68 seconds in and run for 30 seconds.
 
