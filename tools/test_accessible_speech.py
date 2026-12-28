@@ -23,7 +23,9 @@ def test_synthesis_only():
         assert live.choice_synthesis_text(["Yes", "No"]) == (
             "2 choices. Option 1, Yes … Option 2, No")
         assert live.choice_features(["Yes", "No"]) == ("number_choices",)
-        assert not live.choice_features(["Yes", "No", "Maybe"])
+        assert live.choice_features(["Yes", "No", "Maybe"]) == ("number_choices",)
+        # A numbered reply is tied to the screen the way a list is.
+        assert live.choice_watched(["Yes", "No"])
 
 
 def test_long_menu():
@@ -37,9 +39,12 @@ def test_long_menu():
     rows += [dict(text="Paimon", x=.469, y=.212, w=.061, h=.029, confidence=1.),
              dict(text="Can I help you?", x=.43, y=.167, w=.14, h=.034, confidence=1.)]
     assert profile.classify(rows)["choices"] == choices
-    with patch.object(live, "accessibility_on", {"longer_choices"}.__contains__):
-        assert live.choice_features(choices) == ("longer_choices",)
-        assert not live.choice_features(choices[:2])
+    # A list is read with every option off. It has to be on screen when
+    # it is read, where a one- or two-option reply may trail the screen.
+    with patch.object(live, "accessibility_on", lambda key: False):
+        assert not live.choice_features(choices)
+        assert live.choice_watched(choices) and live.choice_watched(choices[:3])
+        assert not live.choice_watched(choices[:2])
         assert live.choice_synthesis_text(choices) == " … ".join(choices)
     with patch.object(live, "accessibility_on", lambda key: True):
         rendered = live.choice_synthesis_text(choices)
@@ -60,7 +65,7 @@ def test_playback_exit():
     speech.player = Mock(playing=True)
     speech.sf = Mock()
     speech.trim = lambda audio: audio
-    speech.play([1], features=("longer_choices",), prompt="Yes No Maybe")
+    speech.play([1], prompt="Yes No Maybe")
     speech.player.stop.reset_mock()
     for visible in ("", "Yes No Maybe", ""):
         speech.check_prompt(visible)

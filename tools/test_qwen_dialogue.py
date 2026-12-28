@@ -540,22 +540,67 @@ def main():
             assert engine.calls and speech.qwen.cached.call_count == rendered
             assert live.events[-1]["actor"] is None
 
-        # Three or more options are a menu. Its first word must not wait
-        # for a whole list to render, so it stays on Kokoro.
-        assert live.choice_dialogue(reply) and live.choice_dialogue(reply[:1])
-        assert not live.choice_dialogue(reply + ["Leave."])
-        speech = make_reader(engine)
-        speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
-        engine.calls.clear()
-        menu = [f"Destination {i}" for i in range(1, 4)]
-        with patch.dict(live.VOICES["settings"],
-                        accessibility={"enabled": True, "longer_choices": True}), \
-                patch.object(speech, "play"):
-            live.remember_story("Trailblazer", " … ".join(menu), options=menu,
-                                dialogue=live.choice_dialogue(menu))
-            live.repeat_story(speech)
-        assert engine.calls and not speech.qwen.cached.called
-        assert live.events[-1]["actor"] is None
+        # Three or more options are a menu, read with no option turned on.
+        # Qwen renders a take whole, so
+        # the list is one take per option and plays as each is ready: the
+        # first word waits for one option, never for the whole list.
+        assert live.choice_take(reply) and live.choice_take(reply[:1])
+        assert not live.choice_take(reply + ["Leave."])
+        menu = ["Leave it for now.", *reply]  # top to bottom on screen
+        for numbered in (False, True):
+            with patch.object(live, "accessibility_on", lambda key: numbered):
+                parts = live.choice_parts(menu)
+                assert len(parts) == 3 and parts[-1].endswith(menu[-1])
+                assert parts[0].startswith("3 choices. Option 1, " if numbered else menu[0])
+                assert " … ".join(parts) == live.choice_synthesis_text(menu)
+
+        def wait_for(count):
+            deadline = time.monotonic() + 2
+            while speech.qwen.cached.call_count < count and time.monotonic() < deadline:
+                time.sleep(.005)
+            return speech.qwen.cached.call_count
+
+        for pinned in (False, True):
+            speech = make_reader(engine)
+            speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+            engine.calls.clear()
+            prompt = dialogue("What happened?", choices=True) + [
+                block(menu[0], .711, .485, w=.12, h=.029)]
+
+            def frames():
+                for index in range(40):
+                    if index == 4:  # the line under the list has finished
+                        speech.player.playing = False
+                    time.sleep(.005)  # the options render on their own thread
+                    yield prompt, True, None
+
+            with conversation(frames()), \
+                    patch.object(live, "Speech", return_value=speech), \
+                    patch.object(speech, "warm_qwen"), \
+                    patch.object(live, "is_voiced", return_value=False), \
+                    patch.dict(live.VOICES["settings"],
+                               qwen_voices={"af_heart": "kokoro"} if pinned else {}):
+                run_frames()
+                assert [e["action"] for e in live.events] == ["spoken", "choice (read)"]
+                assert live.events[-1]["text"] == " … ".join(menu)
+                said = [c.args[0] for c in speech.qwen.cached.call_args_list]
+                if pinned:
+                    assert not said and engine.calls[-1][0].endswith(menu[-1])
+                    assert live.events[-1]["actor"] is None
+                    continue
+                assert said == ["What happened?", *menu] and not engine.calls, said
+                assert live.events[-1]["actor"] == "Serena"
+                # Only the first option has played. The player takes the
+                # rest in order as they arrive.
+                assert len(speech.player.clips) == 2
+                speech.qwen.closed = False  # main() closed the worker on exit
+                speech.qwen.cached.reset_mock()
+                with patch.object(speech, "play") as play:
+                    live.repeat_story(speech)
+                    assert wait_for(3) == 3 and not engine.calls
+                    assert [c.args[0] for c in speech.qwen.cached.call_args_list] == menu
+                    assert play.call_args.kwargs["features"] == ("repeat",)
+                assert live.events[-1]["actor"] == "Serena"
 
         speech = make_reader(engine)
         speech.qwen.cached = Mock(side_effect=OSError("simulated GPU failure"))

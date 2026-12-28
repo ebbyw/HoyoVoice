@@ -239,6 +239,24 @@ class RealtimeTests(unittest.TestCase):
             self.assertFalse(speech.tts.calls)
             self.assertTrue(live.events[-1]["actor"])
 
+    def test_long_choice_list_is_one_take_per_option(self):
+        import time
+        speech = reader()
+        speech.qwen.synth = Mock(return_value=BLOCK)
+        menu = ["Leave it for now.", "Any sign of the missing cart?", "Maybe it rolled away."]
+        with conversation([]), patch.object(speech, "play") as play:
+            live.VOICES["characters"]["Trailblazer"] = {"voice": "af_heart", "speed": 1.}
+            live.remember_story("Trailblazer", " … ".join(menu), options=menu, acted=True)
+            live.repeat_story(speech)
+            deadline = time.monotonic() + 2
+            while speech.qwen.synth.call_count < 3 and time.monotonic() < deadline:
+                time.sleep(.005)
+            self.assertEqual([call.args[:2] for call in speech.qwen.synth.call_args_list],
+                             [(option, "Serena") for option in menu])
+            self.assertEqual(play.call_args.kwargs["features"], ("repeat",))
+            self.assertFalse(speech.tts.calls)
+            self.assertEqual(live.events[-1]["actor"], "Serena")
+
     def test_genshin_wrapped_rows_and_new_nameplate(self):
         from test_genshin_chrome import CHROME, block as box
         from test_cast_playback import reader as capture

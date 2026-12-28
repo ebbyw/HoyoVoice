@@ -118,9 +118,8 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
 **Save settings**. Turning the master switch off keeps your choices for later.
 **Reset accessibility settings** clears just these preferences.
 
-- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads,
-  include recognized prompts with three or more choices, or number choices
-  from top to bottom. A number tells you the order on screen. It cannot tell
+- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads, or
+  number choices from top to bottom. A number tells you the order on screen. It cannot tell
   you which option is highlighted or select it for you.
 - **Read tracked objectives** announces the active Genshin objective when it
   changes, including the quest title if visible. Walking closer to the marker
@@ -233,7 +232,7 @@ The catalog includes American and British English voices, plus voices from Spani
 |---|---|
 | Dialogue | The speaker's cast voice when the game leaves the line silent. |
 | Story choices with one or two options | The player's voice after the preceding line, when there is a gap in speech. Two options have a pause between them. The defaults are `Traveler` and `Trailblazer`. |
-| Three or more options | Logged as a menu and left silent by default. [Read longer choice lists](#optional-accessibility-controls) can speak recognized prompts. The reader can also reject a list without a speaker, such as map destinations. |
+| Three or more options | The player's voice, with a pause between options. The list has to be on screen when it is read, and leaving it stops the read. The reader rejects a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
 | Genshin Quest and Gadget inventory | Optional [item names and descriptions](#optional-accessibility-controls) from the selected card. Both start off. |

@@ -39,11 +39,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   screenshot or recognized text to the session log.
 
 - **Optional accessibility controls.** The dashboard links to a separate
-  page for speaker names, longer prompts, choice numbering, repeat and stop
-  controls, keyboard shortcuts and screen-reader status announcements.
-  All start off. In a Genshin replay, Katheryne’s guild menu stayed silent
-  by default. With longer lists and numbering enabled, the reader sent all
-  seven options to synthesis in order, including the top reward option.
+  page for speaker names, choice numbering, repeat and stop controls,
+  keyboard shortcuts and screen-reader status announcements. All start off.
+  In a Genshin replay with numbering enabled, the reader sent all seven
+  options of Katheryne’s guild menu to synthesis in order, including the
+  top reward option.
   Repeat keeps the full list because the dashboard log cuts off at 160
   characters, partway through that prompt. Repeating a page while its title
   was playing used to read the whole page and then both remaining chunks
@@ -100,6 +100,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   after rendering had stopped. The live reader still requires a capture card.
 
 ### Changed
+
+- **Choice lists of three or more options are read.** They used to be
+  logged as a menu and left silent. The reader now speaks a recognized list
+  in the player's voice, the way it speaks a one- or two-option reply. The
+  list has to be on screen when it is read, and leaving it stops the read.
+  A list without a speaker beside it, such as map destinations, is still
+  rejected.
 
 - **Longer replies can start after the first sentence.** When a confirmed
   line has at least a second of opening audio ready, the reader can play it

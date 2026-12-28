@@ -202,7 +202,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <p id="engineInfo" role="status">Checking the reader…</p>
       <p id="engineError" role="alert" hidden></p>
       <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
-        Menus, lists of three or more choices and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
+        Menus, screen reading and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
       <div id="sentenceRow" hidden>
         <label><input type="checkbox" id="qwenRealtime" aria-describedby="realtimeHelp"
           onchange="updateEngine('/api/qwen-realtime',{enabled:this.checked})">Qwen Realtime</label>

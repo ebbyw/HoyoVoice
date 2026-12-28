@@ -34,6 +34,12 @@ class DialogueRender:
                 self._clips.append(audio)
                 self.ready.set()
 
+    def finish(self):
+        """For a worker that publishes its own clips: no more are coming."""
+        with self._lock:
+            self._done = True
+            self.ready.set()
+
     def prepare(self, take):
         # Qwen serializes requests and checks cancellation between blocks.
         # A prediction never calls the regular Kokoro fallback on its own.
