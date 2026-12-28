@@ -84,8 +84,16 @@ class RealtimeOutput:
             raise self._sd.CallbackStop
 
     def close(self):
-        if not self.finished.is_set():
-            self.output.abort()
-        self.output.close()
+        # An unplugged endpoint can reject both calls. Always release it
+        # and let the playback watcher continue serving subsequent lines.
+        try:
+            if not self.finished.is_set():
+                self.output.abort()
+        except Exception as exc:
+            print(f"[Qwen Realtime] abort failed: {exc}", flush=True)
+        try:
+            self.output.close()
+        except Exception as exc:
+            print(f"[Qwen Realtime] close failed: {exc}", flush=True)
         print(f"[Qwen Realtime] buffer ran dry for {1000*self.starved/self.rate:.0f} ms, "
               f"{self.underflows} device underflows", flush=True)

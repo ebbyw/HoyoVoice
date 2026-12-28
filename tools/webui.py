@@ -605,7 +605,7 @@ async function tick(){
       // A voice with its own Qwen voice print speaks dialogue as itself.
       if(actor===x) return name+' (qw)';
       // Otherwise Qwen speaks its dialogue with a borrowed preset. Either
-      // way the saved Kokoro voice still reads menus and choices.
+      // way the saved Kokoro voice still handles screen reading.
       if(actor) return actor+' (qw) · '+x+' (ko)';
       return name+' (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');

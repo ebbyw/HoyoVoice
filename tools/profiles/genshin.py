@@ -849,6 +849,9 @@ class Genshin(Profile):
                    and b["y"] < 0.10 and b["x"] + b["w"] / 2 > 0.70
                    for b in self.confident(blocks))
 
+    # Keep the hint strip, speaker plate, wrapped rows, HP bar and UID in view.
+    COMBAT_ROI = {"x": (0., 1.), "y": (0., .32)}
+
     def combat_hud(self, blocks):
         """A centered HP fraction below the dialogue band, away from UI counters."""
         return (any(.38 <= b["x"] + b["w"] / 2 <= .62

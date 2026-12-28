@@ -39,7 +39,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
-from combat_dialogue import BOTTOM, REFRESH_AFTER, CombatDialogue  # noqa: E402
+from combat_dialogue import REFRESH_AFTER, CombatDialogue  # noqa: E402
 from dialogue_prediction import Prediction, Take  # noqa: E402
 from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
@@ -2972,12 +2972,15 @@ class Speech:
         self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def _play_clip(self, audio):
-        audio = self.trim(audio)
+    def _play_clip(self, audio, *, pcm=False):
+        # If the continuous device failed to open, even a mid-word block
+        # can land here. Only complete sentences have padding to trim.
+        if not pcm:
+            audio = self.trim(audio)
         self.sf.write(WAV, audio, 24000)
         self.player.play(WAV, audio, 24000)
         started = time.monotonic()
-        self._next_clip = started + len(audio) / 24000 + SENTENCE_GAP
+        self._next_clip = started + len(audio) / 24000 + (0 if pcm else SENTENCE_GAP)
         if recording["on"]:
             offset = started - recording["t0"]
             clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
@@ -3012,7 +3015,8 @@ class Speech:
             self._features = features
             self._prompt = prompt
             self._prompt_missed = False
-            if stream is not None and getattr(stream, "pcm", False):
+            pcm = getattr(stream, "pcm", False)
+            if pcm:
                 from realtime_output import RealtimeOutput
                 try:
                     self._pcm = RealtimeOutput(self.player, audio, recording["on"])
@@ -3020,7 +3024,7 @@ class Speech:
                     print(f"[Qwen Realtime] output unavailable, using clip playback: {exc}",
                           flush=True)
             self.t_play = (time.monotonic() if getattr(self, "_pcm", None) is not None
-                           else self._play_clip(audio))
+                           else self._play_clip(audio, pcm=pcm))
             self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
 
@@ -3044,7 +3048,7 @@ class Speech:
         if clips:
             # Keep the original t_play, VO window, log entry and Repeat.
             due = self._next_clip
-            started = self._play_clip(self.join(clips))
+            started = self._play_clip(self.join(clips), pcm=self._stream.pcm)
             if self._stream.event is not None:
                 self._stream.event["mixed"] = self._stream.mixed
             if started - due > .1:  # two watcher ticks beyond the planned gap
@@ -3066,7 +3070,7 @@ class Speech:
             clips, done = render.take()
             if not clips:
                 print(f"[Qwen Realtime] {render.error or 'No speech to play'}", flush=True)
-                return 0, 1.
+                return None
             self.play(self.join(clips), features=features, stream=None if done else render)
             return round(1000 * (time.monotonic() - started)), render.speed
         audio, speed, synth_ms = self.synth(text, voice, base_speed, dialogue=True, note=note)
@@ -3555,7 +3559,10 @@ def repeat_story(speech):
         speed = render.speed
         speech.play(audio, features=features, stream=stream)
     elif acted and realtime and qwen_actor(speech, voice):
-        _, speed = speech.say(spoken, voice, base, note=story.note, features=features)
+        result = speech.say(spoken, voice, base, note=story.note, features=features)
+        if result is None:
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        _, speed = result
     else:
         if acted:
             audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
@@ -3786,10 +3793,10 @@ def handle_commands(speech, recent_lines):
             print(f"[cast] {char} → {voice}", flush=True)
             for e in reversed(events):
                 if e["speaker"] == char and e["can_replay"]:
-                    speech.say(e["text"], voice,
-                               VOICES["characters"][char].get("speed", 1.0))
-                    add_event("re-read", "spoken", char, e["text"], voice,
-                              **dialogue_log(speech, voice))
+                    if speech.say(e["text"], voice,
+                                  VOICES["characters"][char].get("speed", 1.0)) is not None:
+                        add_event("re-read", "spoken", char, e["text"], voice,
+                                  **dialogue_log(speech, voice))
                     break
         elif cmd[0] == "setdefault":
             # narrator / female / male slots, from the dashboard's pinned
@@ -3811,25 +3818,25 @@ def handle_commands(speech, recent_lines):
                              if not e["speaker"] and e["can_replay"]),
                             None) if slot == "narrator" else None
                 if last:
-                    speech.say(last["text"], voice)
-                    add_event("re-read", "spoken", None, last["text"], voice,
-                              **dialogue_log(speech, voice))
+                    if speech.say(last["text"], voice) is not None:
+                        add_event("re-read", "spoken", None, last["text"], voice,
+                                  **dialogue_log(speech, voice))
                 else:
                     speech.say(SMOKE_LINE, voice)
         elif cmd[0] == "replay":
             e = next((x for x in events if x["id"] == cmd[1]), None)
             if e and e["can_replay"]:
                 voice, base = pick_voice(e["speaker"])
-                speech.say(e["text"], voice, base)
-                add_event("re-read", "spoken", e["speaker"], e["text"], voice,
-                          **dialogue_log(speech, voice))
+                if speech.say(e["text"], voice, base) is not None:
+                    add_event("re-read", "spoken", e["speaker"], e["text"], voice,
+                              **dialogue_log(speech, voice))
         elif cmd[0] == "say":
             _, text, voice = cmd
             if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
                 continue
-            speech.say(text, voice)
-            add_event("test", "spoken", None, text, voice,
-                      **dialogue_log(speech, voice))
+            if speech.say(text, voice) is not None:
+                add_event("test", "spoken", None, text, voice,
+                          **dialogue_log(speech, voice))
         elif cmd[0] == "qwen_voice":
             # The Casting picker. The webui validated both values; keep the
             # guard, as for the default slots.
@@ -4016,7 +4023,7 @@ def hud_enabled():
     return game.profile.name == "genshin" and any(accessibility_on(k) for k in FEATURES)
 
 
-def read_frame(ocr, combat=None):
+def read_frame(ocr, combat=None, *, confirm_prediction=False):
     """Return blocks, whether OCR ran, and any gray image for calibration."""
     # cheap pixel gate first: while the text region is identical to
     # the previous frame, REPLAY the previous blocks through the
@@ -4040,8 +4047,8 @@ def read_frame(ocr, combat=None):
         limit = min(limit, REFRESH_AFTER)
     due = anchor_state["crop_run"] >= limit
     # The pixel gate watches existing boxes. A second row can appear
-    # outside them, so confirm a new combat call with a fresh OCR read.
-    confirm = bool(combat and combat.seen == 1)
+    # outside them, so confirm a prediction or combat call with a fresh OCR read.
+    confirm = confirm_prediction or (combat is not None and combat.seen == 1)
     if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due or confirm):
         anchor_state["crop_run"] += 1
         return latest_ocr["blocks"], False, None
@@ -4080,19 +4087,20 @@ def read_frame(ocr, combat=None):
     # Prefer existing calibrated regions. Between full refreshes, an
     # observed combat HUD can supply a region even without story anchors.
     if combat and combat.scanning and roi is None:
-        roi = BOTTOM
+        roi = game.profile.COMBAT_ROI
     if due or not (roi is not None and anchor_state["roi"]
                    and ocr.supports_regions()):
         roi = None
     t0 = time.monotonic()
     blocks = ocr.recognize(FRAME, roi)
     if combat:
-        if blocks is not None and (roi is BOTTOM or roi is None):
-            samples = combat.bottom_ms if roi is BOTTOM else combat.full_ms
+        bottom = roi is game.profile.COMBAT_ROI
+        if blocks is not None and (bottom or roi is None):
+            samples = combat.bottom_ms if bottom else combat.full_ms
             samples.append((time.monotonic() - t0) * 1000)
-        combat.scanning = bool(blocks and (roi is None or roi is BOTTOM)
+        combat.scanning = bool(blocks and (roi is None or bottom)
                                and game.profile.combat_hud(blocks))
-        if roi is BOTTOM and not combat.scanning:
+        if bottom and not combat.scanning:
             # A menu, a choice or missing HP could change the meaning of
             # this crop. Never classify the partial screen in that case.
             gate.reset()
@@ -4624,10 +4632,9 @@ def main():
             fast = (combat and combat.enabled and game.profile.name == "genshin"
                     and speech.qwen and speech.qwen.realtime and not speech.qwen.failed
                     and not replay)
-            if fast:
-                blocks, fresh_read, frame_gray = read_frame(ocr, combat)
-            else:
-                blocks, fresh_read, frame_gray = read_frame(ocr)
+            blocks, fresh_read, frame_gray = read_frame(
+                ocr, combat if fast else None,
+                confirm_prediction=bool(prediction and prediction.matches == 1))
             full_read = fresh_read and latest_ocr.get("full", True)
             # A dashboard game change takes effect even on a blank frame.
             # Only nonempty reads can vote for an automatic profile switch.

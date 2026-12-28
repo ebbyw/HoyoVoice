@@ -25,6 +25,17 @@ class PredictionTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_second_observation_rechecks_pixels_outside_old_boxes(self):
+        gate, ocr = Mock(), Mock()
+        gate.unchanged.side_effect = lambda *args, force: not force
+        ocr.recognize.return_value = dialogue(ALT)
+        with (patch.object(live, "gate", gate),
+              patch.object(live, "latest_ocr", {"text_blocks": [], "blocks": dialogue(LINE)}),
+              patch.dict(live.anchor_state, enabled=False, crop_run=0)):
+            blocks, fresh, _ = live.read_frame(ocr, confirm_prediction=True)
+            self.assertTrue(fresh)
+            self.assertEqual(blocks, dialogue(ALT))
+
     def test_only_unique_whole_lines_including_cached_maps(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "lines.txt"
@@ -68,6 +79,9 @@ class PredictionTests(unittest.TestCase):
                 patch.object(live, "is_voiced", return_value=voiced):
             live.VOICES["settings"]["textmap"] = {"hsr": "fixture"}
             run_frames()
+            if speech.prediction.used:
+                self.assertTrue(any(c.kwargs.get("confirm_prediction")
+                                    for c in live.read_frame.call_args_list))
             self.assertNotIn(OPENING, [e.get("text") for e in live.events])
         return speech
 
