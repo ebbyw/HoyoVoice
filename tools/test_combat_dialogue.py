@@ -105,6 +105,12 @@ class CombatTests(unittest.TestCase):
             self.assertEqual(len(speech.player.clips), 3)
             self.assertFalse(speech.player.cut.is_set())
             self.assertEqual(speech.combat.accelerated, 3)
+            self.assertEqual([r["ahead"] for r in speech.match_timings], [0, 1, 2])
+            for row in speech.match_timings:
+                self.assertEqual(row["engine"], "Qwen-Realtime")
+                self.assertTrue(row["pcm"])
+                self.assertEqual(row["outcome"], "played")
+                self.assertLessEqual(row["ready_ms"], row["play_ms"])
             self.assertEqual(speech.qwen.synth.call_count, 3)
             self.assertEqual(speech.prediction.used, 3 if enabled else 0)
 

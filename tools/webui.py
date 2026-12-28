@@ -17,9 +17,11 @@ import threading
 import time
 import traceback
 import uuid
+from collections import Counter
 from concurrent.futures import Future, TimeoutError
 from datetime import datetime
 from pathlib import Path
+from statistics import median
 from urllib.parse import urlsplit
 
 from flask import Flask, Response, jsonify, request, send_from_directory
@@ -780,6 +782,48 @@ def _recordings(shared):
         return []
 
 
+def _matching_log(history):
+    # The decoder may finish a late check during download. Summaries and
+    # individual entries must describe the same snapshot.
+    rows = [row.copy() for row in list(history)]
+    out = [f"VOICE MATCHING (ms, latest {len(rows)} timed subtitles)"]
+    if not rows:
+        return out
+    out += [
+        "  wait_ms = ready and first in queue to playback approval, including polling",
+        "  queue_ms = time ready behind earlier lines, play_ms = first sight to player start",
+        "  preview_ms and full_ms = first decode durations, concurrent with synthesis",
+    ]
+
+    def distribution(group, field):
+        values = sorted(r[field] for r in group if field in r)
+        if not values:
+            return ""
+        p95 = values[math.ceil(.95 * len(values)) - 1]
+        return f" {field}[n={len(values)} median={median(values):g} p95={p95} max={values[-1]}]"
+
+    for engine in sorted({r["engine"] for r in rows}):
+        group = [r for r in rows if r["engine"] == engine]
+        counts = Counter(r["outcome"] for r in group)
+        outcomes = " ".join(f"{key}={counts[key]}" for key in sorted(counts))
+        out.append(f"  {engine} n={len(group)} {outcomes}")
+        for fields in (("preview_ms", "full_ms", "ready_ms"),
+                       ("queue_ms", "wait_ms", "output_ms", "play_ms")):
+            summary = "".join(distribution(group, field) for field in fields)
+            if summary:
+                out.append("   " + summary)
+        gated = [r for r in group if r.get("path") in ("preview", "full", "timeout")]
+        if gated:
+            out.append("    speech detected" + distribution(gated, "wait_ms"))
+        for path in sorted({r["path"] for r in group if "path" in r}):
+            subset = [r for r in group if r.get("path") == path]
+            out.append(f"    path={path}" + distribution(subset, "wait_ms"))
+    out.append("  Per line (oldest first)")
+    for row in rows:
+        out.append("    " + " ".join(f"{key}={value}" for key, value in row.items()))
+    return out
+
+
 def start_webui(shared, port=DASHBOARD_PORT):
     logging.getLogger("werkzeug").setLevel(logging.WARNING)
     app = Flask("hoyovoice")
@@ -897,8 +941,9 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 "ANALYTICS",
                 "  " + "   ".join(f"{k}={v}" for k, v in m.items()),
                 "",
-                "CASTING",
             ]
+            out += _matching_log(shared.get("match_timings", ()))
+            out += ["", "CASTING"]
             for ch, c in characters.items():
                 out.append(f"  {ch:28s} {c.get('voice',''):12s}"
                            f"{'  [muted]' if ch in always else ''}"

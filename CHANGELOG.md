@@ -7,6 +7,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+### Added
+
+- **Download log now separates voice matching from the playback queue.**
+  Qwen Realtime can deliver its first block while the previous call is
+  still playing. Counting that entire wait against recognition would make
+  a busy fight look like a slow decoder. The VOICE MATCHING section shows
+  per-engine timing summaries and the latest 1,000 timed subtitles. In a
+  three-call simulation the second line spent 98 ms behind the first and
+  zero additional milliseconds waiting for the gate.
+
 ### Fixed
 
 - **Snezhnograd and Imagenae flow as single words.** In a Qwen Realtime

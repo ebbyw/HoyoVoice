@@ -1,6 +1,6 @@
 """Match game audio to the subtitle visible at capture, independent of playback."""
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 import threading
 import time
@@ -114,12 +114,51 @@ class TimedLine:
     previewed: bool = False
     released: bool = False
 
+    confirmed: float = field(default_factory=time.monotonic)
+    queued: float | None = None
+    head: float | None = None
+    timing: dict = field(default_factory=dict)
+
+    def ms(self, stamp):
+        return round(1000 * (stamp - self.start))
+
+    def release_path(self, allowed):
+        # Snapshot before opening the audio device. A worker can finish
+        # during that call, long after the decision to allow playback.
+        if self.forced:
+            return "always"
+        if _model is False:
+            return "unavailable"
+        if self.released:
+            return "preview"
+        if self.pending:
+            return "timeout"
+        if self.checked:
+            return "full"
+        if self.timing.get("speech") and allowed - self.start >= 2:
+            return "timeout"
+        return "quiet"
+
+    def log_start(self, allowed, played, path):
+        # Attribute overlapping waits only once. A predicted take can be
+        # ready before confirmation, and the gate runs behind earlier lines.
+        ready = self.render.first_audio
+        eligible = max(self.queued, ready)
+        free = max(eligible, self.head)
+        self.timing.update(outcome="played", path=path,
+                           ready_ms=self.ms(ready),
+                           queue_ms=round(1000 * (free - eligible)),
+                           wait_ms=round(1000 * (allowed - free)),
+                           output_ms=round(1000 * (played - allowed)),
+                           play_ms=self.ms(played))
+
     def close(self, end):
         self.end = end
         self.released = False
         if self.checked > end:
             # Confirmation of the next line lagged behind the audio.
             self.matched = False
+            self.timing.pop("match_ms", None)
             self.checked = 0.
 
     def check(self, *, allow_preview=True):
@@ -133,6 +172,8 @@ class TimedLine:
         chunks = [(t, a, p) for t, a, p in list(samples) if self.start <= t < end]
         if not any(p >= .25 for _, _, p in chunks):
             return False
+        if not self.started:
+            self.timing["speech"] = True
         # At 20 chunks the idle fixture still yielded a fragment. At 21
         # (672 ms) it gave two distinct words. Keep the full check at 1 s.
         # Leave 150 ms for a preview (about 80 ms on an M1 Max).
@@ -153,6 +194,7 @@ class TimedLine:
 
     def _preview(self, chunks):
         global _preview_enabled
+        began = time.monotonic()
         try:
             import numpy as np
             if unrelated(self.text, np.concatenate([a for _, a, _ in chunks])):
@@ -163,20 +205,30 @@ class TimedLine:
             _preview_enabled = False
             print(f"[field VO preview unavailable: {exc}]", flush=True)
         finally:
+            self.timing.update(preview_ms=round(1000 * (time.monotonic() - began)),
+                               preview="error" if not _preview_enabled else
+                               "release" if self.released else "hold")
             _busy.release()
 
     def _recognize(self, chunks):
         global _model
+        began = time.monotonic()
         try:
             import numpy as np
             heard = transcribe(np.concatenate([a for _, a, _ in chunks]))
             if chunks[-1][0] < self.end:
                 self.matched = matches(self.text, heard)
+                if self.matched:
+                    self.timing["match_ms"] = self.ms(time.monotonic())
             else:  # Another subtitle arrived while the decoder was busy.
                 self.checked = 0.
         except Exception as exc:
             print(f"[field VO matching unavailable, reading anyway: {exc}]", flush=True)
             _model = False
         finally:
+            self.timing.setdefault("full_ms", round(1000 * (time.monotonic() - began)))
+            self.timing["checks"] = self.timing.get("checks", 0) + 1
+            if _model is False:
+                self.timing["error"] = "recognizer"
             self.pending = False
             _busy.release()

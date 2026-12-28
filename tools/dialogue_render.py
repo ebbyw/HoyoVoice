@@ -1,5 +1,6 @@
 """A single confirmed line, shared by its synthesis worker and the player."""
 import threading
+import time
 
 
 class DialogueRender:
@@ -8,6 +9,9 @@ class DialogueRender:
 
     def __init__(self):
         self.ready = threading.Event()
+        # ready also signals a failed render. Only actual samples count,
+        # and streaming can publish long before the last sentence finishes.
+        self.first_audio = None
         self.cancelled = threading.Event()
         self._lock = threading.Lock()
         self._clips = []
@@ -32,6 +36,8 @@ class DialogueRender:
                 self.speed = speed
                 self._actors.add(actor)
                 self._clips.append(audio)
+                if self.first_audio is None:
+                    self.first_audio = time.monotonic()
                 self.ready.set()
 
     def finish(self):
@@ -66,6 +72,7 @@ class DialogueRender:
             with self._lock:
                 if not self.ready.is_set() and audio is not None and len(audio):
                     self._clips.append(audio)
+                    self.first_audio = time.monotonic()
                     self.speed = speed
                 self._done = True
                 self.ready.set()
