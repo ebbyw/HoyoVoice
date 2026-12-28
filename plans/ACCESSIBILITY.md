@@ -145,6 +145,11 @@ that needed help. No game, account or desktop capture is needed.
    **What worked for you?**, note confusing interruptions, missed prompts
    or words that need more space. Choose **Save notes as text** and check
    the downloaded file. Reload and confirm that preferences and notes reset.
+6. In NVDA browse mode, try H and Shift+H to move between headings. Turn
+   on the optional shortcuts. In browse mode and again in focus mode,
+   press Alt+Shift with P, S, D and R on a physical keyboard from a playback
+   button. Record which keys reach the page. Leave shortcuts off if they
+   collide with a browser, keyboard layout or screen reader command.
 
 ### Live dashboard (about ten minutes, installed reader)
 
@@ -164,6 +169,8 @@ that needed help. No game, account or desktop capture is needed.
 4. Disable the master switch, save and re-enable. The individual choices
    should survive. Restore the initial preferences when done. Stop the
    reader and check for one disconnect announcement, then reconnect.
+   Expect the current state when status announcements are on and a single
+   “Reconnected” when they are off. The next poll should stay quiet.
 
 ### Reproducing the automated audit
 
@@ -191,6 +198,13 @@ empty table headers, an unnamed link and missing landmark coverage on the
 populated dashboard. Chromium, Firefox and WebKit passed the revised fixture
 at desktop width and reflow checks at 640 and 320 CSS pixels. Both the
 extracted preview and single-file version played the story, stopped and
-resumed, and saved notes locally in all three engines. Automated checks
-cannot verify speech timing or independent use with NVDA. The physical
-Windows walkthrough above is still pending.
+resumed, and saved notes locally in all three engines.
+
+The Windows report for `c5c9a8d` covered Edge 159 and NVDA 2026.3. Both
+preview formats played all eight scenes with no HTTP requests. NVDA logged
+no duplicate transcript speech during the sampled clips, and focus survived
+dashboard updates. Windows blocked simulated keystrokes through NVDA, so
+physical shortcuts, heading navigation, NVDA+F7 and listening for overlap
+still need a person. Retest the new connection and setup announcements on
+Windows. The browser checks count live region updates. Confirm the spoken
+result with NVDA.

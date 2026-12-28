@@ -20,6 +20,7 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 - **A keyboard path through Windows setup.** Open `HoyoVoice.cmd` and
   press 1 to try the story, 2 to install or 3 to open the setup guide.
+  Press H to hear the menu again if NVDA joined the console late.
   Seven progress messages replace the changing download bars. A fresh
   install seeds the bundled pronunciations only after the merge succeeds.
   The guide waits for the dashboard before opening a browser. Test speech
@@ -27,15 +28,26 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   back to the default speakers, the selected output cannot be confirmed,
   so the guide reports the fallback and leaves the old preference alone.
   The input check waits out the previous three seconds of voice activity
-  history before reporting audio from a newly connected card.
+  history before reporting audio from a newly connected card. NVDA queued
+  three messages in two milliseconds when the guide opened. Only the reader
+  state now announces itself on arrival. Refreshing devices and subsequent
+  signal changes still give feedback.
 
 ### Fixed
+
+- **Windows setup in a folder with brackets.** On Windows PowerShell 5.1,
+  a directory such as `HoyoVoice [1]` could leave a partial download at
+  the first model check. Setup now builds file paths from the location of
+  the script throughout installation, verification and cleanup.
 
 - **Keep keyboard focus as the dashboard updates.** Even an unchanged list
   of recordings replaced its links once a second. The dashboard now waits
   while focus is inside the recordings, casting or log controls. Screen
   readers get character names on the voice and mute controls and a speaker
   and time on replay buttons. A paused preview no longer leaves an empty link.
+  Adaptive OCR has the same space between its checkbox and label as the
+  other engine options. Accessibility announces a restored connection once
+  even with routine reader announcements off.
   In the two-character test dashboard, Chromium and WebKit reported seven
   kinds of axe findings before these fixes and none afterward. Both kept
   focus on a recording, a replay and a Remove button across updates. The

@@ -52,6 +52,19 @@ async function run(browser) {
   p.setDefaultTimeout(5000);
   p.on('pageerror', error => errors.push(error.message));
   await p.route('**/*', fixture);
+  // These are live-region writes. Actual speech still needs NVDA on Windows.
+  await p.addInitScript(() => {
+    window.notices = [];
+    new MutationObserver(records => {
+      for (const {target} of records) {
+        if (!['reader','scan','signal','connection'].includes(target.id) || !target.textContent) continue;
+        const live = target.getAttribute('aria-live');
+        if (live === 'off' || (!live && !target.matches('[role=status],[role=alert]'))) continue;
+        window.notices.push([target.id, target.textContent]);
+      }
+    }).observe(document, {subtree:true, childList:true});
+  });
+  const notices = () => p.evaluate(() => window.notices.splice(0));
   const key = k => p.keyboard.press(k);
   const active = selector => p.locator(selector).evaluate(el => el === document.activeElement);
   const tab = process.platform === 'darwin' && browser.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab';
@@ -62,6 +75,10 @@ async function run(browser) {
   };
   await navigate('/');
   await audit(p, 'Dashboard');
+  assert.ok(await p.locator('#adaptiveOCR').evaluate(input => {
+    const label = getComputedStyle(input.parentElement);
+    return label.display === 'flex' && parseFloat(label.columnGap) > 0;
+  }));
   await key(tab);
   await key('Enter');
   assert.ok(await active('#vidDev'));
@@ -127,6 +144,14 @@ async function run(browser) {
   await p.locator('#stop').focus();
   await key('Space');
   await p.getByText('Speech stopped.').waitFor();
+  state.reader_status = 'Reader paused';
+  await p.getByText('Reader paused',{exact:true}).waitFor();
+  disconnected = true;
+  await p.locator('#connection').getByText(/Disconnected/).waitFor();
+  await notices();
+  disconnected = false;
+  await p.getByText('Reader paused',{exact:true}).waitFor();
+  assert.deepEqual(await notices(), [['reader','Reader paused']]);
   state.accessibility.enabled = false;
   await p.locator('#stop').waitFor({state:'hidden'});
   assert.ok(await setting('enabled').evaluate(el => el === document.activeElement));
@@ -134,11 +159,18 @@ async function run(browser) {
   await key('Alt+Shift+r');
   disconnected = true;
   await p.locator('#connection').getByText(/Disconnected/).waitFor();
+  await notices();
   disconnected = false;
-  await p.locator('#connection').waitFor({state:'hidden'});
+  await p.getByText('Reconnected.',{exact:true}).waitFor();
+  await p.waitForTimeout(1200);
+  assert.deepEqual(await notices(), [['connection','Reconnected.']]);
+  assert.ok(await setting('enabled').evaluate(el => el === document.activeElement));
   assert.equal(posts.length, count);
   await navigate('/setup');
   await p.locator('#output:enabled').waitFor();
+  await p.locator('#signal').getByText(/Waiting for video/).waitFor();
+  const ready = ['reader','Reader paused. Ready for setup.'];
+  assert.deepEqual((await notices()).filter(([,s])=>!s.startsWith('Checking')), [ready]);
   await audit(p, 'Setup guide');
   for(const id of ['video','audio']) assert.equal(await p.locator('#'+id).inputValue(), '');
   assert.equal(await p.locator('#apply').getAttribute('aria-disabled'), 'true');
@@ -156,6 +188,16 @@ async function run(browser) {
   await p.getByText(/Inputs saved/).waitFor();
   assert.ok(await active('#apply'));
   assert.deepEqual(posts.at(-1).body.changes, {video:'Demo card',audio:'Demo audio'});
+  routes['/api/setup/status'].video = true;
+  await p.locator('#signal').getByText(/Receiving video/).waitFor();
+  assert.deepEqual(await notices(), [['signal','Receiving video. Waiting for audio samples.']]);
+  disconnected = true;
+  await p.locator('#connection').getByText(/Cannot reach/).waitFor();
+  await notices();
+  disconnected = false;
+  await p.locator('#reader').getByText(/Ready for setup/).waitFor();
+  assert.deepEqual(await notices(), [ready]);
+  assert.ok(await active('#apply'));
   routes['/api/setup/status'].observing = true;
   await p.getByText(/Pause it on the dashboard/).waitFor();
   assert.equal(await p.locator('#test').getAttribute('aria-disabled'), 'true');
@@ -163,6 +205,7 @@ async function run(browser) {
   routes['/api/devices'].audio = [];
   await p.locator('#refresh').click();
   await p.getByText(/input lists are empty/).waitFor();
+  assert.ok((await notices()).some(([id,s]) => id==='scan' && s.startsWith('Saved devices missing')));
   await p.getByRole('link',{name:'Open Accessibility'}).click();
   await p.getByRole('link',{name:'Back to setup guide'}).click();
   await p.locator('#output:enabled').waitFor();

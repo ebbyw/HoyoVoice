@@ -100,6 +100,7 @@ const boxes=Array.from(form.querySelectorAll('input'));
 const buttons=['read_screen','repeat','stop'];
 const bindings={KeyD:'read_screen',KeyP:'pause',KeyR:'repeat',KeyS:'stop'};
 let saved={}, baseline={}, dirty=false, saving=false, revision=0;
+let disconnected=false, clearConnection;
 
 function canUse(action){
   return saved.enabled && (action==='pause'||saved[action]);
@@ -210,11 +211,16 @@ async function refresh(){
     const state=await response.json();
     // A poll begun before the save must not restore a disabled shortcut.
     if(before!==revision || saving) return;
-    if(byId('connection').textContent) byId('connection').textContent='';
     apply(state.accessibility);
     const result=canUse('read_screen') ? state.screen_read || '' : '';
     if(byId('screenResult').textContent!==result) byId('screenResult').textContent=result;
-    const status=saved.enabled && saved.status?state.reader_status:'';
+    const status=saved.enabled && saved.status?state.reader_status || '':'';
+    // With status enabled, the returning reader already announces its state.
+    if(disconnected){
+      byId('connection').textContent=status?'':'Reconnected.';
+      if(!status) clearConnection=setTimeout(()=>{byId('connection').textContent='';},5000);
+      disconnected=false;
+    }
     if(byId('reader').textContent!==status) byId('reader').textContent=status;
   }catch{
     if(before!==revision || saving) return;
@@ -223,8 +229,11 @@ async function refresh(){
     if(form.hidden){
       const prompt='Waiting for HoyoVoice. Start the reader or try the preview.';
       if(byId('loading').textContent!==prompt) byId('loading').textContent=prompt;
-    }else if(!byId('connection').textContent)
+    }else if(!disconnected){
+      clearTimeout(clearConnection);
+      disconnected=true;
       byId('connection').textContent='Disconnected. Check the reader. Retrying automatically.';
+    }
   }finally{
     setTimeout(refresh,1000);
   }

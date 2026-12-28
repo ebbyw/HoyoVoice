@@ -24,7 +24,7 @@ button.primary{background:#afceff;color:#112447;font-weight:650}
 p{margin:.4rem 0;color:#c8ccda}
 p:empty{margin:0}
 a{color:#afceff;text-underline-offset:.2em}
-[role=status]{color:#a1e2bc}
+[role=status],#scan,#signal{color:#a1e2bc}
 [role=alert]{color:#ffaaa3}
 summary{padding:.7rem 0;cursor:pointer}
 </style>
@@ -36,8 +36,8 @@ summary{padding:.7rem 0;cursor:pointer}
 <p>No capture card? <a href="/preview/">Try the offline story</a>. You can also test your speakers below and skip the inputs.</p>
 <p id="reader" role="status" aria-atomic="true">Checking the reader…</p>
 <p id="connection" role="alert"></p>
-<button id="refresh" type="button">Refresh device list</button>
-<p id="scan" role="status"></p>
+<button id="refresh" type="button" aria-describedby="scan">Refresh device list</button>
+<p id="scan" aria-atomic="true"></p>
 <p id="deviceError" role="alert"></p>
 <section aria-labelledby="sound">
   <h2 id="sound">1. Check your speakers</h2>
@@ -62,7 +62,7 @@ summary{padding:.7rem 0;cursor:pointer}
   <button class="primary" id="apply" type="button" aria-disabled="true">Save and connect inputs</button>
   <p id="captureResult" role="status" aria-atomic="true"></p>
   <p id="captureError" role="alert"></p>
-  <p id="signal" role="status" aria-atomic="true"></p>
+  <p id="signal" aria-atomic="true"></p>
   <details><summary>Missing a device or signal?</summary>
     <p>Connect the card, turn on the source and <a href="#refresh">refresh the device list</a>. Reselect both inputs and save. If a device is still missing, close other capture apps and restart the reader. A signal check detects incoming frames and audio samples, including silence.</p>
   </details>
@@ -177,12 +177,17 @@ async function save(output){
 async function poll(){
   try{
     const state=await request('/api/setup/status');
-    connected=true;
     paused=!state.observing;
     recording=state.recording;
     update('connection','');
-    update('reader',recording?'Finish recording on the dashboard before setup.':
-      paused?'Reader paused. Ready for setup.':'Reader running. Pause it on the dashboard before setup.');
+    const reader=recording?'Finish recording on the dashboard before setup.':
+      paused?'Reader paused. Ready for setup.':'Reader running. Pause it on the dashboard before setup.';
+    // NVDA spoke three startup messages at once. Let the reader state
+    // take priority on load, reconnect and changes to the pause state.
+    const signalLive=connected && el('reader').textContent===reader?'polite':'off';
+    if(el('signal').getAttribute('aria-live')!==signalLive) el('signal').setAttribute('aria-live',signalLive);
+    connected=true;
+    update('reader',reader);
     update('signal',(state.video?'Receiving video.':'Waiting for video.')+' '+
       (state.audio?'Receiving audio samples.':'Waiting for audio samples.'));
   }catch(error){
@@ -197,7 +202,10 @@ for(const key of fields) el(key).onchange=()=>{
   update(key==='output'?'soundError':'captureError','');
   controls();
 };
-el('refresh').onclick=refresh;
+el('refresh').onclick=()=>{
+  el('scan').setAttribute('aria-live','polite');
+  refresh();
+};
 el('test').onclick=()=>save(true);
 el('apply').onclick=()=>save(false);
 poll();

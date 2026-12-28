@@ -182,7 +182,7 @@ a.btn:hover{border-color:#7ec97e}
 #engineInfo[data-state=fallback],#engineError{color:#ffd479}
 #enginePanel a{color:#afceff}
 #sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
-#sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+#enginePanel label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
 #combineSentences,#qwenRealtime,#qwenPredict,#qwenCombat,#adaptiveOCR{width:17px;height:17px;accent-color:#afceff;margin:0}
 #sentenceHelp,#realtimeHelp,#predictHelp,#combatHelp,#scanHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
