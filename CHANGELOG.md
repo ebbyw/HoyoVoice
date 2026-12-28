@@ -149,6 +149,17 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   against recordings and screenshots on a Mac and has not yet run live
   on Windows.
 
+- **A name that starts with "The" gets its own voice.** A boss called The
+  Shimmering One would have been read by the narrator, with no Casting
+  row to change. An early rule sent every uncast name beginning with
+  "The" to the narrator, in case an organization's title card was read
+  as a speaker. In 69 session logs that never happened. Those cards are
+  already skipped for having no story controls, and none of them began
+  with "The". The Herta had to be cast by hand for the same reason. Names
+  like these are now cast on their first line. A sentence misread as a
+  nameplate still goes to the narrator, judged by its length and word
+  count.
+
 - **An idle dialogue box keeps its first voiceover decision.** In a Windows
   session the game voiced a short reply. After the choices appeared, OCR
   alternated between two spellings of an eight-letter line and even read
@@ -214,8 +225,8 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Honor the cast in chats and choices.** Muting a character used to
   silence their dialogue while their messages and choice prompts still
   played. The reader now checks both queues, including text synthesized
-  ahead. A manually cast name such as The Herta also beats the rule
-  that sends organization labels to the narrator.
+  ahead. A manually cast name also beats the rules that send a misread
+  sentence to the narrator.
 - **Keep replay state private.** A copied cast could carry over the real
   recordings folder and dashboard network settings. Replay keeps both
   local, writes its OCR vocabulary into its own folder and streams game
