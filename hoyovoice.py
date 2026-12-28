@@ -43,6 +43,72 @@ def read_pid():
         return None
 
 
+def _win_process_info(pid):
+    """Best-effort (image_path, target_elevated, self_elevated) on Windows.
+
+    Uses PROCESS_QUERY_LIMITED_INFORMATION, which succeeds even when a
+    non-elevated terminal inspects an elevated process whose Win32_Process
+    CommandLine WMI withholds.
+    """
+    if sys.platform != "win32":
+        return None, None, None
+    import ctypes
+    from ctypes import wintypes
+
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    TOKEN_QUERY = 0x0008
+    TOKEN_ELEVATION = 20
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetCurrentProcess.argtypes = []
+    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+    kernel32.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.OpenProcessToken.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+    advapi32.OpenProcessToken.restype = wintypes.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD)]
+    advapi32.GetTokenInformation.restype = wintypes.BOOL
+
+    def token_elevated(proc_handle):
+        tok = wintypes.HANDLE()
+        if not advapi32.OpenProcessToken(proc_handle, TOKEN_QUERY, ctypes.byref(tok)):
+            return None
+        try:
+            elev = wintypes.DWORD()
+            ret = wintypes.DWORD()
+            if not advapi32.GetTokenInformation(
+                    tok, TOKEN_ELEVATION, ctypes.byref(elev),
+                    ctypes.sizeof(elev), ctypes.byref(ret)):
+                return None
+            return bool(elev.value)
+        finally:
+            kernel32.CloseHandle(tok)
+
+    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None, None, None
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        image_path = (buf.value if kernel32.QueryFullProcessImageNameW(
+            handle, 0, buf, ctypes.byref(size)) else None)
+        target_elevated = token_elevated(handle)
+        self_elevated = token_elevated(kernel32.GetCurrentProcess())
+        return image_path, target_elevated, self_elevated
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def pid_alive(pid):
     """True only if `pid` is alive AND is one of OUR processes.
 
@@ -70,8 +136,22 @@ def pid_alive(pid):
                 return False
             if lines[0].lower() != "python.exe":
                 return False
-            if len(lines) < 2:
-                raise SystemExit("Cannot verify the Python command. Left the process alone.")
+            if len(lines) < 2 or not lines[1].strip():
+                image_path, target_elevated, self_elevated = _win_process_info(pid)
+                if image_path:
+                    try:
+                        same_py = os.path.samefile(image_path, VENV_PY)
+                    except OSError:
+                        same_py = image_path.casefold() == str(VENV_PY).casefold()
+                    if not same_py:
+                        return False
+                if target_elevated and self_elevated is False:
+                    raise SystemExit(
+                        f"Cannot verify HoyoVoice PID {pid}: it is running as "
+                        "Administrator, while this terminal is not. Re-run this "
+                        "command in an Administrator terminal.")
+                raise SystemExit(
+                    f"Cannot verify the Python command for PID {pid}. Left the process alone.")
             expected = subprocess.list2cmdline([str(VENV_PY), script])
             return lines[1].strip().casefold() == expected.casefold()
 

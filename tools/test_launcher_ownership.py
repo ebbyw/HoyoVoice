@@ -24,6 +24,27 @@ def test_ownership():
                                  ([py, "monitor.py", script], False)):
             run.return_value.stdout = "python.exe\n" + subprocess.list2cmdline(command)
             assert launcher.pid_alive(pid) is matches
+        run.return_value.stdout = "python.exe\n"
+        with patch.object(launcher, "_win_process_info",
+                          return_value=(r"C:\Other\python.exe", True, False)):
+            assert not launcher.pid_alive(pid)
+        with patch.object(launcher, "_win_process_info",
+                          return_value=(py, True, False)):
+            try:
+                launcher.pid_alive(pid)
+            except SystemExit as exc:
+                assert "Administrator" in str(exc)
+            else:
+                raise AssertionError("elevated process mismatch must report elevation")
+        with patch.object(launcher, "_win_process_info",
+                          return_value=(None, None, None)):
+            try:
+                launcher.pid_alive(pid)
+            except SystemExit as exc:
+                assert "Left the process alone" in str(exc)
+            else:
+                raise AssertionError("unreadable command line must fail closed")
+        run.return_value.stdout = "python.exe\n" + subprocess.list2cmdline([py, "other/live.py"])
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(launcher, "PIDFILE", Path(tmp) / "pid"):
             launcher.PIDFILE.write_text(str(pid), encoding="utf-8")
