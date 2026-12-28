@@ -81,7 +81,8 @@ Setup builds the Apple Vision reader and installs the audio tools. The first lau
 ### Windows
 
 **Keyboard setup.** Open **HoyoVoice.cmd** in a clone or fully extracted
-source ZIP. The menu accepts a single key without Enter.
+source ZIP. The menu accepts a single key without Enter. If your screen
+reader missed the options as the console opened, press **H** to repeat them.
 
 1. Press **1** for the [offline preview](#accessibility-preview). This is all you need to try the fictional scenes.
 2. For the live reader, press **2**, then **Y**. Setup reports seven steps in the terminal. Allow several minutes for downloads. On failure, review the step number and message, correct the problem and retry. Setup reuses verified models and preserves existing settings.

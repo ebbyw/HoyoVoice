@@ -67,7 +67,9 @@ existing casting, preferences and pronunciations untouched on a second run.
 ### Keyboard setup with NVDA (no game needed)
 
 1. Before installing anything, open `HoyoVoice.cmd` in a clean extracted
-   folder with spaces in its path. Press 1. Run the
+   folder such as `HoyoVoice [1]`. Even if NVDA missed the opening lines,
+   the prompt should say how to repeat them. Press H to hear the options
+   again. Press 1. Run the
    [preview checks](ACCESSIBILITY.md#keyboard-and-screen-reader-checks)
    and verify no reader process starts. Q closes the menu.
 2. In the menu, press 2, then N. Confirm cancellation. Press 2 again, then
@@ -76,7 +78,9 @@ existing casting, preferences and pronunciations untouched on a second run.
    Check for the browser opening and a spoken address if the browser fails.
 3. With the card unplugged, test the default output, then headphones.
    The guide should never select the webcam or microphone for a missing
-   card. Check the signal notices once while paused. Reconnect and refresh.
+   card. Expect only the reader state on opening the guide or reconnecting
+   to it. Tab to Refresh device list to hear the device summary. Refresh
+   and confirm that the result is announced. Reconnect the card and refresh.
    Choose both inputs deliberately. Reapply the same pair to test recovery.
 4. Follow the link to Accessibility, save preferences, return to the guide
    and check the [dashboard walkthrough](ACCESSIBILITY.md#keyboard-and-screen-reader-checks).
@@ -84,11 +88,15 @@ existing casting, preferences and pronunciations untouched on a second run.
    stopped. Keep logs local unless redacted.
 
 For a hardware-free regression check, run `python tools/test_setup_windows.py`.
-It runs a disposable copy of the installer with simulated commands and
-downloads. On 2026-12-28 PowerShell 7 on macOS passed all ten runs, including
-a second install with an existing cast, a corrupt model download and a retry
-after a failed pronunciation merge. Windows PowerShell 5.1, the actual
-winget installers, audio routing and NVDA still need the walkthrough above.
+The Windows run of `c5c9a8d` found that PowerShell 5.1 failed at step 5 in
+a bracketed folder. It also replaced the test's mock checksum function
+when loading the utility module. The test now uses the real `Get-FileHash`
+on small local files. Only the temporary copy of setup uses their digests.
+It covers both spaced and bracketed folders, retries after interrupted and
+corrupt downloads, and verifies that a second install preserves the cast.
+The revised checks passed on PowerShell 7 on macOS. Confirm on Windows
+PowerShell 5.1 before release. Live winget installation and physical speaker
+switching are separate from these tests.
 
 ## 1. Device enumeration
 

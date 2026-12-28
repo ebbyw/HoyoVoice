@@ -14,8 +14,9 @@ echo    The reader opens configured capture devices even when paused.
 echo 4. Check the reader and show recent log messages.
 echo 5. Stop the live reader. Finish any recording first.
 echo Q. Close this menu. A running reader stays on.
-choice /c 12345Q /n /m "Choose 1 to 5, or Q."
-if errorlevel 6 goto done
+choice /c 12345HQ /n /m "Press H to repeat the menu, 1 to 5 to choose, or Q to close."
+if errorlevel 7 goto done
+if errorlevel 6 goto menu
 if errorlevel 5 goto stop
 if errorlevel 4 goto status
 if errorlevel 3 goto guide

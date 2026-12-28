@@ -4,7 +4,8 @@ $ErrorActionPreference = "Stop"
 # Avoid a stream of changing progress bars in a screen reader's terminal.
 $ProgressPreference = "SilentlyContinue"
 $env:PYTHONUTF8 = "1"
-Set-Location -LiteralPath $PSScriptRoot
+# Windows PowerShell 5.1 can escape brackets in the current directory.
+# Build literal paths from the script location even for temporary files.
 
 function Write-SetupStep([int]$Number, [string]$Description) {
     $script:step = $Number
@@ -62,7 +63,7 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
     # PATH refresh wasn't enough - locate the winget-installed binary and
     # add its bin dir to the user PATH (persistently) + this session
-    $ffbin = Get-ChildItem -Path "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" `
+    $ffbin = Get-ChildItem -LiteralPath "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" `
         -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue |
         Select-Object -First 1 -ExpandProperty DirectoryName
     if ($ffbin) {
@@ -82,7 +83,7 @@ if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
 }
 Write-Host "ffmpeg: $((Get-Command ffmpeg).Source)"
 
-$venv = ".venv\Scripts\python.exe"
+$venv = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
 if (-not (Test-Path -LiteralPath $venv -PathType Leaf)) {
     $py = Find-HoyoPython
     if (-not $py) {
@@ -91,13 +92,13 @@ if (-not (Test-Path -LiteralPath $venv -PathType Leaf)) {
         if (-not $py) { throw "Python 3.11 or newer was not found. Check the winget result, then reopen this menu and run setup again." }
     }
     Write-Host "Using $py"
-    & $py -m venv .venv
+    & $py -m venv (Join-Path $PSScriptRoot ".venv")
     if ($LASTEXITCODE -ne 0) { throw "Could not create the Python environment. Extract the ZIP to a writable folder first." }
 }
 Write-SetupStep 2 "Installing reader dependencies. This may take several minutes."
 function Invoke-HoyoPython {
     # Windows PowerShell does not turn native nonzero exit codes into exceptions.
-    & .venv\Scripts\python.exe @args
+    & $venv @args
     if ($LASTEXITCODE -ne 0) { throw "Python failed (exit $LASTEXITCODE): $args" }
 }
 Invoke-HoyoPython -m pip install --upgrade pip -q
@@ -106,13 +107,13 @@ Invoke-HoyoPython -m pip install -q `
     kokoro-onnx sounddevice soundfile pillow numpy `
     flask vaderSentiment rapidocr-onnxruntime wordfreq faster-whisper
 Write-SetupStep 3 "Caching the English field dialogue recognizer, about 460 MB."
-& .venv\Scripts\python.exe -c "from faster_whisper.utils import download_model; download_model('small.en')"
+& $venv -c "from faster_whisper.utils import download_model; download_model('small.en')"
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Field dialogue will read without VO matching until setup succeeds."
 }
 
 # The optional native OCR fallback has no winsdk wheel on some Python versions.
-& .venv\Scripts\python.exe -m pip install -q --only-binary=:all: winsdk
+& $venv -m pip install -q --only-binary=:all: winsdk
 if ($LASTEXITCODE -ne 0) {
     Write-Host "   (Windows native OCR unavailable - using RapidOCR)"
 }
@@ -121,10 +122,10 @@ if ($LASTEXITCODE -ne 0) {
 # marked installed but missing its runtime after uninstalling the CPU wheel.
 Write-SetupStep 4 "Checking optional GPU acceleration."
 Invoke-HoyoPython -m pip uninstall -y -q onnxruntime
-& .venv\Scripts\python.exe -m pip install -q --force-reinstall --no-deps onnxruntime-directml
+& $venv -m pip install -q --force-reinstall --no-deps onnxruntime-directml
 $dml = $false
 if ($LASTEXITCODE -eq 0) {
-    & .venv\Scripts\python.exe -c "import onnxruntime as ort, sys; sys.exit(int('DmlExecutionProvider' not in ort.get_available_providers()))"
+    & $venv -c "import onnxruntime as ort, sys; sys.exit(int('DmlExecutionProvider' not in ort.get_available_providers()))"
     $dml = $LASTEXITCODE -eq 0
 }
 if (-not $dml) {
@@ -138,6 +139,7 @@ Write-Host "   DirectML active: $dml"
 # Verify existing files too. An interrupted download used to pass on the
 # next setup just because the destination existed.
 function Get-Verified($Uri, $OutFile, $Sha256) {
+    $OutFile = Join-Path $PSScriptRoot $OutFile
     if ((Test-Path -LiteralPath $OutFile -PathType Leaf) -and
         ((Get-FileHash -Algorithm SHA256 -LiteralPath $OutFile).Hash -eq $Sha256)) {
         return
@@ -160,7 +162,7 @@ Get-Verified "https://github.com/snakers4/silero-vad/raw/bfdc0193023f121ea5b3cc7
     "tools\silero_vad.onnx" "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3"
 
 Write-Host "== downloading Kokoro TTS model (~340 MB total)"
-New-Item -ItemType Directory -Force -Path "models" | Out-Null
+[void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot "models"))
 $kokoroBase = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
 Get-Verified "$kokoroBase/kokoro-v1.0.onnx" "models\kokoro-v1.0.onnx" `
     "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"
@@ -178,15 +180,18 @@ Get-Verified "$recBase/rec.onnx" "models\rec_en.onnx" `
 Get-Verified "$recBase/dict.txt" "models\rec_en_dict.txt" `
     "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6"
 
-New-Item -ItemType Directory -Force -Path "captures", "tts_out" | Out-Null
+foreach ($dir in "captures", "tts_out") {
+    [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot $dir))
+}
 Write-SetupStep 7 "Preparing the first session and checking capture devices."
-if (-not (Test-Path -LiteralPath "voices.json")) {
+$voices = Join-Path $PSScriptRoot "voices.json"
+if (-not (Test-Path -LiteralPath $voices)) {
     # A failed merge must not look like an existing installation on retry.
-    $starter = ".voices-starter-$([Guid]::NewGuid()).json"
+    $starter = Join-Path $PSScriptRoot ".voices-starter-$([Guid]::NewGuid()).json"
     try {
-        Copy-Item "voices.example.json" $starter
-        Invoke-HoyoPython tools\pronounce_names.py --voices $starter --write --offline
-        Move-Item -LiteralPath $starter -Destination "voices.json"
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "voices.example.json") -Destination $starter
+        Invoke-HoyoPython (Join-Path $PSScriptRoot "tools\pronounce_names.py") --voices $starter --write --offline
+        Move-Item -LiteralPath $starter -Destination $voices
     } finally {
         if (Test-Path -LiteralPath $starter) { Remove-Item -LiteralPath $starter -Force }
     }
