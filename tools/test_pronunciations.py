@@ -21,6 +21,10 @@ import live                                    # noqa: E402
 CASES = [
     # (line, what the synthesizer should hear)
     ("Xiao and Qiqi found Zhongli.", "Shyow and Chee-chee found Jong-lee."),
+    # Both Qwen and Kokoro need continuous words, including the plural.
+    ("The Imagenae in Snezhnograd.", "The Imaginay in Schneznograhd."),
+    ("One Melusine, two Melusines and an Onikabuto.",
+     "One Meloozeen, two Meloozeens and an Ohneekahbootoh."),
     # OCR case jitter must not lose a name
     ("xiao and QIQI arrived", "Shyow and Chee-chee arrived"),
     # word-bounded: possessives carry, substrings don't
