@@ -251,7 +251,7 @@ try:
           com_events == [("init", 0), ("uninit",)], repr(com_events))
 
     com_events.clear()
-    win32._ole32 = FakeOle32(-2147417850)       # RPC_E_CHANGED_MODE (main STA)
+    win32._ole32 = FakeOle32(-2_147_417_850)       # RPC_E_CHANGED_MODE (main STA)
     with win32.com_scope():
         pass
     check("com_scope does not uninitialize a foreign COM apartment",

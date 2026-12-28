@@ -81,7 +81,7 @@ def test_lexicon_repair_unique_1_edit_only():
         "Kaelin": {"voice": "af_bella", "speed": 1.0},
     }
     live._PROPER_CACHE["key"] = None
-    assert live.repair_lexicon("Hello Sparxile!") == "Hello Sparxie!"
+    assert live.repair_lexicon("Hello Sparxiie!") == "Hello Sparxie!"
     assert live.repair_lexicon("Paimen knows.") == "Paimon knows."
     assert live.repair_lexicon("Ask Aventurlne.") == "Ask Aventurine."
     # Real English words and ambiguous matches are never rewritten
