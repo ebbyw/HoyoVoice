@@ -454,6 +454,33 @@ def main():
                     assert speech.qwen.cached.call_count == 2 and not engine.calls
                     assert live.events[-1]["actor"] == live.qwen_actor(speech, "bm_george")
 
+        # A floating host bubble is its speaker talking, so it takes that
+        # voice's Qwen voice. It is not a dialogue-box line: Repeat says it
+        # as the first read did, without the speaker's name in front.
+        bubble = "Welcome back to the harbor office, traveler."
+        frame = [block(bubble, .40, .78, w=.30, h=.03),
+                 block("Continue", .70, .66, w=.05, h=.02)]
+        speech = make_reader(engine)
+        speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+        engine.calls.clear()
+        with conversation([(frame, True, None)] * 5, speaker_names=True), \
+                patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"), \
+                patch.object(live, "is_voiced", return_value=False), \
+                patch.dict(live.VOICES["settings"], overlay_speaker="Mira"):
+            run_frames()
+            assert [(e["action"], e["speaker"]) for e in live.events] == [
+                ("overlay", "Mira")], live.events
+            assert not engine.calls
+            assert [c.args[:2] for c in speech.qwen.cached.call_args_list] == [
+                (bubble, "Serena")]
+            assert live.events[-1]["actor"] == "Serena"
+            speech.qwen.closed = False  # main() closed the worker on exit
+            live.repeat_story(speech)
+            assert [c.args[:2] for c in speech.qwen.cached.call_args_list] == [
+                (bubble, "Serena")] * 2 and not engine.calls
+            assert live.events[-1]["actor"] == "Serena"
+
         # Three or more options are a menu. Its first word must not wait
         # for a whole list to render, so it stays on Kokoro.
         assert live.choice_dialogue(reply) and live.choice_dialogue(reply[:1])

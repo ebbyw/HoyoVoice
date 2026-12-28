@@ -172,24 +172,29 @@ class RealtimeTests(unittest.TestCase):
         from test_hsr_choice_speaker import PROMPT
         told = "The harbor fell silent as the last ferry left the pier. Nobody waved."
         beast = "A gigantic beast that surfaced on the day the last ferry left."
+        bubble = "Welcome back to the harbor office, traveler."
         cards = {
-            "narration": ([block(told, .30, .50, w=.40, h=.03), PROMPT[-1]], told),
+            "narration": ([block(told, .30, .50, w=.40, h=.03), PROMPT[-1]], told, "bm_george"),
             "lore card": ([block("The Harbor Colossus", .40, .60, w=.20, h=.035),
                            block(beast, .25, .50, w=.50, h=.03)],
-                          "The Harbor Colossus. " + beast),
+                          "The Harbor Colossus. " + beast, "bm_george"),
+            # A host's bubble speaks in the voice of settings.overlay_speaker.
+            "overlay": ([block(bubble, .40, .78, w=.30, h=.03),
+                         block("Continue", .70, .66, w=.05, h=.02)], bubble, "af_heart"),
         }
 
         def generate(text, actor, note, *, stream):
             stream.publish_pcm(BLOCK, actor)
             return BLOCK
 
-        for kind, (card, text) in cards.items():
+        for kind, (card, text, voice) in cards.items():
             speech = reader()
             speech.qwen.synth = Mock(side_effect=generate)
             with conversation([(card, True, None)] * 5), patch.object(live, "Speech", return_value=speech), \
-                    patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False):
+                    patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False), \
+                    patch.dict(live.VOICES["settings"], overlay_speaker="Mira"):
                 run_frames()
-                actor = live.qwen_cast("bm_george", speech.qwen)[0]
+                actor = live.qwen_cast(voice, speech.qwen)[0]
                 self.assertEqual([call.args[:2] for call in speech.qwen.synth.call_args_list],
                                  [(text, actor)], kind)
                 self.assertEqual([e["action"] for e in live.events], [kind])
