@@ -58,11 +58,16 @@ class ProfileSelector:
         # profile is confirmed, the first chrome of either game decides.
         self._confirmed = False
 
-    def observe(self, blocks):
-        """Feed a frame's OCR blocks; returns the profile to classify with."""
+    def observe(self, blocks, *, visual=None):
+        """A game-specific visual match outranks a shared word like
+        Continue. It still earns one vote and never overrides a pin."""
         if not self.auto:
             return self.profile
-        if self.profile.fingerprint(blocks) > 0:
+
+        def seen(profile):
+            return profile.name == visual if visual else profile.fingerprint(blocks) > 0
+
+        if seen(self.profile):
             self._votes.clear()          # current game confirmed
             self._confirmed = True
             return self.profile
@@ -70,7 +75,7 @@ class ProfileSelector:
         for name, other in _INSTANCES.items():
             if name == self.profile.name:
                 continue
-            if other.fingerprint(blocks) > 0:
+            if seen(other):
                 self._votes[name] = self._votes.get(name, 0) + 1
                 if self._votes[name] >= need:
                     return self.switch(name)

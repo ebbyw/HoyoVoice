@@ -45,7 +45,9 @@ Both capture paths must deliver **48 kHz stereo signed 16-bit PCM**, 192,000 byt
 
 **Screen markers and regions.** The app learns small templates such as the Star Rail Continue glyph from your feed and stores them under `captures/anchors/`. A confident match can limit OCR to the relevant region. The client probes the daemon once for region support. Current daemons crop in memory and return full-frame coordinates. An older daemon gets the full frame. On current daemons, cropped reads and skipped frames share one limit. After 12 deferrals the next call reads the whole screen to catch new text outside the crop. A torn image or an OCR error counts as a lost frame. The live reader restarts the worker after ten seconds without a reply. Windows allows up to a minute for the first reply while the models load. Treating it as an empty screen could close a reader in the middle of a page.
 
-The Windows run that enabled regional OCR by default measured 321 ms per call across a session with 530 crops and zero lost frames, against about 554 ms for full dialogue frames. Moving cropping into the daemon also removed a roughly 1.3 MB temporary PNG write per fresh 1080p crop. See the [anchor measurements](../plans/ANCHORS.md). Genshin's auto-play marker no longer limits OCR to a region: it stays visible behind a page opened during a conversation and hid the page from the reader. Genshin dialogue is read from the whole frame. Star Rail's Continue marker still limits the region.
+The Windows run that enabled regional OCR by default measured 321 ms per call across a session with 530 crops and zero lost frames, against about 554 ms for full dialogue frames. Moving cropping into the daemon also removed a roughly 1.3 MB temporary PNG write per fresh 1080p crop. See the [anchor measurements](../plans/ANCHORS.md). Genshin's auto-play marker no longer limits OCR to a region. It stays visible behind a page opened during a conversation and hid the page from the reader. Ordinary Genshin dialogue uses the whole frame. Star Rail's Continue marker still limits the region.
+
+**Cryo Dragon.** The blue quest box can vanish while the HUD underneath stays still. Both OCR modes look across the frame for two narrow bright borders with flared ends before reusing old text or scanning only the bottom. A blue interior and centered lettering identify the speaker even when Continue is missing. The reader crops just inside the borders and retries the whole frame if it cannot confirm the words there. The next scan looks for the box afresh.
 
 **Windows recognition.** RapidOCR normally locates text on a flattened image, then reads each word from the clean source. Flattening a pale panel with dark type cut measured contrast from 222 to 58, so those full-screen panels use the clean image for detection too. The detector caps its long edge at 1280 pixels to avoid enlarging small crops. Older RapidOCR versions can fall back to the combined detection and recognition call. Setup supplies `models\rec_en.onnx` for English spacing. See the [Windows checklist](../plans/WINDOWS-TESTING.md#4-ocr-bake-off) for the engine probe.
 
@@ -69,7 +71,7 @@ One or two story options wait until the line underneath has been handled and spe
 
 ### Timed Genshin subtitles
 
-Combat, field and comms lines queue in reading order. OCR can confirm the next line while the player finishes the previous one. Each line listens to game audio from its first sighting, even if playback starts seconds later. The next confirmed subtitle closes that window. Stop and Pause clear the queue.
+Combat, field, Cryo Dragon and comms lines queue in reading order. OCR can confirm the next line while the player finishes the previous one. Each line listens to game audio from its first sighting, even if playback starts seconds later. The next confirmed subtitle closes that window. Stop and Pause clear the queue.
 
 **Synthesis and recognition run in parallel.** Starting or switching to Genshin loads the local English Whisper small.en model in the background. The reader can play a ready take immediately if Silero hears no speech. A speech score of at least 0.25 in one 32 ms chunk starts the word check. A speaker's usual voiced status and a loud center channel cannot suppress a timed subtitle.
 
@@ -235,7 +237,7 @@ All paths are relative to the repository root.
 | [`tools/change_gate.py`](../tools/change_gate.py), [`tools/anchors.py`](../tools/anchors.py) | Reuse stable reads and find regions to read |
 | [`tools/ocr_bench.py`](../tools/ocr_bench.py), [`tools/sweep_frames.py`](../tools/sweep_frames.py) | Measure stability, accuracy and latency, or extract OCR blocks from recordings |
 | [`tools/textmap.py`](../tools/textmap.py), [`tools/textmap_words.py`](../tools/textmap_words.py) | Match text, check local coverage and find pronunciation candidates |
-| [`tools/timed_dialogue.py`](../tools/timed_dialogue.py) | Local English word matching for Genshin combat, field and comms lines |
+| [`tools/timed_dialogue.py`](../tools/timed_dialogue.py) | Local English word matching for Genshin combat, field, Cryo Dragon and comms lines |
 | [`tools/vad.py`](../tools/vad.py) | Silero VAD through ONNX Runtime |
 | [`tools/pronounce_names.py`](../tools/pronounce_names.py) | Spoken forms, roster updates and pronunciation audits |
 | [`tools/webui.py`](../tools/webui.py) | Flask dashboard, built-in voice catalog and build identifier |
