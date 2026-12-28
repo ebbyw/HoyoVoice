@@ -539,14 +539,21 @@ class RapidEngine:
                     retry_idx.append(i)
                     retry_crops.append(_pad_vertical_median(crop, np))
             if retry_crops:
-                retry_out = self.ocr.text_rec(retry_crops)
-                retry_res = (retry_out[0] if isinstance(retry_out, tuple)
-                             else retry_out) or []
-                for idx, new_item in zip(retry_idx, retry_res):
-                    old_score = float(rec_res[idx][1])
-                    new_text, new_score = new_item[0], float(new_item[1])
-                    if new_text and new_score > old_score + SHORT_CROP_RETRY_GAIN:
-                        rec_res[idx] = new_item
+                # The first pass already read the entire frame. A failed
+                # optional batch must not lose the other rows or disable
+                # decoupled recognition for the remainder of the session.
+                try:
+                    retry_out = self.ocr.text_rec(retry_crops)
+                    retry_res = retry_out[0] if isinstance(retry_out, tuple) else retry_out
+                    for idx, new_item in zip(retry_idx, retry_res):
+                        old_score = float(rec_res[idx][1])
+                        new_text, new_score = new_item[0], float(new_item[1])
+                        if (new_score > old_score + SHORT_CROP_RETRY_GAIN
+                                and any(c.isalpha() for c in new_text)):
+                            rec_res[idx] = new_item
+                except Exception as exc:
+                    print(f"[ocrd_win] short crop retry failed ({type(exc).__name__})",
+                          file=sys.stderr, flush=True)
             out = []
             for b, item in zip(kept_boxes, rec_res):
                 text, score = item[0], float(item[1])

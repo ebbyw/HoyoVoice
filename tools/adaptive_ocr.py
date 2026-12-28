@@ -16,8 +16,7 @@ from plate_ink import plate_drawn
 NORMAL_FPS = 6
 BURST_FPS = 12
 BURST_SECONDS = .85
-# Captures arrive every 83 ms. Give the slightly taller Star Rail plate room.
-STORY = {"x": (0., 1.), "y": (0., .36)}
+MAX_AGE = 1.5
 MAX_WAIT = .35  # age of a completed result waiting for the speech loop
 
 
@@ -46,7 +45,7 @@ def dialogue_region(profile, blocks, jpeg, combat):
             return profile.COMBAT_ROI, key, state["boxes"]
     if key:
         if name and profile.find_plate(blocks) is not None and profile.trusts_dialogue(blocks):
-            return STORY, key, state["boxes"]
+            return profile.STORY_ROI, key, state["boxes"]
         # A boss need not have a visible HP readout. Use the game's existing
         # gold-plate rule. Never infer identity from the previous scan.
         slot = profile.world_plate_slot(blocks, state)
@@ -109,6 +108,7 @@ class AdaptiveOCR:
         self._latest = None
         self._voice_until = 0.
         self._slow = False
+        self._late_reads = 0
         self.error = False
         self.target = self.replaced = self.expired = self.skips = self.crops = 0
         self._times = deque(maxlen=45)
@@ -139,6 +139,7 @@ class AdaptiveOCR:
             self._times.clear()
             self._voice_until = 0.
             self._slow = False
+            self._late_reads = 0
         plan = ScanPlan(profile, combat, hud, gate)
         self.thread = threading.Thread(
             target=self._run, args=(path, ocr, plan, regions, anchors, samples),
@@ -162,7 +163,7 @@ class AdaptiveOCR:
             if item is None:
                 return None
             now = time.monotonic()
-            if now - item.finished > MAX_WAIT or now - item.sampled > 1.5:
+            if now - item.finished > MAX_WAIT or now - item.sampled > MAX_AGE:
                 self.expired += 1
                 return None
             self._age.append(1000 * (now - item.sampled))
@@ -173,7 +174,22 @@ class AdaptiveOCR:
             if self._latest is not None:
                 self.replaced += 1
             if item.fresh:
-                self._slow = item.finished - item.sampled > 1 / NORMAL_FPS
+                elapsed = item.finished - item.sampled
+                self._slow = elapsed > 1 / NORMAL_FPS
+                # A cold worker or one busy frame can miss the deadline.
+                # Fall back after three consecutive misses so a slow CPU
+                # cannot silently discard every scan for the whole session.
+                self._late_reads = self._late_reads + 1 if elapsed > MAX_AGE else 0
+                if self._late_reads:
+                    self.expired += 1
+                    self._latest = None
+                    if self._late_reads < 3:
+                        return
+                    self.error = True
+                    self._stop.set()
+                    print("[ocr] Three scans exceeded the age limit. Returning to standard OCR.",
+                          flush=True)
+                    return
             self._latest = item
             self._times.append(item.finished)
 
@@ -221,7 +237,7 @@ class AdaptiveOCR:
                         self._stop.wait(.01)
                         continue
                     stamp = current.st_mtime_ns
-                    if time.time() - current.st_mtime > 1.5:
+                    if time.time() - current.st_mtime > MAX_AGE:
                         continue
                     if not (jpeg.startswith(b"\xff\xd8") and jpeg.endswith(b"\xff\xd9")):
                         self._stop.wait(.006)

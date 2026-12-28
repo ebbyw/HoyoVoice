@@ -704,7 +704,7 @@ def take_screenshot():
         # it in that instant raises PermissionError (see /live.jpg)
         for attempt in range(3):
             try:
-                out.write_bytes(FRAME.read_bytes())
+                out.write_bytes(latest_ocr.get("jpeg") or FRAME.read_bytes())
                 break
             except PermissionError:
                 if attempt == 2:
@@ -4549,17 +4549,24 @@ def main():
         with anchor_lock:
             return match_anchors(name, gray)
 
-    def reset_scan():
+    def reset_observations():
+        # A dropped scan can hide a different prompt or a page turn.
+        # Keep the spoken history, but require consecutive observations again.
         nonlocal candidate, candidate_count, candidate_growing, last_raw_norm
+        nonlocal choice_prev, reader_prev, reader_hold_t0
+        candidate, candidate_count, candidate_growing, last_raw_norm = None, 0, False, None
+        choice_prev, reader_prev, reader_hold_t0 = "", set(), None
+        if prediction:
+            prediction.reset()
+
+    def reset_scan():
         nonlocal last_sequence
         scan.stop()
         last_sequence = 0
         gate.reset()
         anchor_state["crop_run"] = ANCHOR_MAX_CROP_RUN
         latest_ocr.update(blocks=None, text_blocks=None, jpeg=None, full=False)
-        candidate, candidate_count, candidate_growing, last_raw_norm = None, 0, False, None
-        if prediction:
-            prediction.reset()
+        reset_observations()
         if combat:
             combat.reset()
 
@@ -4733,13 +4740,9 @@ def main():
                 if item is None:
                     continue
                 if item.sequence != last_sequence + 1:
-                    # A superseded result may have contained a different line.
-                    candidate, candidate_count, candidate_growing = None, 0, False
-                    last_raw_norm = None
+                    reset_observations()
                     if combat:
                         combat.miss()
-                    if prediction:
-                        prediction.reset()
                 last_sequence = item.sequence
                 if not item.fresh and (not candidate or (prediction and prediction.matches == 1)
                                        or (fast and combat.seen == 1)):

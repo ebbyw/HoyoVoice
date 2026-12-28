@@ -13,7 +13,7 @@ from test_combat_dialogue import (CALLS, CHROME, GENSHIN, BLOCK, capture, client
                                   frame, live, make_shared, reader, run_frames, world)
 from test_hsr_choice_speaker import HSR, PROMPT
 from adaptive_ocr import (AdaptiveOCR, BURST_FPS, BURST_SECONDS, NORMAL_FPS,
-                          Observation, STORY, ScanPlan, dialogue_region)
+                          Observation, ScanPlan, dialogue_region)
 
 JPEG = b"\xff\xd8first\xff\xd9"
 
@@ -74,14 +74,14 @@ class ScanTests(unittest.TestCase):
     def test_anchors_take_precedence(self):
         self.read()
         with patch("adaptive_ocr.decode_half", return_value=object()):
-            self.read(anchors=lambda gray: STORY)
-        self.assertEqual(self.ocr.recognize.call_args.args[1], STORY)
+            self.read(anchors=lambda gray: HSR.STORY_ROI)
+        self.assertEqual(self.ocr.recognize.call_args.args[1], HSR.STORY_ROI)
 
     def test_plate_and_choices(self):
         with patch("adaptive_ocr.plate_drawn", return_value=True):
             self.assertEqual(dialogue_region(GENSHIN, world("Kneel!", hud=False),
                                              JPEG, True)[0], GENSHIN.COMBAT_ROI)
-        self.assertEqual(dialogue_region(HSR, PROMPT[2:], JPEG, False)[0], STORY)
+        self.assertEqual(dialogue_region(HSR, PROMPT[2:], JPEG, False)[0], HSR.STORY_ROI)
         self.assertIsNone(dialogue_region(HSR, PROMPT, JPEG, False)[0])
 
     def test_reuse_needs_two_matching_observations(self):
@@ -113,6 +113,16 @@ class ScanTests(unittest.TestCase):
         self.assertEqual((self.scan.replaced, self.scan.expired), (1, 1))
         self.scan.prioritize_voice()
         self.assertTrue(self.scan._defer(time.monotonic()))
+
+    def test_persistently_expired_recognition_requests_standard_ocr(self):
+        item = self.read()
+        late = replace(item, sampled=item.finished - 2.)
+        for sample in (late, item, late, late):
+            self.scan._publish(sample)
+            self.assertFalse(self.scan.error)
+        self.scan._publish(late)
+        self.assertTrue(self.scan.error)
+        self.assertIsNone(self.scan.take())
 
     def test_slow_ocr_gives_voice_priority_until_reader_returns(self):
         item = self.read()
@@ -216,6 +226,27 @@ class ScanTests(unittest.TestCase):
             run_frames()
             live.read_frame.assert_not_called()
             return [e["text"] for e in live.events if e["cls"] == "spoken"]
+
+    def test_gap_cannot_settle_a_page(self):
+        from test_genshin_readable import article
+        with patch.object(live, "reader_release", wraps=live.reader_release) as release:
+            self.scene([article(), article()], sequences=[1, 3])
+            self.assertEqual(release.call_count, 2)
+            self.assertFalse(release.call_args.args[1])
+
+    def test_screenshot_keeps_the_scanned_frame_and_its_boxes_together(self):
+        import json
+        self.path.write_bytes(b"newer capture")
+        blocks = frame(CALLS[0])
+        folder = self.path.parent / "shots"
+        with (patch.object(live, "FRAME", self.path), patch.object(live, "add_event"),
+              patch.dict(live.REC_DIR, path=folder),
+              patch.dict(live.latest_ocr, jpeg=JPEG, blocks=blocks)):
+            live.take_screenshot()
+        shot = next(folder.glob("*.jpg"))
+        self.assertEqual(shot.read_bytes(), JPEG)
+        self.assertEqual(json.loads(shot.with_suffix(".json").read_text(encoding="utf-8"))["blocks"],
+                         blocks)
 
     def test_skipped_result_cannot_confirm_combat_line(self):
         frames = [[], frame(CALLS[0]), frame(CALLS[0])]
