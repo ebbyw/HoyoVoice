@@ -5033,6 +5033,9 @@ def main():
             screen_kind = "spoken"
             # Keep row confidence even if the comms classifier replaces the plate.
             row_conf = state.get("conf", 0.)
+            # Set only by the unknown-speaker gate below, when the frame's
+            # own pixels showed a nameplate drawn over this line.
+            plate_ink = False
             if loading:
                 if fast:
                     combat.reset()
@@ -5105,6 +5108,7 @@ def main():
                         screen_kind = "comms"
                     elif drawn is not False:
                         state = dict(state, speaker=drawn)
+                        plate_ink = True
                     else:
                         # visible in the log (once per line): silent drops
                         # here made missing-speaker/missing-hint issues
@@ -5263,16 +5267,22 @@ def main():
                     unstable_count = 0
                 candidate, candidate_count = key, 1
             # Short battle calls often disappear before the four-read
-            # story hold. Only accelerate intact HUD lines for known actors.
+            # story hold. Only accelerate intact HUD lines, and only for a
+            # speaker something vouches for: a Casting row, or — for a boss
+            # met mid-fight and for `???`, who by definition have none —
+            # the plate's ink on this very frame. An uncast name must still
+            # be read off the plate exactly; an unread plate has only ink.
             quick = False
             quick_since = None
             tm = None
             if fast:
                 raw_line = state["dialogue"].strip()
-                quick = (wait_for_line and key[0] in VOICES["characters"]
+                quick = (wait_for_line
+                         and (key[0] in VOICES["characters"] or plate_ink)
                          and row_conf >= .90 and not candidate_growing and not short_tail
                          and not refire_blocked(key, fired_key, fired_text_left)
-                         and screens.combat_line(blocks, key[0], raw_line))
+                         and screens.combat_line(blocks, key[0], raw_line,
+                                                 drawn=plate_ink))
                 if quick:
                     tm = textmap_for(screens.name)
                     quick = not (tm and tm.has_continuation(raw_line))
