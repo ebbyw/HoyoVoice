@@ -1019,6 +1019,16 @@ def start_webui(shared, port=DASHBOARD_PORT):
         print(f"dashboard: served log.txt ({len(out)} lines)", flush=True)
         return resp
 
+    @app.get("/preview/")
+    @app.get("/preview/<path:asset>")
+    def preview(asset="index.html"):
+        # Serve only the offline story, even if a browser is pointed at a
+        # checkout with extra files. The preview never needs session state.
+        if asset not in ("index.html", "story.js", "preview.js", "style.css") and not re.fullmatch(
+                r"speech/[a-z-]+\.mp3", asset):
+            return "", 404
+        return send_from_directory(Path(__file__).resolve().parents[1] / "preview", asset)
+
     @app.get("/accessibility")
     def accessibility_page():
         from accessibility_page import PAGE as page

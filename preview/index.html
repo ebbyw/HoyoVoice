@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessibility preview · HoyoVoice</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <span class="brand">HoyoVoice</span>
+  <a id="back" href="/accessibility" hidden>Back to Accessibility</a>
+</header>
+<main>
+  <h1>Accessibility preview</h1>
+  <p>Try eight fictional scenes with the reader’s recorded voices. No game, capture card or installation needed. This page never reads your screen.</p>
+  <p id="launchError" role="alert">If the controls don’t appear, extract the whole ZIP and open preview/index.html with JavaScript enabled.</p>
+  <div id="controls" hidden>
+    <div class="toolbar">
+      <button id="test">Test sound</button>
+      <a href="#settings">Preview settings</a>
+      <a href="#tips">Keyboard help</a>
+    </div>
+    <section class="story" aria-labelledby="title">
+      <div class="cover">
+        <div>
+          <h2 id="title">The Last Ferry</h2>
+          <p id="position">Ready to start</p>
+        </div>
+        <svg aria-hidden="true" viewBox="0 0 310 115" fill="none">
+          <defs>
+            <linearGradient id="beam"><stop stop-color="#ffdc87" stop-opacity="0"/><stop offset="1" stop-color="#ffdc87" stop-opacity=".68"/></linearGradient>
+          </defs>
+          <circle cx="263" cy="34" r="21" fill="#ffe2a3"/>
+          <path fill="#416778" d="M0 99L54 95 78 78 98 84 150 61 181 82 211 83 252 70 280 75 310 52V115H0Z"/>
+          <path fill="#162f42" d="M0 99L51 96 121 93 170 81 217 86 264 78 310 74V115H0Z"/>
+          <path d="M0 14L197 36V43L0 74Z" fill="url(#beam)"/>
+          <path d="M191 86L196 47H209L214 86Z" fill="#fff2cb"/>
+          <path fill="#e07c52" d="M193 68L211 56 212 66 192 78Z"/>
+          <path d="M194 42H211V46H194ZM192 34L202 25 213 34Z" fill="#ffac74"/>
+          <path d="M197 36H208V42H197Z" fill="#fff2a5"/>
+          <path fill="#0d2835" d="M114 100L129 90 157 90 169 82 220 82 244 95 310 89V115H0V99Z"/>
+          <path d="M45 103H109M90 110H139M194 100H228M211 106H261M17 110H54M281 99H307" stroke="#83bec5" stroke-width="2"/>
+          <path d="M101 92L105 98H127L135 92ZM109 86H122V91H109Z" fill="#fff0c1"/>
+        </svg>
+      </div>
+      <div class="panel">
+        <p id="instructions">Press Start story, then Next scene at your own pace. Each new reading replaces the last.</p>
+        <div class="toolbar">
+          <button id="next" class="primary" aria-describedby="instructions">Start story</button>
+          <button id="pause">Pause</button>
+          <button id="stop">Stop speaking</button>
+          <button id="previous">Previous scene</button>
+        </div>
+        <div class="toolbar">
+          <button id="again">Replay scene</button>
+          <button id="repeat" aria-describedby="repeatHelp">Repeat last line</button>
+          <button id="screen" aria-describedby="screenHelp">Read screen</button>
+        </div>
+        <p id="notice" role="status" aria-atomic="true"></p>
+        <p id="error" role="alert"></p>
+        <h3>Transcript</h3>
+        <p id="transcript">Choose Test sound to check the output or start the story.</p>
+        <p id="repeatHelp">Repeat last line plays the last dialogue or choice list. Replay scene includes prompts and items.</p>
+        <p id="screenHelp">Read screen plays all the text on this fictional screen. It may include extra menu labels.</p>
+      </div>
+    </section>
+    <section aria-labelledby="settings">
+      <h2 id="settings" tabindex="-1">Preview settings</h2>
+      <p>Changes apply on this page only. Reload to reset. The live reader starts with accessibility features off.</p>
+      <div class="toolbar">
+        <label>Speech speed
+          <select id="speed">
+            <option value="0.75">0.75×</option><option value="1" selected>Normal</option>
+            <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+          </select>
+        </label>
+        <label>Speech volume
+          <select id="volume">
+            <option value="0.25">25%</option><option value="0.5">50%</option>
+            <option value="0.75">75%</option><option value="1" selected>100%</option>
+          </select>
+        </label>
+      </div>
+      <label><input id="auto" type="checkbox" aria-describedby="autoHelp">Play scenes automatically</label>
+      <p id="autoHelp">Start or replay a scene to begin. Stop, Test sound, Read screen or Repeat last line ends the sequence.</p>
+      <fieldset>
+        <legend>Announcements</legend>
+        <div class="options">
+          <label><input id="speaker_names" checked type="checkbox">Say speaker names</label>
+          <label><input id="number_choices" checked type="checkbox">Number choices</label>
+          <label><input id="tracked_objectives" checked type="checkbox">Read tracked objectives</label>
+          <label><input id="interaction_prompts" checked type="checkbox">Read interaction prompts</label>
+          <label><input id="highlighted_items" checked type="checkbox">Read highlighted items</label>
+          <label><input id="item_descriptions" checked type="checkbox">Read item descriptions</label>
+        </div>
+      </fieldset>
+      <p>Choose Replay scene to hear your changes. Turning off a reading stops it if it’s playing.</p>
+      <a href="#next">Back to story controls</a>
+    </section>
+    <section aria-labelledby="tips">
+      <h2 id="tips" tabindex="-1">Keyboard help</h2>
+      <p>Use Tab and Shift+Tab to move, Space or Enter to press a button. Use headings to find the transcript. To hear less overlap with your screen reader, lower Speech volume.</p>
+      <label><input type="checkbox" id="shortcuts" aria-describedby="bindings">Enable preview shortcuts</label>
+      <p id="bindings">With this page focused, press Alt+Shift with P to pause or resume, S to stop, D to read the screen or R to repeat. On Mac use Option for Alt. If your browser or screen reader uses those keys, use the buttons.</p>
+      <details>
+        <summary>Trouble hearing the narrator?</summary>
+        <p>Check the browser tab is unmuted. Select your speakers or headphones in system sound settings, then try Test sound again. On Windows press Windows+R, enter ms-settings:sound and press Enter.</p>
+      </details>
+      <p id="liveNote" hidden>If the live reader is already running, it keeps its own settings and capture. Pause it separately to avoid overlapping speech.</p>
+    </section>
+    <section aria-labelledby="feedback">
+      <h2 id="feedback">What worked for you?</h2>
+      <p>Which scene or control was hard to find? Did a voice interrupt your screen reader? Was anything missing? Note the scene number, browser and screen reader if you share feedback. This preview sends nothing.</p>
+    </section>
+  </div>
+</main>
+<script src="story.js"></script>
+<script src="preview.js"></script>
+</body>
+</html>

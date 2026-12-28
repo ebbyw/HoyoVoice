@@ -7,6 +7,17 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ## [Unreleased]
 
+### Added
+
+- **Try the reader without capture hardware.** The volunteer on [#6](https://github.com/ebbyw/HoyoVoice/issues/6)
+  uses NVDA on one PC. Asking them to install the live reader just to hear a
+  choice would require downloading models before they could try a single
+  control. Open `preview/index.html` instead. The eight fictional scenes
+  use 21 local speech clips, including plain and numbered replies. The
+  builder passes sample OCR blocks through the game profile, announcement
+  and reading-order code, then renders with Kokoro. This keeps the exercise
+  repeatable without opening a device or changing anyone’s cast.
+
 ## [0.17.0] - 2026-12-28
 
 ### Added

@@ -6,3 +6,6 @@
 
 # Windows command launcher
 *.cmd text eol=crlf
+
+# Prerendered fictional speech for the offline preview
+*.mp3 binary

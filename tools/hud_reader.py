@@ -10,6 +10,11 @@ DESCRIPTION = "item_descriptions"
 FEATURES = (ITEM, DESCRIPTION, PROMPT, OBJECTIVE)
 
 
+def announcement(feature, text):
+    prefix = {PROMPT: "Interaction. ", OBJECTIVE: "Quest. "}.get(feature, "")
+    return prefix + text.replace("\n", ". ")
+
+
 def identity(text):
     return "".join(c for c in text.rsplit("\n", 1)[-1].lower() if c.isalnum())
 
@@ -155,8 +160,7 @@ class HudReader:
                 continue
             if not self.pending or self.pending[0] != feature:
                 self.cancel()
-                prefix = {PROMPT: "Interaction. ", OBJECTIVE: "Quest. "}.get(feature, "")
-                text = prefix + cue.text.replace("\n", ". ")
+                text = announcement(feature, cue.text)
                 if feature == DESCRIPTION and split:
                     self.remaining.extend(split(text))
                     text = self.remaining.popleft()

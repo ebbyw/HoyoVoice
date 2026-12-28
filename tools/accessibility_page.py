@@ -24,6 +24,8 @@ button[type=submit]{background:#9ec6ff;color:#14151a;font-weight:600}
 <body><main>
 <a href="/">Back to dashboard</a>
 <h1>Accessibility</h1>
+<p><a href="/preview/">Try the accessibility preview</a> with fictional scenes.
+The live reader keeps running separately.</p>
 <p id="loading" role="status">Loading preferences…</p>
 <p id="error" role="alert"></p>
 <div id="actions" hidden>

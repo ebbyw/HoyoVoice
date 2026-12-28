@@ -6,7 +6,26 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 > Fan-made accessibility tool. HoyoVoice is independent of HoYoverse/miHoYo. The games and their text, art and marks belong to their respective owners. See the [disclaimer](#disclaimer) and [NOTICE](NOTICE).
 
-[Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
+[Try without a capture card](#accessibility-preview) · [Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
+
+## Accessibility preview
+
+**You can try the reader without a game, capture card or installation.**
+Download the source ZIP and extract the whole folder. In the extracted
+`preview` folder open **index.html** in your browser. If HoyoVoice is
+already running, follow **Accessibility → Try the accessibility preview**.
+A running reader keeps capturing separately.
+
+1. Press Tab to **Test sound**, then Enter. The narrator asks if you can hear clearly. Sound plays on the browser’s output.
+2. Choose **Start story**. Press Enter on **Next scene** when you're ready. The eight fictional scenes include dialogue, choices, two quest updates, nearby actions and an inventory card. The story follows one path. You don't need to select a reply.
+3. Try **Pause**, **Resume** and **Stop speaking**. **Repeat last line** recalls dialogue or choices, even after **Read screen** reads the whole fictional screen. **Replay scene** also works for prompts and inventory.
+4. Under **Preview settings**, change the speed, volume or announcements, then replay a scene. Enable automatic playback to hear the timing between scenes. Shortcuts are optional. Find the **Transcript** heading to read along with a screen reader.
+
+The preview plays local Kokoro clips rendered from synthetic OCR examples.
+It never captures your desktop, uses a microphone, sends feedback or changes
+the live settings. It can help you judge speech and controls. It cannot test
+live recognition, capture latency or playing on one PC. The requirements
+below are for the live reader.
 
 ### Try Qwen3-TTS on Windows RTX
 
