@@ -128,6 +128,20 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   and text indexes, which contain both source text and the chosen name.
   The reporting guide asks for a redacted excerpt first.
 
+- **Genshin combat mode also speeds up speakers you have not met.** Combat
+  mode started a short line after two matching reads only for a speaker
+  already in Casting. A boss talking through its fight is not cast until
+  its first line has been spoken, and `???` never is, so their short calls
+  still waited four reads and could leave the screen first. Combat mode
+  now accepts the nameplate's gold as proof as well, the same pixel check
+  that lets open-play lines be read at all. A readable name must still
+  match the plate exactly. An unreadable plate is read by the narrator.
+  The gold is checked on both reads, and the HP readout, the
+  complete-sentence test and the game voice check still apply. In a
+  simulated fight, a call shown for two reads from an uncast boss and
+  from `???` went unread before and is spoken now. This was checked with
+  simulated frames on a Mac and has not run in a live fight on Windows.
+
 ### Fixed
 
 - **Genshin speakers you have not met yet are read during open play.**
