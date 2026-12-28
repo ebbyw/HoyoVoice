@@ -3322,6 +3322,9 @@ class Story:
     dialogue: bool
     repeated: bool = False
     note: str | None = None
+    # Spoken by the dialogue engine. A card, a bubble or a reply is, without
+    # being a dialogue-box line that takes the speaker's name in front.
+    acted: bool = False
 
 
 # Log entries are clipped at 160 characters. A seven-option list needs the
@@ -3329,8 +3332,9 @@ class Story:
 last_story = deque(maxlen=1)
 
 
-def remember_story(speaker, text, *, options=None, dialogue=False):
-    story = Story(speaker, text, options, dialogue)
+def remember_story(speaker, text, *, options=None, dialogue=False, acted=None):
+    story = Story(speaker, text, options, dialogue,
+                  acted=dialogue if acted is None else acted)
     last_story.append(story)
     return story
 
@@ -3353,11 +3357,11 @@ def repeat_story(speech):
     else:
         spoken = text
     voice, base = pick_voice(speaker)
-    if (story.dialogue and getattr(getattr(speech, "qwen", None), "realtime", False)
+    if (story.acted and getattr(getattr(speech, "qwen", None), "realtime", False)
             and qwen_actor(speech, voice)):
         _, speed = speech.say(spoken, voice, base, note=story.note, features=features)
     else:
-        if story.dialogue:
+        if story.acted:
             audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
                                               note=story.note)
         else:
@@ -3367,7 +3371,7 @@ def repeat_story(speech):
         speech.play(audio, features=features)
     story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
-              **dialogue_log(speech, voice, story.dialogue))
+              **dialogue_log(speech, voice, story.acted))
 
 
 def qwen_cast(voice, qwen=None):
@@ -5020,13 +5024,12 @@ def main():
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
             dialogue = screen_kind in ("spoken", "comms")
-            # Full-screen narration, lore cards and loading tips are the
-            # narrator between two spoken lines, so that voice takes the
-            # dialogue engine as well. Only the render, the log and Repeat
-            # follow `acted`. The box tracking, the name prefix and the wait
-            # for a whole line stay with `dialogue`: a card has no box and
-            # no nameplate. The overlay bubble is not the narrator.
-            acted = dialogue or screen_kind in ("narration", "lore card", "loading screen")
+            # Everything read on this path is part of the scene: a spoken
+            # line, the narrator's cards (narration, lore, loading tips) or
+            # a host's bubble. All of it takes the dialogue engine, so the
+            # voice does not change engines between two lines. `dialogue`
+            # still means a dialogue-box line: the box tracking, the name
+            # prefix and the wait for a whole line stay with it.
             # Waiting through a period can outlive the nameplate. Retain a
             # known speaker while this same box grows, even before it fires.
             # Once confirmed, extension_speaker also handles late additions.
@@ -5325,7 +5328,7 @@ def main():
 
             # Realtime uses the Qwen preset for the entire take. Ordinary
             # custom packs still finish before playback in case of deletion.
-            by_qwen = qwen_actor(speech, voice, acted)
+            by_qwen = qwen_actor(speech, voice)
             realtime = bool(getattr(qwen, "realtime", False) and by_qwen)
             # Kokoro narration still arrives whole. Qwen renders a card at
             # about half its length, so it starts on the first sentence the
@@ -5341,7 +5344,7 @@ def main():
 
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
-                kwargs={"dialogue": acted, "note": note},
+                kwargs={"dialogue": True, "note": note},
                 daemon=True)
             speculative = full_since is not None or speculate_synth(state["speaker"], candidate_t0)
             if speculative and full_since is None:
@@ -5436,7 +5439,7 @@ def main():
                     full_since = None
                     render = DialogueRender()
                     render.run(speech, rendered, voice, base_speed, False,
-                               dialogue=acted, note=note)
+                               dialogue=True, note=note)
             if ext_base and not voiced:
                 # the remainder continues a line we're still speaking —
                 # let the prefix finish instead of cutting it off
@@ -5515,7 +5518,8 @@ def main():
                     prediction.played(observed_at, speech.t_play, full_since is not None)
                 if not done or render.pcm:
                     start_ms = (speech.t_play - confirmed_at) * 1000
-                story = remember_story(state["speaker"], state["dialogue"], dialogue=acted)
+                story = remember_story(state["speaker"], state["dialogue"],
+                                       dialogue=dialogue, acted=True)
                 if note is not None and not qwen.failed:
                     story.note = note
                     # A typewriter continuation is part of the same turn.
@@ -5529,7 +5533,7 @@ def main():
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
-                    actor=render.actor or qwen_actor(speech, voice, acted),
+                    actor=render.actor or qwen_actor(speech, voice),
                     combine=getattr(speech, "combine_sentences", False),
                     mixed=render.mixed, realtime=render.pcm)
                 if not done:
