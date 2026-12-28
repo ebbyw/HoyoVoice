@@ -52,7 +52,7 @@ def plate_drawn(frame, region, ink, floor):
     if region is None or not ink:
         return False
     try:
-        data = Path(frame).read_bytes()
+        data = frame if isinstance(frame, bytes) else Path(frame).read_bytes()
         # a frame caught mid-rewrite decodes to grey below the tear, and
         # the slot is in the bottom quarter of the screen
         if not (data[:2] == b"\xff\xd8" and data[-2:] == b"\xff\xd9"):

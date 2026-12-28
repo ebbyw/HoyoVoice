@@ -8,6 +8,22 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 [Quick start](#quick-start) · [Update an installation](#updating-an-existing-installation) · [Design a voice](#designing-and-auditioning-voices) · [Move a cast](#moving-a-cast-between-machines) · [Supported screens](#what-it-recognizes) · [Troubleshooting](#troubleshooting)
 
+### Try Qwen3-TTS on Windows RTX
+
+Run `.\Qwen.cmd setup` once in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Then start HoyoVoice normally. On Windows this branch detects Qwen in the current checkout and starts it for dialogue and **Test TTS**. If the reader was already running, finish any recording and restart it once after updating.
+
+Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue engine** above **Analytics**. Wait for **Qwen Realtime ready** (or **Qwen3-TTS ready** with only the regular worker installed) or select **Kokoro** for this session. The log shows which voice spoke each line. For a two-character audition without the game, run `.\Qwen.cmd scene`. See the [Windows guide](voice_lab/Windows.md) for casting, timing and startup overrides.
+
+To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `.\Qwen.cmd realtime` once, then start the reader normally. **Qwen Realtime** is the default on this branch after a successful check. It streams one speaker’s dialogue across sentences and wrapped rows. **Predict dialogue** can prepare a line silently from an optional [local TextMap](docs/README.md#optional-text-matching). Turn it off in **Dialogue engine** to compare timing in game. See [Realtime setup and comparison](voice_lab/Windows.md#try-qwen-realtime).
+
+For fast Genshin subtitles, try [Genshin combat mode](voice_lab/Windows.md#try-genshin-combat-mode) under **Qwen Realtime**. It detects the HP bar and prioritizes bottom-screen text automatically. The switch starts off each session.
+
+The separate [Adaptive OCR](voice_lab/Windows.md#try-adaptive-ocr) switch scans in the background and targets up to 12 scans per second during dialogue. It starts off each session and uses the existing OCR engine.
+
+### Optional voice comparison on Apple Silicon
+
+[Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.
+
 ## What's new since v0.13.0
 
 These changes are on `main`. See the [full comparison](https://github.com/ebbyw/HoyoVoice/compare/v0.13.0...main) and [changelog](CHANGELOG.md) for the individual changes.
@@ -104,9 +120,8 @@ Open **Accessibility** beside Screenshot. Everything starts off. Check
 **Save settings**. Turning the master switch off keeps your choices for later.
 **Reset accessibility settings** clears just these preferences.
 
-- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads,
-  include recognized prompts with three or more choices, or number choices
-  from top to bottom. A number tells you the order on screen. It cannot tell
+- **Dialogue** can say a speaker’s name once before a line HoyoVoice reads, or
+  number choices from top to bottom. A number tells you the order on screen. It cannot tell
   you which option is highlighted or select it for you.
 - **Read tracked objectives** announces the active Genshin objective when it
   changes, including the quest title if visible. Walking closer to the marker
@@ -219,7 +234,7 @@ The catalog includes American and British English voices, plus voices from Spani
 |---|---|
 | Dialogue | The speaker's cast voice when the game leaves the line silent. |
 | Story choices with one or two options | The player's voice after the preceding line, when there is a gap in speech. Two options have a pause between them. The defaults are `Traveler` and `Trailblazer`. |
-| Three or more options | Logged as a menu and left silent by default. [Read longer choice lists](#optional-accessibility-controls) can speak recognized prompts. The reader can also reject a list without a speaker, such as map destinations. |
+| Three or more options | The player's voice, with a pause between options. The list has to be on screen when it is read, and leaving it stops the read. The reader rejects a list without a speaker, such as map destinations. |
 | Full-screen narration, lore cards and loading tips | The narrator reads the text. System screens and the startup health warning stay silent. |
 | Genshin articles and archive books | The narrator reads the title and new rows as you scroll. Return stops playback. A 60-page play from the archive was read end to end through the article reader. |
 | Genshin Quest and Gadget inventory | Optional [item names and descriptions](#optional-accessibility-controls) from the selected card. Both start off. |

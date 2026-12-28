@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Voice Lab · HoyoVoice</title>
+<link rel="icon" href="/static/wave.svg">
+<link rel="stylesheet" href="/static/studio.css">
+<script src="/static/studio.js" defer></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+ <symbol id="wave" viewBox="0 0 24 24"><path d="M2 11v2m4-6v10m4-14v18m4-15v12m4-10v8m4-5v2"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4a1 1 0 0 1 1.5-.87l14 8a1 1 0 0 1 0 1.74l-14 8A1 1 0 0 1 6 20Z"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+ <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+ <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></symbol>
+ <symbol id="star" viewBox="0 0 24 24"><path d="m10 3 2.4 7L19 12.5l-6.6 2.6L10 22l-2.5-6.9L1 12.5 7.5 10ZM19 1v6m-3-3h6"/></symbol>
+ <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="currentColor"/></symbol>
+</svg>
+<header><div class="wrap bar">
+ <div class="brand"><svg><use href="#wave"/></svg> HoyoVoice <span>/</span> <strong>Voice Lab</strong></div>
+ <div class="system"><i></i> Local audio <span>·</span> Apple MLX</div>
+</div></header>
+<main class="wrap">
+ <div class="heading"><div><h1>Compare voices</h1><p>One line, three performances. Listen for timing, tone and emotion.</p></div>
+ <button type="button" id="historyBtn">Recent takes <span id="count"></span></button></div>
+ <div id="error" role="alert" hidden></div>
+ <div class="desk">
+ <form class="panel" id="scene">
+  <div class="row"><h2>Scene</h2><select id="preset" aria-label="Load example scene"></select></div>
+  <div class="field"><div class="row"><label for="line">Dialogue</label><small id="length"></small></div>
+   <textarea id="line" rows="3" maxlength="240" required></textarea></div>
+  <div class="field"><label for="context">What just happened?</label>
+   <textarea id="context" rows="2" maxlength="600" placeholder="Add context or the last few lines of dialogue"></textarea></div>
+  <div class="field"><label for="actor">Character</label>
+   <div class="row cast"><select id="actor"></select><button type="button" id="edit" title="Edit character and voices"><svg><use href="#tune"/></svg> Edit cast</button></div></div>
+  <fieldset><legend>Direction</legend>
+   <div class="modes">
+    <label><input type="radio" name="mode" value="neutral">Neutral</label>
+    <label><input type="radio" name="mode" value="auto" checked><svg><use href="#star"/></svg> Auto</label>
+    <label><input type="radio" name="mode" value="manual">Manual</label>
+   </div>
+  </fieldset>
+  <div id="manual" class="field" hidden><label for="cue">Acting note</label>
+   <textarea id="cue" rows="2" maxlength="160" placeholder="Start quietly, then let the relief come through."></textarea></div>
+  <div class="row" id="intensity"><label for="strength">Intensity</label>
+   <select id="strength"><option value="subtle">Subtle</option><option value="natural" selected>Natural</option><option value="bold">Bold</option></select></div>
+  <button type="submit" id="render" class="primary" disabled><svg><use href="#wave"/></svg><span>Render all three</span></button>
+ </form>
+ <section class="panel output" aria-label="Performances">
+  <div class="row"><h2>Performances</h2><button id="all" disabled><svg><use href="#play"/></svg><span>Play all</span></button></div>
+  <div class="direction" aria-live="polite"><div class="row"><strong id="intent">Setting up</strong><small id="source"></small></div><p id="note">Preparing the studio…</p></div>
+  <p id="dirty" hidden>Edits pending. Audio below is from the previous render.</p>
+  <div id="tracks"></div>
+  <p class="foot">Kokoro uses its original voice at normal speed. Acting notes apply to Qwen and VoxCPM. Render time excludes model setup.</p>
+ </section>
+ </div>
+</main>
+<template id="track">
+ <article>
+  <div class="row"><h3></h3><span class="voice"></span></div>
+  <div class="player">
+   <button class="transport" disabled><svg><use href="#play"/></svg></button>
+   <div class="timeline"><div class="bars"></div><input type="range" min="0" max="1000" value="0" disabled></div>
+   <time>–</time>
+   <a class="download" hidden download><svg><use href="#down"/></svg></a>
+  </div>
+  <div class="timing" role="status"></div>
+ </article>
+</template>
+<dialog id="history">
+ <div class="row"><h2>Recent takes</h2><button class="close" aria-label="Close history">✕</button></div>
+ <p>The last 12 comparisons stay on this Mac. Download WAVs to keep them.</p>
+ <div id="recent"></div>
+</dialog>
+<dialog id="editor">
+ <form id="profile">
+  <div class="row"><h2 id="profileTitle">Character</h2><button type="button" class="close" aria-label="Close cast editor">✕</button></div>
+  <div class="field"><label for="personality">Personality for Auto direction</label><textarea rows="4" id="personality" maxlength="320"></textarea></div>
+  <div class="row"><div class="field"><label for="kokoro">Kokoro</label><select id="kokoro"></select></div>
+  <div class="field"><label for="qwen">Qwen3-TTS</label><select id="qwen"></select></div></div>
+  <div class="field"><label>VoxCPM2 · Original synthetic voice</label><p id="timbre"></p></div>
+  <p>This character’s VoxCPM2 reference is made once and reused. Cast edits stay in this browser.</p>
+  <div class="row"><button id="reset" type="button">Restore defaults</button><button type="submit" class="primary">Save profile</button></div>
+ </form>
+</dialog>
+</body></html>

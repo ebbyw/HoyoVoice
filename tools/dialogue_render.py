@@ -12,21 +12,52 @@ class DialogueRender:
         self._lock = threading.Lock()
         self._clips = []
         self._done = False
+        self.pcm = False
         self.error = None
         self.speed = None
+        self.event = None
+        self.actor = None
+        self.mixed = False
+        self._actors = set()
 
-    def publish(self, audio, speed):
+    def publish_pcm(self, audio, actor):
+        # These are consecutive samples of ONE utterance. Never trim, pad,
+        # or run voice effects on individual blocks.
+        self.pcm = True
+        self.publish(audio, 1., actor)
+
+    def publish(self, audio, speed, actor):
         with self._lock:
             if not self.cancelled.is_set() and audio is not None and len(audio):
                 self.speed = speed
+                self._actors.add(actor)
                 self._clips.append(audio)
                 self.ready.set()
 
-    def run(self, speech, text, voice, base_speed, stream):
+    def finish(self):
+        """For a worker that publishes its own clips: no more are coming."""
+        with self._lock:
+            self._done = True
+            self.ready.set()
+
+    def prepare(self, take):
+        # Qwen serializes requests and checks cancellation between blocks.
+        # A prediction never calls the regular Kokoro fallback on its own.
+        try:
+            take.worker.synth(take.text, take.actor, take.note, stream=self)
+        except Exception as exc:
+            self.error = type(exc).__name__
+        finally:
+            with self._lock:
+                self._done = True
+                self.ready.set()
+
+    def run(self, speech, text, voice, base_speed, stream, *, dialogue=True, note=None):
         audio = None
         try:
             audio, speed, _ = speech.synth(
-                text, voice, base_speed, stream=self if stream else None)
+                text, voice, base_speed, stream=self if stream else None,
+                dialogue=dialogue, note=note)
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"
             if self.ready.is_set() and not self.cancelled.is_set():
@@ -43,4 +74,13 @@ class DialogueRender:
         """Drain in order, batching sentences already ready for one play."""
         with self._lock:
             clips, self._clips = self._clips, []
-            return clips, self._done
+            # Only count clips handed to the player. A failure on a later
+            # sentence can add Kokoro (None) after a Qwen opening.
+            if clips and self._actors:
+                self.actor = next((a for a in self._actors if a), None)
+                self.mixed = len(self._actors) > 1
+            done = self._done
+        if self.pcm and len(clips) > 1:
+            import numpy as np
+            clips = [np.concatenate(clips)]
+        return clips, done

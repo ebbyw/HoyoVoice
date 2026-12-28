@@ -105,7 +105,8 @@ def port_busy(port=DASHBOARD_PORT):
 
 def start():
     if pid_alive(read_pid()):
-        print("already running")
+        print(f"Already running. Check Dialogue engine at http://127.0.0.1:{DASHBOARD_PORT}/ "
+              "or restart the reader after updating it.")
         return
     if port_busy():
         print(f"Dashboard port {DASHBOARD_PORT} is in use. Check which "
@@ -132,6 +133,7 @@ def start():
                          stdin=subprocess.DEVNULL, **kw)
     PIDFILE.write_text(str(p.pid), encoding="utf-8")
     print(f"started (pid {p.pid}) — tail with: python hoyovoice.py log")
+    print(f"Dialogue engine: http://127.0.0.1:{DASHBOARD_PORT}/#enginePanel")
 
 
 def stop():

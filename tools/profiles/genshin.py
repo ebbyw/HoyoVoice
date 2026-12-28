@@ -849,6 +849,37 @@ class Genshin(Profile):
                    and b["y"] < 0.10 and b["x"] + b["w"] / 2 > 0.70
                    for b in self.confident(blocks))
 
+    # Keep the hint strip, speaker plate, wrapped rows, HP bar and UID in view.
+    COMBAT_ROI = {"x": (0., 1.), "y": (0., .32)}
+
+    def combat_hud(self, blocks):
+        """A centered HP fraction below the dialogue band, away from UI counters."""
+        return (any(.38 <= b["x"] + b["w"] / 2 <= .62
+                    and .045 <= b["y"] + b["h"] / 2 < self.DIALOGUE_MIN_Y
+                    and re.fullmatch(r"\d[\d,]{0,7}\s*/\s*\d[\d,]{2,7}", b["text"].strip())
+                    for b in self.confident(blocks))
+                and not self.is_menu(blocks) and not self.choice_blocks(blocks)
+                and not any(b["y"] < .10 and b["x"] > .65
+                            and self._BOX_CHROME.match(b["text"].strip())
+                            for b in self.confident(blocks)))
+
+    def combat_line(self, blocks, name, text, *, drawn=False):
+        """Demand the actual plate, even when regular OCR can infer a speaker.
+
+        A plate nobody could read (`???`) has no text to demand. `drawn`
+        is the caller's word that its gold ink is on this frame — the
+        pixel test behind world_plate_slot — and stands in for the match."""
+        if (not text.endswith((".", "!", "?")) or text.endswith("..")
+                or not 2 <= len(text) <= 100 or not any(c.isalpha() for c in text)
+                or not self.combat_hud(blocks)):
+            return False
+        if not name:
+            return drawn
+        return any(b["text"].strip() == name and b["confidence"] >= .90
+                   and self.PLATE_Y[0] <= b["y"] + b["h"] / 2 <= self.PLATE_Y[1]
+                   and self.LEFT_PLATE_X[0] <= b["x"] + b["w"] / 2 <= self.PLATE_X[1]
+                   and b["w"] <= self.PLATE_MAX_W for b in blocks)
+
     def trusts_dialogue(self, blocks):
         """Genshin has no Continue hint on the dialogue box. The auto-play
         toggle is the equivalent signal — drawn as part of the box, absent
@@ -972,6 +1003,18 @@ class Genshin(Profile):
     # was lost and three Eye of Graeae lines read in the narrator's
     # voice. The x-band's ceiling is COMMS_PLATE_X's floor: a plate is
     # centered, comms, or left-anchored — never two of them.
+    #
+    # That ceiling holds only while the box has no chrome. The box is
+    # CENTERED and its contents left-aligned (widest row cx 0.498 in shot
+    # #32, 0.5007 in shot_20261227_154331), so the plate's cx is a function
+    # of the line's width, not a constant: over a 0.4869-wide row it read
+    # cx=0.3001, one ten-thousandth past this band, the comms path never
+    # runs on a box with story chrome, and the second half of an Eye of
+    # Graeae line went out in the narrator's voice after the first half
+    # went out in hers (2026-12-27 15:42). With the box's own chrome on
+    # screen the band therefore runs on to PLATE_X's floor, where
+    # find_plate takes over for the shortest lines; the alignment test
+    # below is what tells a plate from a stray label either way.
     LEFT_PLATE_X = (0.15, 0.30)
     # plate left edge relative to the rows': measured 0.0005-0.0011 across
     # the three shots; the same tolerance the comms alignment test uses,
@@ -990,10 +1033,12 @@ class Genshin(Profile):
             return None
         pool = [b for b in blocks if b["confidence"] >= self.PLATE_MIN_CONF
                 and b["text"].strip() not in self.IGNORE]
+        ceiling = (self.PLATE_X[0] if self.trusts_dialogue(blocks)
+                   else self.LEFT_PLATE_X[1])
         plates = [b for b in pool
                   if self.PLATE_Y[0] <= b["y"] + b["h"] / 2 <= self.PLATE_Y[1]
                   and self.LEFT_PLATE_X[0] <= b["x"] + b["w"] / 2
-                  < self.LEFT_PLATE_X[1] and b["w"] <= self.PLATE_MAX_W]
+                  < ceiling and b["w"] <= self.PLATE_MAX_W]
         if len(plates) != 1:
             return None
         plate = plates[0]

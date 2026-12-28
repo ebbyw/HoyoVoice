@@ -33,7 +33,7 @@ def reader(game, frames, **features):
                       _play_lock=threading.RLock())
         speech.advance_dialogue.return_value = None
         speech.join.side_effect = "".join
-        speech.try_synth.side_effect = lambda spk, text, voice, speed: (text, speed, 0)
+        speech.try_synth.side_effect = lambda spk, text, voice, speed, **kw: (text, speed, 0)
         ticks = itertools.count(1)
         frame = SimpleNamespace(parent=state, stat=lambda: SimpleNamespace(
             st_mtime=next(ticks)))
@@ -189,7 +189,7 @@ def test_repeat_mid_article():
         result = Future()
         with reader("genshin", frames(), repeat=True) as speech:
             if fails:
-                def render(spk, part, voice, speed):
+                def render(spk, part, voice, speed, **kw):
                     return (None if part == text else part), speed, 0
                 speech.try_synth.side_effect = render
             run_frames()

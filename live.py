@@ -38,7 +38,10 @@ STATE = Path(os.environ.get("HOYOVOICE_STATE_DIR", str(ROOT)))
 sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
+from adaptive_ocr import AdaptiveOCR, BURST_FPS, NORMAL_FPS  # noqa: E402
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
+from combat_dialogue import REFRESH_AFTER, CombatDialogue  # noqa: E402
+from dialogue_prediction import Prediction, Take  # noqa: E402
 from dialogue_render import DialogueRender  # noqa: E402
 from anchors import AnchorPack, decode_half  # noqa: E402
 from casting_filter import canonical_quotes, junk_speaker  # noqa: E402
@@ -151,7 +154,7 @@ def _game_switched(p):
 game = ProfileSelector(VOICES.get("settings", {}).get("game", "auto"),
                        on_switch=_game_switched)
 
-SAMPLE_FPS = 6
+SAMPLE_FPS = NORMAL_FPS
 STABLE_READS = 2
 # OCR confidence thresholds for stabilization (classify() reports the
 # weakest block that made the line; an engine without confidences reports
@@ -216,6 +219,15 @@ SENTENCE_GAP = 0.08
 # next render. A full second covered all 60 qualifying reads even with
 # OCR running. This is audio duration, never a delay to add.
 STREAM_MIN_SAMPLES = 24000
+# Bound the extra time to first audio when waiting for a whole dialogue box.
+QWEN_COMBINE_LIMIT = 200
+# Reader chunk size when Qwen speaks. Each chunk has to render inside the
+# one sounding before it, and the first is a single sentence. The Mac lab
+# renders at about half the audio's length (71 characters: 4.2 s of speech
+# in 1.9 s), so a 240-character chunk left three seconds of silence after
+# the opening sentence. Half that fits.
+QWEN_CHUNK = 120
+QWEN_TAKE_LIMIT = 480
 
 VAD_THRESHOLD = 0.5
 VAD_LOOKBACK = 2.0
@@ -504,6 +516,7 @@ stats = {"spoken": 0, "skipped_voiced": 0, "yielded": 0, "always_voiced": 0,
 # nothing inside the crop will ever disagree. Packs are cached per game; a
 # game without anchor data gets an empty pack and zero behavior change.
 anchor_packs = {}
+anchor_lock = threading.Lock()
 anchor_state = {"enabled": True, "roi": True, "matched": (),
                 "crop_run": 0, "crops": 0}
 # Count every frame without a full read. Counting only fresh crops
@@ -560,12 +573,12 @@ def match_anchors(profile_name, gray=None):
     return pack.roi_for(matched)
 
 
-def frame_is_dark():
+def frame_is_dark(jpeg=None):
     """True black narration screens sometimes show only a ▼ glyph and no
     Continue text — accept them by checking the frame is nearly all black."""
     try:
         from PIL import Image
-        img = Image.open(FRAME)
+        img = Image.open(io.BytesIO(jpeg) if jpeg else FRAME)
         # JPEG draft decode: the mean of a 1/8-scale DCT decode is the
         # mean of the full decode to within a count or two, and this runs
         # repeatedly on exactly the black narration screens it exists for
@@ -630,7 +643,8 @@ def save_shot(eid):
     global shot_ids
     try:
         from PIL import Image
-        img = Image.open(FRAME)
+        jpeg = latest_ocr.get("jpeg")
+        img = Image.open(io.BytesIO(jpeg) if jpeg else FRAME)
         # draft with the ASPECT-CORRECT target: (854, 854) would be a
         # silent no-op (1080//2 < 854 vetoes the scale), (854, 480) picks
         # the 1/2 DCT decode. Measured 21 → 9 ms for the same-size output;
@@ -690,7 +704,7 @@ def take_screenshot():
         # it in that instant raises PermissionError (see /live.jpg)
         for attempt in range(3):
             try:
-                out.write_bytes(FRAME.read_bytes())
+                out.write_bytes(latest_ocr.get("jpeg") or FRAME.read_bytes())
                 break
             except PermissionError:
                 if attempt == 2:
@@ -708,7 +722,8 @@ def take_screenshot():
 
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
-              can_replay=False, shot=False, extend=False, synth_text=None):
+              can_replay=False, shot=False, extend=False, synth_text=None,
+              actor=None, mixed=False, combine=False, realtime=False):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -731,15 +746,22 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
             prev["text"] = text[:160]
             return prev["id"]
     event_seq["n"] += 1
-    said = tts_text(synth_text if synth_text is not None else text)[:160]
+    parts = speech_parts(spoken_form(synth_text if synth_text is not None else text))
+    # The dashboard's replay button uses this text. A display-only
+    # abbreviation here used to cut longer dialogue off mid-sentence.
+    limit = None if can_replay and realtime else 160
+    said = format_spoken_parts(parts)[:limit]
     events.append({
         "id": event_seq["n"], "t": datetime.now().strftime("%H:%M:%S"),
         # what the synthesizer was handed, when that isn't the line as
         # written. Respellings and delivery fixes are invisible everywhere
         # else by design, which makes "is the fix even running?" unanswerable
         # from a session log — the one question a bug report has to settle.
-        "speaker": speaker, "text": text[:160], "voice": voice,
-        "spoken": said if said != text[:160] else None,
+        "speaker": speaker, "text": text[:limit], "voice": voice,
+        # The Qwen preset that spoke instead of the saved Kokoro voice.
+        "actor": actor, "mixed": mixed,
+        "sentence_mode": qwen_sentence_mode(parts, combine, realtime) if actor else None,
+        "spoken": said if said != text[:limit] else None,
         "speed": round(speed, 2) if speed else None,
         "action": action, "cls": cls, "can_replay": can_replay,
         "shot": shot and save_shot(event_seq["n"]),
@@ -750,7 +772,8 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
 def metrics():
     up = int(time.time() - stats["started"])
     synth = stats["synth_ms"]
-    ocr = stats["ocr_ms"]
+    ocr = list(stats["ocr_ms"])
+    anchor_samples = list(stats["anchor_ms"])
     mins = max(up / 60, 1e-6)
     now = time.monotonic()
     recent = [p for t, p in list(vad_history) if t >= now - 3.0]
@@ -771,9 +794,8 @@ def metrics():
         "synth_saved": stats["synth_saved"],
         "ocr_avg_ms": int(sum(ocr) / len(ocr)) if ocr else 0,
         "ocr_skipped": gate.skips,
-        "anchor_avg_ms": (int(sum(stats["anchor_ms"])
-                              / len(stats["anchor_ms"]))
-                          if stats["anchor_ms"] else 0),
+        "anchor_avg_ms": (int(sum(anchor_samples) / len(anchor_samples))
+                          if anchor_samples else 0),
         "roi_crops": anchor_state["crops"],
         "lost_frames": lost_frames["n"],
         "fused_reads": stats["fused_reads"],
@@ -1684,6 +1706,37 @@ def sentences(text):
     return out or [text]
 
 
+def realtime_takes(text):
+    """Keep wrapped rows and punctuation together. Bound unusually long reads
+    by the codec budget, packing sentences and then splitting at words."""
+    group = ""
+    for sentence in sentences(text):
+        if group and len(group) + len(sentence) + 1 > QWEN_TAKE_LIMIT:
+            yield group
+            group = ""
+        while len(sentence) > QWEN_TAKE_LIMIT:
+            end = sentence.rfind(" ", 0, QWEN_TAKE_LIMIT + 1)
+            if end <= 0:
+                end = QWEN_TAKE_LIMIT
+            yield sentence[:end]
+            sentence = sentence[end:].lstrip()
+        group = (group + " " + sentence).strip()
+    if group:
+        yield group
+
+
+def qwen_sentence_mode(parts, combine, realtime=False):
+    """One speaker, one short line, no effects or stage-direction boundaries."""
+    if len(parts) != 1 or parts[0][0] != "say":
+        return None
+    if realtime:
+        return "realtime"
+    text = parts[0][1]
+    if sum(1 for s in sentences(text) if _PRONOUNCEABLE.search(s)) < 2:
+        return None
+    return "combined" if combine and len(text) <= QWEN_COMBINE_LIMIT else "split"
+
+
 def reader_chunks(text, target=240):
     """A readable page cut into sentence groups the pump can speak as it
     synthesizes, instead of synthesizing the whole page before any sound.
@@ -1720,8 +1773,11 @@ def tts_text(text):
     for logs: respellings, and stage directions with a sound file shown as
     [path] where the synthesizer is handed silence and the file is spliced in
     instead."""
-    return " ".join(v if kind == "say" else f"[{v}]"
-                    for kind, v in speech_parts(spoken_form(text)))
+    return format_spoken_parts(speech_parts(spoken_form(text)))
+
+
+def format_spoken_parts(parts):
+    return " ".join(v if kind == "say" else f"[{v}]" for kind, v in parts)
 
 
 def center_burst(t_line):
@@ -1941,21 +1997,76 @@ def dialogue_synthesis_text(speaker, text, extension=False):
     return text
 
 
-def choice_synthesis_text(opts):
+def choice_parts(opts):
+    """A prompt as one piece per option, the count spoken with the first."""
     if not accessibility_on("number_choices"):
-        return " … ".join(opts)
+        return list(opts)
     count = "One choice." if len(opts) == 1 else f"{len(opts)} choices."
-    return count + " " + " … ".join(
-        f"Option {i}, {option}" for i, option in enumerate(opts, 1))
+    parts = [f"Option {i}, {option}" for i, option in enumerate(opts, 1)]
+    return [f"{count} {parts[0]}", *parts[1:]]
+
+
+def choice_synthesis_text(opts):
+    return " … ".join(choice_parts(opts))
 
 
 def choice_features(opts):
-    if len(opts) > 2 and not accessibility_on("longer_choices"):
-        return ()
-    keys = ("longer_choices",) if len(opts) > 2 else ()
-    if accessibility_on("number_choices"):
-        keys += ("number_choices",)
-    return keys
+    return ("number_choices",) if accessibility_on("number_choices") else ()
+
+
+def choice_watched(opts):
+    """True for a prompt that must still be on screen when it is read, and
+    whose read stops when it leaves: a list of three or more, or a numbered
+    one. A plain one- or two-option reply may trail the screen."""
+    return len(opts) > 2 or bool(choice_features(opts))
+
+
+def choice_take(opts):
+    """True for a prompt short enough to be one Qwen take. One or two options
+    are the player's reply, read with the beat between them. Three or more
+    are a menu: Qwen renders a take whole before its first word, and a
+    seven-option list is 20 seconds of audio, so choice_stream() renders it
+    one option at a time."""
+    return len(opts) <= 2
+
+
+def choice_stream(speech, spk, opts, voice, base_speed):
+    """A menu in Qwen, started on its first option: (audio, stream, render).
+
+    Each option is its own take, rendered while the ones before it play, so
+    the first word waits for one option and never for the whole list. `audio`
+    is what is ready now and `stream` hands the rest to the player, or is
+    None when nothing more is coming. No audio at all is logged the way
+    try_synth logs it."""
+    render = DialogueRender()
+    parts = choice_parts(opts)
+
+    def work():
+        try:
+            for part in parts:
+                if render.cancelled.is_set():
+                    break
+                audio, speed, _ = speech.synth(part, voice, base_speed, dialogue=True)
+                # Read after the render: a worker failure has already put
+                # the rest of the list on Kokoro.
+                render.publish(audio, speed, qwen_actor(speech, voice))
+        except Exception as exc:
+            render.error = f"{type(exc).__name__}: {exc}"
+            if render.ready.is_set() and not render.cancelled.is_set():
+                print(f"[choice list stopped — {render.error}]", flush=True)
+        finally:
+            render.finish()
+
+    threading.Thread(target=work, daemon=True).start()
+    render.ready.wait()
+    clips, done = render.take()
+    if not clips:
+        err = render.error or "synthesizer returned no audio"
+        text = " … ".join(opts)
+        add_event(f"synth failed — {err[:80]}", "yield", spk, text, voice, shot=True)
+        print(f"[synth failed — {err}] {text[:60]}", flush=True)
+        return None, None, render
+    return speech.join(clips), None if done else render, render
 
 
 def remember_options(recent_lines, speaker, opts):
@@ -2083,7 +2194,40 @@ def remember_line(recent_lines, speaker, norm, stack=False):
     recent_lines.append({"speaker": speaker, "norm": norm})
 
 
-def window_verdict(new_norm, speaker, recent_lines):
+def extension_speaker(speaker, ext_base, recent_lines):
+    """Who speaks the remainder of a line that grew.
+
+    The typewriter never changes speaker mid-line, so a remainder whose
+    own nameplate read came back empty belongs to whoever spoke the
+    prefix. window_verdict already lets an unread plate continue a named
+    speaker's line; without this the remainder was then cast from the
+    empty plate, and one line went out in two voices — the speaker's,
+    then the narrator's (2026-12-27 15:42). A plate that DID read is never
+    overruled."""
+    if speaker or not ext_base:
+        return speaker
+    for e in recent_lines:
+        if e["norm"] == ext_base and e["speaker"]:
+            return e["speaker"]
+    return speaker
+
+
+def short_followup(text, key, fired_key, yielded):
+    """Allow a complete short sentence such as 'Wait!' after a long
+    typewriter pause. Require the exact, just-spoken box and nameplate."""
+    if not fired_key or key[0] != fired_key[0] or yielded["speaker"] != key[0]:
+        return False
+    old = fired_key[1]
+    if (old != yielded["last_spoken_norm"] or not key[1].startswith(old)
+            or not 2 <= len(key[1]) - len(old) < EXTENSION_MIN
+            or not text.rstrip().endswith(LINE_END)):
+        return False
+    return any(normalize_text(text[:m.end()]) == old
+               and not abbrev_end(text[:m.end()], text[m.end():])
+               for m in _SENT_END.finditer(text))
+
+
+def window_verdict(new_norm, speaker, recent_lines, *, short_tail=False):
     """Judge a settled line against the recent window. Returns
     (dup, ext_base):
 
@@ -2116,7 +2260,7 @@ def window_verdict(new_norm, speaker, recent_lines):
         # made Leyla's own "And then I…" answer look
         # like a continuation of it, and Leyla was cut off at the front.
         if len(new_norm) > len(o) and same_spelling(new_norm[:len(o)], o):
-            if len(new_norm) - len(o) < EXTENSION_MIN:
+            if not short_tail and len(new_norm) - len(o) < EXTENSION_MIN:
                 return True, None
             if ext_base is None or len(o) > len(ext_base):
                 ext_base = o
@@ -2165,6 +2309,8 @@ def normalize_speaker(speaker):
     # to `"Tenoyollotzin"` — canonicalize both ends before the quoting
     # class is decided, so the fuzzy match below can see them as one
     speaker = canonical_quotes(speaker)
+    if speaker in VOICES["characters"]:
+        return speaker
     quoted = len(speaker) >= 2 and speaker[0] == '"' and speaker[-1] == '"'
     known = [k for k in (list(VOICES["characters"].keys()) + ["Narrator"]
                          + VOICES.get("always_voiced", [])
@@ -2514,8 +2660,19 @@ class Speech:
         import soundfile as sf
         self.np, self.sf = np, sf
         self.tts = backend.create_tts()
+        from voice_lab.qwen import Qwen, start_realtime, start_with_qwen
+        self.qwen = Qwen(realtime=start_realtime()) if start_with_qwen() else None
+        self.prediction = Prediction()
+        self.combat = CombatDialogue()
+        self.adaptive = AdaptiveOCR()
+        self.combine_sentences = False
+        if self.qwen:
+            print("Qwen3-TTS enabled for dialogue and Test TTS", flush=True)
+        else:
+            print("Kokoro enabled for dialogue and Test TTS", flush=True)
         self.player = backend.create_player(DEVICES)
         self._stream = None
+        self._pcm = None
         self.sia = SentimentIntensityAnalyzer()
         self.t_play = None
         self._qr = False
@@ -2525,6 +2682,38 @@ class Speech:
         self._effects = {}                # sound file → decoded 24k mono
         self._synth_lock = threading.Lock()
         self._play_lock = threading.RLock()
+
+    def switch_dialogue(self, engine, *, realtime=False):
+        """Change only the running reader, without altering the saved cast."""
+        from voice_lab.qwen import Qwen, setup_hint
+        if os.environ.get("HOYOVOICE_BACKEND") == "replay":
+            raise RuntimeError("Engine changes are unavailable during replay.")
+        if engine not in ("qwen", "kokoro"):
+            raise ValueError("Choose Qwen3-TTS or Kokoro.")
+        old = self.qwen
+        if engine == "qwen":
+            if old and not old.failed and old.realtime == realtime:
+                return
+            from voice_lab.qwen import realtime_hint
+            hint = setup_hint() or (realtime and realtime_hint())
+            if hint:
+                raise RuntimeError(hint)
+        if self.playing:
+            raise RuntimeError("Wait for the current line to finish or pause the reader.")
+        self.prediction.reset()
+        self.combat.reset()
+        self.qwen = Qwen(realtime=realtime) if engine == "qwen" else None
+        if old:
+            old.close()
+        print(f"[dialogue engine] {engine} realtime={realtime}", flush=True)
+        self.warm_qwen()
+
+    def warm_qwen(self):
+        # The worker has its own lock. Loading the GPU model should neither
+        # block Kokoro menus nor depend on the reader starting paused.
+        if self.qwen:
+            threading.Thread(target=self.qwen.synth,
+                             args=("Ready.", "Serena", "Speak naturally."), daemon=True).start()
 
     def warm_up(self):
         """Do the first inference while paused. Don't queue behind a real read."""
@@ -2581,9 +2770,15 @@ class Speech:
 
     def stop(self):
         with self._lock("_play_lock", reentrant=True):
+            if hasattr(self, "prediction"):
+                self.prediction.reset()
             if getattr(self, "_stream", None) is not None:
                 self._stream.cancelled.set()
                 self._stream = None
+            if getattr(self, "_pcm", None) is not None:
+                self._pcm.close()
+                self.flush_realtime_recording()
+                self._pcm = None
             interrupted = self.player.stop()
             self._features = ()
             self.hud_cue = None
@@ -2659,7 +2854,7 @@ class Speech:
         return self.np.concatenate(
             [x for p in pieces for x in (p, gap)][:-1])
 
-    def try_synth(self, spk, text, voice, base_speed=1.0):
+    def try_synth(self, spk, text, voice, base_speed=1.0, *, dialogue=False, note=None):
         """synth() for the callers on the orchestrator thread, where an
         exception is the whole session: the reading pump and the choice
         reader synthesize inline, and one chunk kokoro rejected took the
@@ -2668,7 +2863,7 @@ class Speech:
         the caller gets (None, None, 0) — the line is dropped, not the
         app."""
         try:
-            return self.synth(text, voice, base_speed)
+            return self.synth(text, voice, base_speed, dialogue=dialogue, note=note)
         except Exception as exc:
             err = f"{type(exc).__name__}: {exc}"
             add_event(f"synth failed — {err[:80]}", "yield", spk, text,
@@ -2676,28 +2871,55 @@ class Speech:
             print(f"[synth failed — {err}] {text[:60]}", flush=True)
             return None, None, 0
 
-    def synth(self, text, voice, base_speed=1.0, *, stream=None):
+    def synth(self, text, voice, base_speed=1.0, *, stream=None, dialogue=False, note=None):
         pack = VOICES.get("custom_voices", {}).get(voice, {})
+        actor, shade = None, ""
+        qwen = getattr(self, "qwen", None) if dialogue else None
+        if qwen and not qwen.failed:
+            actor, shade = qwen_cast(voice, qwen)
         audio, speed, elapsed = self._render(text, voice, base_speed, pack.get("design"),
-                                             stream=stream)
+                                             stream=stream, actor=actor, note=note, qwen=qwen,
+                                             shade=shade)
         if audio is not None:
             stats["synth_ms"].append(elapsed)
         return audio, speed, elapsed
 
     def _render(self, text, voice, base_speed, design, *, preview=False,
-                literal=False, stream=None):
+                literal=False, stream=None, actor=None, note=None, qwen=None, shade=""):
         # Sentiment sees the original words, before name respelling.
         pace = design["speed"] if design else 1.
-        speed = round(base_speed * pace * self.sentiment_speed(text), 3)
+        speed = kokoro_speed = round(base_speed * pace * self.sentiment_speed(text), 3)
         t0 = time.monotonic()
         audible = False
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
+        from voice_lab.qwen import delivery, label, shaded
+        realtime = actor and getattr(qwen, "realtime", False) and len(parts) == 1
+        combined = (actor and self.combine_sentences
+                    and qwen_sentence_mode(parts, True) == "combined")
+        if actor and note is None:
+            note = delivery(text, self.sia.polarity_scores(text)["compound"])
         for kind, val in parts:
             if kind == "play":
                 pieces.append(self.effect(val))
                 continue
-            lines = [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
+            if realtime and _PRONOUNCEABLE.search(val):
+                clip = None
+                with self._lock("_synth_lock"):
+                    for take in realtime_takes(val):
+                        clip = qwen.synth(take, actor, note, stream=stream)
+                        if stream and stream.cancelled.is_set():
+                            return None, 1., 0
+                        if clip is None:
+                            break
+                        pieces.append(clip)
+                if clip is None and not (stream and stream.pcm):
+                    # Nothing was released. A complete fallback is still safe.
+                    return self._render(text, voice, base_speed, design)
+                # Never repeat an already-published opening in another voice.
+                audio = self.np.concatenate(pieces) if pieces else None
+                return audio, 1., int((time.monotonic() - t0) * 1000)
+            lines = [val] if combined else [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
             # An effect, a split stage direction, or a short opening keeps
             # the old single-buffer path. Pace was computed for the whole
             # utterance above and never changes at sentence boundaries.
@@ -2706,12 +2928,27 @@ class Speech:
                 with self._lock("_synth_lock"):
                     if stream and stream.cancelled.is_set():
                         return None, speed, 0
-                    clip = self.trim(self.tts.synth(sentence, voice, speed))
-                clip = voice_design.process(clip, design)
+                    clip = qwen.synth(sentence, actor, note) if actor else None
+                    # A combined Qwen failure must also restore Kokoro's
+                    # sentence splitting, even if this was the first clip.
+                    retry_line = actor and clip is None and (combined or (pieces and not streaming))
+                    if clip is None and not retry_line:
+                        actor = None
+                        clip = self.tts.synth(sentence, voice, kokoro_speed)
+                if retry_line:
+                    # Nothing has been published. Redo the whole line in one
+                    # voice after releasing the lock, including the opening.
+                    audio, speed, _ = self._render(text, voice, base_speed, design, stream=stream)
+                    return audio, speed, int((time.monotonic() - t0) * 1000)
+                # Qwen controls its own pace. Only Kokoro uses saved voice
+                # effects: a Qwen clip gets its voice's shade instead.
+                speed = 1. if actor else kokoro_speed
+                clip = self.trim(clip)
+                clip = shaded(clip, shade) if actor else voice_design.process(clip, design)
                 if streaming and not pieces:
                     streaming = clip is not None and len(clip) >= STREAM_MIN_SAMPLES
                 if streaming:
-                    stream.publish(clip, speed)
+                    stream.publish(clip, speed, label(actor, shade) if actor else None)
                 pieces.append(clip)
                 if preview and clip is not None and self.np.any(self.np.abs(clip) > SILENCE):
                     audible = True
@@ -2739,12 +2976,15 @@ class Speech:
         self.sf.write(buf, self.trim(audio), 24000, format="WAV", subtype="PCM_16")
         return buf.getvalue()
 
-    def _play_clip(self, audio):
-        audio = self.trim(audio)
+    def _play_clip(self, audio, *, pcm=False):
+        # If the continuous device failed to open, even a mid-word block
+        # can land here. Only complete sentences have padding to trim.
+        if not pcm:
+            audio = self.trim(audio)
         self.sf.write(WAV, audio, 24000)
         self.player.play(WAV, audio, 24000)
         started = time.monotonic()
-        self._next_clip = started + len(audio) / 24000 + SENTENCE_GAP
+        self._next_clip = started + len(audio) / 24000 + (0 if pcm else SENTENCE_GAP)
         if recording["on"]:
             offset = started - recording["t0"]
             clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
@@ -2753,6 +2993,21 @@ class Speech:
             recording["clips"].append(
                 {"file": str(clip), "start": offset, "end": None})
         return started
+
+    def flush_realtime_recording(self):
+        """Freeze only the audio given to the device, including underruns.
+        Called under _play_lock at end, interruption or recording stop."""
+        pcm = getattr(self, "_pcm", None)
+        if pcm is None or pcm.recorded is None or not recording["on"]:
+            return
+        blocks, pcm.recorded = pcm.recorded, None
+        if not blocks:
+            return
+        clip = recording["scratch"] / f"{len(recording['clips']):04d}.wav"
+        self.sf.write(clip, self.np.concatenate(blocks), pcm.rate)
+        recording["clips"].append({"file": str(clip),
+                                   "start": self.t_play - recording["t0"],
+                                   "end": time.monotonic() - recording["t0"]})
 
     def play(self, audio, qr=False, *, features=(), prompt=None, listen_since=None,
              stream=None):
@@ -2764,7 +3019,16 @@ class Speech:
             self._features = features
             self._prompt = prompt
             self._prompt_missed = False
-            self.t_play = self._play_clip(audio)
+            pcm = getattr(stream, "pcm", False)
+            if pcm:
+                from realtime_output import RealtimeOutput
+                try:
+                    self._pcm = RealtimeOutput(self.player, audio, recording["on"])
+                except Exception as exc:
+                    print(f"[Qwen Realtime] output unavailable, using clip playback: {exc}",
+                          flush=True)
+            self.t_play = (time.monotonic() if getattr(self, "_pcm", None) is not None
+                           else self._play_clip(audio, pcm=pcm))
             self._stream = stream
             self.listen_since = self.t_play + 0.2 if listen_since is None else listen_since
 
@@ -2773,6 +3037,12 @@ class Speech:
         for the render here, or the watcher couldn't interrupt playback."""
         if self._stream is None:
             return
+        if getattr(self, "_pcm", None) is not None:
+            if self._pcm.feed(self._stream):
+                self._pcm.close()
+                self.flush_realtime_recording()
+                self._pcm = self._stream = None
+            return .02
         remaining = self._next_clip - time.monotonic()
         if remaining > 0:
             return min(.05, remaining)
@@ -2782,7 +3052,9 @@ class Speech:
         if clips:
             # Keep the original t_play, VO window, log entry and Repeat.
             due = self._next_clip
-            started = self._play_clip(self.join(clips))
+            started = self._play_clip(self.join(clips), pcm=self._stream.pcm)
+            if self._stream.event is not None:
+                self._stream.event["mixed"] = self._stream.mixed
             if started - due > .1:  # two watcher ticks beyond the planned gap
                 print(f"[dialogue stream] next clip {(started - due) * 1000:.0f} ms late",
                       flush=True)
@@ -2791,9 +3063,22 @@ class Speech:
         elif not clips:
             return .01
 
-    def say(self, text, voice, base_speed=1.0):
-        audio, speed, synth_ms = self.synth(text, voice, base_speed)
-        self.play(audio)
+    def say(self, text, voice, base_speed=1.0, *, note=None, features=()):
+        if getattr(getattr(self, "qwen", None), "realtime", False) and qwen_actor(self, voice):
+            started = time.monotonic()
+            self.stop()
+            render = DialogueRender()
+            threading.Thread(target=render.run, args=(self, text, voice, base_speed, True),
+                             kwargs={"note": note}, daemon=True).start()
+            render.ready.wait()
+            clips, done = render.take()
+            if not clips:
+                print(f"[Qwen Realtime] {render.error or 'No speech to play'}", flush=True)
+                return None
+            self.play(self.join(clips), features=features, stream=None if done else render)
+            return round(1000 * (time.monotonic() - started)), render.speed
+        audio, speed, synth_ms = self.synth(text, voice, base_speed, dialogue=True, note=note)
+        self.play(audio, features=features)
         return synth_ms, speed
 
 
@@ -3228,6 +3513,12 @@ class Story:
     options: list[str] | None
     dialogue: bool
     repeated: bool = False
+    note: str | None = None
+    # Spoken by the dialogue engine. A card, a bubble or a reply is, without
+    # being a dialogue-box line that takes the speaker's name in front.
+    acted: bool = False
+    # Came off the reader queue, where one item can be a whole page.
+    reader: bool = False
 
 
 # Log entries are clipped at 160 characters. A seven-option list needs the
@@ -3235,8 +3526,10 @@ class Story:
 last_story = deque(maxlen=1)
 
 
-def remember_story(speaker, text, *, options=None, dialogue=False):
-    story = Story(speaker, text, options, dialogue)
+def remember_story(speaker, text, *, options=None, dialogue=False, acted=None,
+                   reader=False):
+    story = Story(speaker, text, options, dialogue,
+                  acted=dialogue if acted is None else acted, reader=reader)
     last_story.append(story)
     return story
 
@@ -3248,8 +3541,6 @@ def repeat_story(speech):
     speaker, text, options = story.speaker, story.text, story.options
     features = ("repeat",)
     if options:
-        if len(options) > 2 and not accessibility_on("longer_choices"):
-            raise RuntimeError("Reading longer choice lists is disabled.")
         spoken = choice_synthesis_text(options)
         features += choice_features(options)
     elif story.dialogue:
@@ -3259,23 +3550,199 @@ def repeat_story(speech):
     else:
         spoken = text
     voice, base = pick_voice(speaker)
-    audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
-    if audio is None or not len(audio):
-        raise RuntimeError("Could not repeat this line. Check the reader log.")
-    speech.play(audio, features=features)
+    realtime = getattr(getattr(speech, "qwen", None), "realtime", False)
+    # Repeat plays an item whole. Regular Qwen renders a take before its
+    # first word, so a page off the reader queue would be silent for half
+    # its length. It stays on Kokoro. Realtime plays it as it arrives.
+    acted = story.acted and not (
+        story.reader and not realtime and len(spoken) > QWEN_COMBINE_LIMIT)
+    if acted and options and not choice_take(options) and qwen_actor(speech, voice):
+        audio, stream, render = choice_stream(speech, speaker, options, voice, base)
+        if audio is None:
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        speed = render.speed
+        speech.play(audio, features=features, stream=stream)
+    elif acted and realtime and qwen_actor(speech, voice):
+        result = speech.say(spoken, voice, base, note=story.note, features=features)
+        if result is None:
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        _, speed = result
+    else:
+        if acted:
+            audio, speed, _ = speech.try_synth(speaker, spoken, voice, base, dialogue=True,
+                                              note=story.note)
+        else:
+            audio, speed, _ = speech.try_synth(speaker, spoken, voice, base)
+        if audio is None or not len(audio):
+            raise RuntimeError("Could not repeat this line. Check the reader log.")
+        speech.play(audio, features=features)
     story.repeated = True
-    add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken)
+    add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
+              **dialogue_log(speech, voice, acted))
+
+
+def qwen_cast(voice, qwen=None):
+    """The Qwen speaker and shade for this saved voice's dialogue, (None, "")
+    for a voice that stays on Kokoro. A voice whose print the worker loaded
+    speaks as itself. Any other borrows a preset and takes a shade, except
+    in Realtime: its blocks play as they arrive, so the preset stays plain."""
+    from voice_lab.qwen import actor_for, shade_for
+    overrides = VOICES.get("settings", {}).get("qwen_voices")
+    prints = getattr(qwen, "voices", ())
+    actor = actor_for(voice, overrides, prints)
+    if not actor or getattr(qwen, "realtime", False):
+        return actor, ""
+    return actor, shade_for(voice, overrides, VOICE_CATALOG, prints)
+
+
+def qwen_actor(speech, voice, dialogue=True):
+    """The Qwen preset and shade that have just spoken a line cast to this
+    voice, as the log names them, or None for Kokoro. Read after the
+    render: a worker failure has already set `failed`."""
+    qwen = getattr(speech, "qwen", None)
+    if dialogue and qwen and not qwen.failed:
+        from voice_lab.qwen import label
+        return label(*qwen_cast(voice, qwen))
+    return None
+
+
+def dialogue_log(speech, voice, dialogue=True):
+    return dict(actor=qwen_actor(speech, voice, dialogue),
+                combine=getattr(speech, "combine_sentences", False),
+                realtime=getattr(getattr(speech, "qwen", None), "realtime", False))
+
+
+def wait_for_qwen_line(speech, speaker, text):
+    """Defer early OCR prefixes without allocating a voice for a partial nameplate."""
+    qwen = getattr(speech, "qwen", None)
+    if not getattr(qwen, "realtime", False) and (
+            not getattr(speech, "combine_sentences", False) or len(text) > QWEN_COMBINE_LIMIT):
+        return False
+    if not qwen or qwen.failed:
+        return False
+    if not speaker or speaker.lower() == "narrator":
+        voice = VOICES["defaults"]["narrator"]
+    else:
+        voice = VOICES["characters"].get(speaker, {}).get("voice")
+    # A previously unseen character gets a voice only after confirmation.
+    return not voice or qwen_actor(speech, voice) is not None
+
+
+def dialogue_direction(speech, name, voice, text):
+    """Plan without updating history. Only playback commits a cue."""
+    qwen = getattr(speech, "qwen", None)
+    if (qwen and not qwen.failed and name and name in VOICES["characters"]
+            and name.casefold() != "narrator"):
+        actor = qwen_cast(voice, qwen)[0]
+        if actor:
+            sentiment = speech.sia.polarity_scores(text)["compound"]
+            return qwen.continuity.plan(name, actor, text, sentiment, time.monotonic())
+    return None, None
+
+
+def prediction_take(qwen, voice, rendered, note):
+    """Mirror the single-take Realtime path, including voice prints and pronunciation."""
+    if not qwen or qwen.failed or not note:
+        return None
+    actor = qwen_cast(voice, qwen)[0]
+    parts = speech_parts(spoken_form(rendered))
+    if (not actor or len(parts) != 1 or parts[0][0] != "say"
+            or not _PRONOUNCEABLE.search(parts[0][1])):
+        return None
+    takes = list(realtime_takes(parts[0][1]))
+    if len(takes) == 1:
+        return Take(qwen, voice, actor, takes[0], note)
+    return None
+
+
+def prepare_dialogue(speech, name, text, appeared, recent_lines):
+    # Never assign a cast member, interrupt the player or log a guess.
+    cast = VOICES["characters"].get(name)
+    if (not cast or name in VOICES.get("always_voiced", [])
+            or not speculate_synth(name, appeared)
+            or any(window_verdict(normalize_text(text), name, recent_lines))):
+        return None
+    voice = cast["voice"]
+    note, _ = dialogue_direction(speech, name, voice, text)
+    return prediction_take(speech.qwen, voice, dialogue_synthesis_text(name, text), note)
+
+
+def clear_direction(speech):
+    if hasattr(speech, "prediction"):
+        speech.prediction.reset()
+    if getattr(speech, "qwen", None):
+        speech.qwen.continuity.clear()
 
 
 def set_observing(speech, on):
     observing["on"] = on
     if not on:
+        clear_direction(speech)
         screen_read.cancel(speech)
         speech.stop()
     print(f"[observation {'resumed' if on else 'paused'}]", flush=True)
 
 
+def set_scan_mode(scan, enabled):
+    """Only switch ffmpeg's JPEG output rate between takes, never per line."""
+    if os.environ.get("HOYOVOICE_BACKEND") == "replay" or scan.video is None:
+        raise RuntimeError("Adaptive OCR needs a live capture.")
+    if enabled == scan.enabled and not scan.error:
+        return
+    if recording["on"] or recording["finalizing"] or video_swapping():
+        raise RuntimeError("Finish recording or switching capture before changing OCR.")
+    scan.stop()
+    with video_lock:
+        video = scan.video
+        old = video.fps
+        video.fps = BURST_FPS if enabled else SAMPLE_FPS
+        if video.fps != old:
+            try:
+                video.restart()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                video.fps = old
+                video.restart()
+                raise RuntimeError("Could not change capture speed.") from exc
+    scan.enabled, scan.error = enabled, False
+    print(f"[ocr] Adaptive OCR {enabled}, capture {video.fps} fps", flush=True)
+
+
 def reader_command(speech, cmd):
+    if cmd[0] == "adaptive_ocr":
+        set_scan_mode(speech.adaptive, cmd[1])
+        return {"ok": True}
+    if cmd[0] == "qwen_combat":
+        if (os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen
+                or speech.qwen.failed or not speech.qwen.realtime):
+            raise RuntimeError("Select Qwen Realtime to change Genshin combat mode.")
+        speech.combat.reset()
+        speech.combat.enabled = cmd[1]
+        gate.reset()
+        print(f"[combat] Genshin combat mode {cmd[1]}", flush=True)
+        return {"ok": True}
+    if cmd[0] == "qwen_predict":
+        if (os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen
+                or speech.qwen.failed or not speech.qwen.realtime):
+            raise RuntimeError("Select Qwen Realtime to change dialogue prediction.")
+        speech.prediction.reset()
+        speech.prediction.enabled = cmd[1]
+        return {"ok": True}
+    if cmd[0] == "qwen_realtime":
+        if not speech.qwen or speech.qwen.failed:
+            raise RuntimeError("Select Qwen3-TTS before changing Realtime.")
+        speech.switch_dialogue("qwen", realtime=cmd[1])
+        return {"ok": True}
+    if cmd[0] == "qwen_combine":
+        if os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen or speech.qwen.failed:
+            raise RuntimeError("Select Qwen3-TTS to change sentence delivery.")
+        if speech.qwen.realtime:
+            raise RuntimeError("Turn off Qwen Realtime to compare sentence settings.")
+        speech.combine_sentences = cmd[1]
+        print("[Qwen sentences] " + ("combined" if cmd[1] else "split"), flush=True)
+        return {"ok": True}
+    if cmd[0] == "dialogue_engine":
+        speech.switch_dialogue(cmd[1])
+        return {"ok": True}
     if cmd[0] == "accessibility":
         prefs = accessibility.validate(cmd[1])
         # Compare inside the queue. Another tab may have disabled a feature
@@ -3314,7 +3781,12 @@ def handle_commands(speech, recent_lines):
     stopped = False
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] in ("accessibility", "reader_action"):
+        if hasattr(speech, "prediction"):
+            speech.prediction.reset()
+        if hasattr(speech, "combat"):
+            speech.combat.reset()
+        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "adaptive_ocr",
+                      "qwen_combine", "qwen_realtime", "qwen_predict", "qwen_combat"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
                 continue
@@ -3352,9 +3824,10 @@ def handle_commands(speech, recent_lines):
             print(f"[cast] {char} → {voice}", flush=True)
             for e in reversed(events):
                 if e["speaker"] == char and e["can_replay"]:
-                    speech.say(e["text"], voice,
-                               VOICES["characters"][char].get("speed", 1.0))
-                    add_event("re-read", "spoken", char, e["text"], voice)
+                    if speech.say(e["text"], voice,
+                                  VOICES["characters"][char].get("speed", 1.0)) is not None:
+                        add_event("re-read", "spoken", char, e["text"], voice,
+                                  **dialogue_log(speech, voice))
                     break
         elif cmd[0] == "setdefault":
             # narrator / female / male slots, from the dashboard's pinned
@@ -3376,22 +3849,44 @@ def handle_commands(speech, recent_lines):
                              if not e["speaker"] and e["can_replay"]),
                             None) if slot == "narrator" else None
                 if last:
-                    speech.say(last["text"], voice)
-                    add_event("re-read", "spoken", None, last["text"], voice)
+                    if speech.say(last["text"], voice) is not None:
+                        add_event("re-read", "spoken", None, last["text"], voice,
+                                  **dialogue_log(speech, voice))
                 else:
                     speech.say(SMOKE_LINE, voice)
         elif cmd[0] == "replay":
             e = next((x for x in events if x["id"] == cmd[1]), None)
             if e and e["can_replay"]:
                 voice, base = pick_voice(e["speaker"])
-                speech.say(e["text"], voice, base)
-                add_event("re-read", "spoken", e["speaker"], e["text"], voice)
+                if speech.say(e["text"], voice, base) is not None:
+                    add_event("re-read", "spoken", e["speaker"], e["text"], voice,
+                              **dialogue_log(speech, voice))
         elif cmd[0] == "say":
             _, text, voice = cmd
             if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
                 continue
-            speech.say(text, voice)
-            add_event("test", "spoken", None, text, voice)
+            if speech.say(text, voice) is not None:
+                add_event("test", "spoken", None, text, voice,
+                          **dialogue_log(speech, voice))
+        elif cmd[0] == "qwen_voice":
+            # The Casting picker. The webui validated both values; keep the
+            # guard, as for the default slots.
+            _, voice, actor = cmd
+            from voice_lab.direction import QWEN
+            if (voice in set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {}))
+                    and actor in ("", "kokoro", *QWEN)):
+                settings = VOICES.setdefault("settings", {})
+                picks = settings.get("qwen_voices")
+                if not isinstance(picks, dict):
+                    picks = settings["qwen_voices"] = {}
+                # Keep the key when it empties: save_voices restores any
+                # settings key that is missing here from the file.
+                if actor:
+                    picks[voice] = actor
+                else:
+                    picks.pop(voice, None)
+                save_voices()
+                print(f"[cast] Qwen voice for {voice} → {actor or 'auto'}", flush=True)
         elif cmd[0] == "mute":
             _, char, muted = cmd
             av = VOICES.setdefault("always_voiced", [])
@@ -3514,6 +4009,7 @@ def handle_commands(speech, recent_lines):
             # so pressing Clear can't make the app start talking at you.
             events.clear()
             last_story.clear()
+            clear_direction(speech)
             n = len(recent_lines)
             recent_lines.clear()
             save_spoken_cache(recent_lines)
@@ -3558,7 +4054,7 @@ def hud_enabled():
     return game.profile.name == "genshin" and any(accessibility_on(k) for k in FEATURES)
 
 
-def read_frame(ocr):
+def read_frame(ocr, combat=None, *, confirm_prediction=False):
     """Return blocks, whether OCR ran, and any gray image for calibration."""
     # cheap pixel gate first: while the text region is identical to
     # the previous frame, REPLAY the previous blocks through the
@@ -3578,8 +4074,13 @@ def read_frame(ocr):
     # Cap deferral at two frames (~0.5 s per full read at 6 fps) only while
     # tracking HUD text. Open-world frames already run full OCR by default.
     limit = 2 if hud_enabled() else ANCHOR_MAX_CROP_RUN
+    if combat and combat.scanning:
+        limit = min(limit, REFRESH_AFTER)
     due = anchor_state["crop_run"] >= limit
-    if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due):
+    # The pixel gate watches existing boxes. A second row can appear
+    # outside them, so confirm a prediction or combat call with a fresh OCR read.
+    confirm = confirm_prediction or (combat is not None and combat.seen == 1)
+    if gate.unchanged(FRAME, latest_ocr["text_blocks"], force=due or confirm):
         anchor_state["crop_run"] += 1
         return latest_ocr["blocks"], False, None
 
@@ -3614,11 +4115,31 @@ def read_frame(ocr):
     # 1.3MB of disk per fresh frame at 1080p) and a PNG
     # decode in the daemon, for the same Vision/RapidOCR
     # call on the same pixels.
+    # Prefer existing calibrated regions. Between full refreshes, an
+    # observed combat HUD can supply a region even without story anchors.
+    if combat and combat.scanning and roi is None:
+        roi = game.profile.COMBAT_ROI
     if due or not (roi is not None and anchor_state["roi"]
                    and ocr.supports_regions()):
         roi = None
     t0 = time.monotonic()
     blocks = ocr.recognize(FRAME, roi)
+    if combat:
+        bottom = roi is game.profile.COMBAT_ROI
+        if blocks is not None and (bottom or roi is None):
+            samples = combat.bottom_ms if bottom else combat.full_ms
+            samples.append((time.monotonic() - t0) * 1000)
+        combat.scanning = bool(blocks and (roi is None or bottom)
+                               and game.profile.combat_hud(blocks))
+        if bottom and not combat.scanning:
+            # A menu, a choice or missing HP could change the meaning of
+            # this crop. Never classify the partial screen in that case.
+            gate.reset()
+            anchor_state["crop_run"] = ANCHOR_MAX_CROP_RUN
+            latest_ocr.update(blocks=None, text_blocks=None, full=False)
+            if blocks is None:
+                lost_frames["n"] += 1
+            return None, True, frame_gray
     latest_ocr.update(blocks=blocks, text_blocks=None, full=roi is None)
     if blocks is None:
         # The gate just stored the NEW pixels. Pairing them with the
@@ -3645,6 +4166,16 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print("loading Kokoro…", flush=True)
     speech = Speech()
+    prediction = getattr(speech, "prediction", None)
+    if not isinstance(prediction, Prediction):
+        prediction = None
+    combat = getattr(speech, "combat", None)
+    if not isinstance(combat, CombatDialogue):
+        combat = None
+    scan = getattr(speech, "adaptive", None)
+    if not isinstance(scan, AdaptiveOCR):
+        scan = AdaptiveOCR()
+    active_game = game.profile.name
     print("model ready", flush=True)
 
     FRAME.parent.mkdir(exist_ok=True)
@@ -3687,11 +4218,21 @@ def main():
             pass
 
     register_custom_voices(speech)
+    speech.warm_qwen()
+
+    def live_metrics():
+        data = metrics()
+        data["ocr_skipped"] += scan.skips
+        data["roi_crops"] += scan.crops
+        if scan.enabled or scan.error:
+            data.update({"adaptive_" + k: v for k, v in scan.status().items()})
+        return data
 
     port = start_webui({"events": events, "voices": VOICES,
+                        "speech": speech,
                         "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
-                        "unknown": unknown_speakers, "metrics_fn": metrics,
+                        "unknown": unknown_speakers, "metrics_fn": live_metrics,
                         "commands": commands, "observing": observing,
                         "frame": FRAME, "screen_read": screen_read,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
@@ -3703,6 +4244,7 @@ def main():
 
     threading.Thread(target=audio_thread, daemon=True).start()
     video = backend.create_video_capture(DEVICES, FRAME, SAMPLE_FPS)
+    scan.video = video
     audio_cap = backend.create_audio_capture(DEVICES, AUDIO_PCM)
     video.restart()
     audio_cap.restart()
@@ -3810,23 +4352,23 @@ def main():
     choice_prev = ""            # last frame's options (settle check)
     choice_logged = None        # last prompt handled — RAW words, not a norm
     choice_misses = 0
-    choice_accessible = False
+    choice_watching = False
 
     def watch_prompt(visible):
-        nonlocal choice_misses, choice_logged, choice_prev, pending_choice, choice_accessible
+        nonlocal choice_misses, choice_logged, choice_prev, pending_choice, choice_watching
         if not full_read and not visible:
             return
         speech.check_prompt(visible)
         if visible:
             choice_misses = 0
-        elif choice_accessible:
+        elif choice_watching:
             # The player can open the same menu twice. Only independent,
             # full reads confirm an exit, never a cached miss or a crop.
             choice_misses += 1
             if choice_misses >= 2:
                 choice_logged = pending_choice = None
                 choice_prev = ""
-                choice_accessible = False
+                choice_watching = False
 
     stopped_norm = None
     pending_choice = None       # lone option waiting for the line below it
@@ -4003,12 +4545,45 @@ def main():
           f"{game.profile.label}", flush=True)
     print("live — watching feed + listening for VO", flush=True)
 
+    def scan_anchors(name, gray):
+        with anchor_lock:
+            return match_anchors(name, gray)
+
+    def reset_observations():
+        # A dropped scan can hide a different prompt or a page turn.
+        # Keep the spoken history, but require consecutive observations again.
+        nonlocal candidate, candidate_count, candidate_growing, last_raw_norm
+        nonlocal choice_prev, reader_prev, reader_hold_t0
+        candidate, candidate_count, candidate_growing, last_raw_norm = None, 0, False, None
+        choice_prev, reader_prev, reader_hold_t0 = "", set(), None
+        if prediction:
+            prediction.reset()
+
+    def reset_scan():
+        nonlocal last_sequence
+        scan.stop()
+        last_sequence = 0
+        gate.reset()
+        anchor_state["crop_run"] = ANCHOR_MAX_CROP_RUN
+        latest_ocr.update(blocks=None, text_blocks=None, jpeg=None, full=False)
+        reset_observations()
+        if combat:
+            combat.reset()
+
     replay = os.environ.get("HOYOVOICE_BACKEND") == "replay"
+    scan_context = None
+    last_sequence = 0
+    candidate_sample = 0.
     if not replay and not observing["on"]:
         threading.Thread(target=speech.warm_up, daemon=True).start()
     try:
         while not replay or not backend.finished():
-            time.sleep(0.03)
+            if scan.thread:
+                scan.resume()
+            time.sleep(.008 if scan.thread else .03)
+            if prediction:
+                with speech._play_lock:
+                    prediction.expire()
             if handle_commands(speech, recent_lines):
                 hud.cancel(dismiss=True)
                 stopped_norm = last_handled_norm
@@ -4023,6 +4598,8 @@ def main():
                 lexicon_stale["flag"] = False
                 custom_words_file()
                 if getattr(ocr, "uses_custom_words", False):
+                    if scan.thread:
+                        reset_scan()
                     ocr.restart()
                     print("[ocr] lexicon refreshed — daemon restarted",
                           flush=True)
@@ -4057,6 +4634,8 @@ def main():
                     save_voices()
                     print(f"[devices] video={DEVICES['video']} "
                           f"audio={DEVICES['audio']}", flush=True)
+                    if scan.thread:
+                        reset_scan()
                     with video_lock:    # waits out an in-flight swap
                         video.restart()
                     audio_cap.restart()
@@ -4092,6 +4671,7 @@ def main():
                     print("[recording started]", flush=True)
                 elif not want and recording["on"]:
                     with speech._play_lock:
+                        speech.flush_realtime_recording()
                         finish_recording(video)
                     last_frame_change = time.monotonic()
                     print("[recording stopped — finalizing]", flush=True)
@@ -4102,6 +4682,13 @@ def main():
             maintain_audio(audio_cap)
 
             if not observing["on"]:
+                if scan_context is not None:
+                    reset_scan()
+                    scan_context = None
+                if combat:
+                    combat.reset()
+                if prediction:
+                    prediction.reset()
                 hud.configure(None, accessibility_on)
                 candidate, candidate_count = None, 0
                 # keep the stall timer fresh while paused, or resuming
@@ -4116,22 +4703,90 @@ def main():
             # Manual reads must also run on an unchanged or missing frame.
             # Give narration the player until it finishes or is cancelled.
             if screen_read.active:
+                if scan_context is not None:
+                    reset_scan()
+                    scan_context = None
                 interrupt_hud()
                 screen_read.advance(speech, ocr, FRAME)
                 continue
-            if mtime is None:
-                continue
 
-            blocks, fresh_read, frame_gray = read_frame(ocr)
+            fast = bool(combat and combat.enabled and game.profile.name == "genshin"
+                        and speech.qwen and speech.qwen.realtime and not speech.qwen.failed
+                        and not replay)
+            if scan.error and scan.enabled:
+                scan.stop()
+                scan.enabled = False
+                with video_lock:
+                    video.fps = SAMPLE_FPS
+                    if not recording["on"] and not recording["finalizing"] and not video_swapping():
+                        video.restart()
+            context = ((game.profile.name, fast, hud_enabled())
+                       if scan.enabled and not replay else None)
+            if context != scan_context:
+                reset_scan()
+                scan_context = context
+            item = None
+            if context:
+                # Capture and recognition proceed even while the main loop
+                # waits for VAD or the first audio block. Only this loop votes,
+                # manages dialogue history and owns playback.
+                if scan.thread is None:
+                    match = functools.partial(scan_anchors, context[0])
+                    scan.start(FRAME, ocr, game.profile, combat=fast, hud=context[2],
+                               gate=gate, regions=anchor_state["roi"],
+                               anchors=match if anchor_state["enabled"] else None,
+                               samples=stats["ocr_ms"])
+                item = scan.take()
+                if item is None:
+                    continue
+                if item.sequence != last_sequence + 1:
+                    reset_observations()
+                    if combat:
+                        combat.miss()
+                last_sequence = item.sequence
+                if not item.fresh and (not candidate or (prediction and prediction.matches == 1)
+                                       or (fast and combat.seen == 1)):
+                    # A new row may be outside the previous line's boxes.
+                    # A cached observation cannot verify a predicted ending.
+                    scan.confirm.set()
+                    continue
+                blocks, fresh_read, frame_gray = item.blocks, item.fresh, item.gray
+                latest_ocr.update(blocks=blocks, text_blocks=None, full=item.full,
+                                  jpeg=item.jpeg)
+                if fast:
+                    combat.scanning = item.hud
+                if blocks is None or (item.full and not blocks):
+                    lost_frames["n"] += 1
+            elif mtime is None:
+                continue
+            else:
+                blocks, fresh_read, frame_gray = read_frame(
+                    ocr, combat if fast else None,
+                    confirm_prediction=bool(prediction and prediction.matches == 1))
             full_read = fresh_read and latest_ocr.get("full", True)
             # A dashboard game change takes effect even on a blank frame.
             # Only nonempty reads can vote for an automatic profile switch.
             screens = game.observe(blocks) if blocks else game.profile
+            if screens.name != active_game:
+                fast = False
+                if combat:
+                    combat.reset()
+                clear_direction(speech)
+                active_game = screens.name
             if hud.cues or hud_enabled():
                 hud.configure(screens.name, accessibility_on)
                 if full_read and blocks is not None:
                     hud.observe(screens, blocks)
                 check_hud_playback()
+            if prediction and prediction.enabled and getattr(speech.qwen, "realtime", False):
+                index = textmap_for(screens.name)
+                prediction.map_status = ("TextMap ready" if index else
+                                         "Loading or unavailable" if tm_setting.get(screens.name)
+                                         else "No TextMap configured")
+            if fast and not blocks:
+                combat.miss()
+            if prediction and not blocks:
+                prediction.reset()
             if not blocks:
                 if blocks is not None:
                     watch_prompt("")
@@ -4160,10 +4815,11 @@ def main():
                     _gray = frame_gray if _trusted else None
                     if _trusted and _gray is None:
                         try:
-                            _gray = decode_half(FRAME)
+                            _gray = decode_half(item.jpeg if item else FRAME)
                         except Exception:
                             _gray = None
-                    msg = _bp.maybe_bootstrap(_gray, _trusted)
+                    with anchor_lock:
+                        msg = _bp.maybe_bootstrap(_gray, _trusted)
                     if msg:
                         print(f"[anchors] {screens.name}: {msg}", flush=True)
 
@@ -4179,6 +4835,10 @@ def main():
             # already judged here.
             fused = screens.fused_rows(blocks) if fresh_read else []
             if fused:
+                if fast:
+                    combat.miss()
+                    if prediction:
+                        prediction.reset()
                 lost_frames["n"] += 1
                 stats["fused_reads"] += 1
                 # One event per fused LINE, not per fused frame. The
@@ -4211,6 +4871,10 @@ def main():
                 qr = screens.classify_infoscreen(blocks)
             chat = None if qr is not None else screens.classify_chat(blocks)
             if qr is not None or chat is not None:
+                if fast:
+                    combat.reset()
+                if prediction:
+                    prediction.reset()
                 if hud.cues:
                     interrupt_hud()
                 qr_absent = 0
@@ -4324,8 +4988,12 @@ def main():
                 if skip_muted(spk, text):
                     continue
                 voice, base_speed = pick_voice(spk)
+                # A chat or a page is spoken by the dialogue engine too.
+                # Qwen takes smaller chunks, see QWEN_CHUNK.
                 read_active = {
-                    "chunks": deque(reader_chunks(text)), "spk": spk,
+                    "chunks": deque(reader_chunks(text, QWEN_CHUNK)
+                                    if qwen_actor(speech, voice)
+                                    else reader_chunks(text)), "spk": spk,
                     "voice": voice, "speed": base_speed, "text": text,
                     "kind": ("chat" if spk else
                              "chat notice" if chat is not None
@@ -4341,7 +5009,7 @@ def main():
                                      chunk=chunk, voice=read_active["voice"],
                                      spd=read_active["speed"]):
                         audio, speed, _ = speech.try_synth(
-                            spk, chunk, voice, spd)
+                            spk, chunk, voice, spd, dialogue=True)
                         if audio is not None and len(audio):
                             job["result"] = (audio, speed)
 
@@ -4360,21 +5028,25 @@ def main():
                     spk, text = read_active["spk"], read_active["text"]
                     kind, voice = read_active["kind"], read_active["voice"]
                     last_handled_norm = normalize_text(text)  # suppress repeats
-                    read_active["story"] = remember_story(spk, text)
+                    read_active["story"] = remember_story(
+                        spk, text, acted=True, reader=True)
+                    # Read after the first chunk rendered: a worker failure
+                    # has already put this voice back on Kokoro.
                     add_event(kind, "spoken", spk, text, voice, speed,
-                              can_replay=True, shot=True)
+                              can_replay=True, shot=True,
+                              actor=qwen_actor(speech, voice))
                     print(f"[{kind}{' ' + spk if spk else ''} → {voice}] "
                           f"{text[:70]}", flush=True)
             if qr is not None or chat is not None:
                 watch_prompt("")
-                if pending_choice and pending_choice["features"]:
+                if pending_choice and pending_choice["watched"]:
                     pending_choice = None
                 continue
 
             state = screens.classify(blocks)
             # A skipped OCR still decoded the current frame for the pixel
             # gate. Never fetch a second frame just for repeat detection.
-            dialogue_gray = frame_gray if fresh_read else gate.last_gray
+            dialogue_gray = frame_gray if fresh_read or item else gate.last_gray
             # Narrow the gate to the blocks this line was built from. Handed
             # every block on the frame it watches the HUD and the UID too,
             # which sit over open world — see tools/change_gate.py.
@@ -4419,7 +5091,7 @@ def main():
                               None, shown, shot=True)
             opts_raw = " ".join(opts)
             watch_prompt(opts_raw)
-            if opts and choice_features(opts) and latest_ocr["text_blocks"]:
+            if opts and choice_watched(opts) and latest_ocr["text_blocks"]:
                 # Watch the bubbles too. Clicking through can remove them
                 # while the dialogue underneath stays pixel-identical.
                 latest_ocr["text_blocks"] = (list(latest_ocr["text_blocks"])
@@ -4433,12 +5105,7 @@ def main():
             fresh = settled and not (choice_logged
                                      and same_option(opts_raw, choice_logged))
             if fresh:
-                choice_accessible = bool(choice_features(opts))
-            if fresh and len(opts) > 2 and not accessibility_on("longer_choices"):
-                choice_logged = opts_raw
-                add_event("choice prompt (not read)", "choice", None,
-                          " · ".join(opts), shot=True)
-            elif fresh:
+                choice_watching = choice_watched(opts)
                 # Held, not read yet: it has to land AFTER the line it sits
                 # above, and it beats that line onto the screen — the bubble
                 # appears whole while the line is still typing. Remember
@@ -4461,13 +5128,14 @@ def main():
                 # dialogue line, and the joined norm would never match it.
                 pending_choice = {"text": " … ".join(opts), "opts": opts,
                                   "features": choice_features(opts),
+                                  "watched": choice_watched(opts),
                                   "seen": opts_raw, "armed": False,
                                   "line": normalize_text(state["dialogue"]),
                                   "t": time.monotonic()}
             prompt_present = True
-            if pending_choice and pending_choice["features"]:
+            if pending_choice and pending_choice["watched"]:
                 # Ordinary one/two-choice reads can trail the screen by
-                # design. Accessibility lists must still be on screen.
+                # design. A list or a numbered prompt must still be on it.
                 prompt_present = same_option(opts_raw, pending_choice["seen"])
                 if (any(not accessibility_on(k) for k in pending_choice["features"])
                         or (full_read and not prompt_present and pending_choice.get("missed"))):
@@ -4566,13 +5234,20 @@ def main():
                     VOICES.get("settings", {}).get("choice_speaker")
                     or screens.PLAYER_NAME)
                 features = choice_features(snapped_opts)
-                prompt = pending_choice["seen"] if features else None
+                prompt = pending_choice["seen"] if pending_choice["watched"] else None
                 rendered = choice_synthesis_text(snapped_opts)
-                audio = None
+                # The player's words take the dialogue engine. A reply is
+                # one take. A menu Qwen speaks comes an option at a time.
+                audio = stream = render = None
                 if not skip_muted(spk, text):
                     voice, base_speed = pick_voice(spk)
-                    audio, speed, _ = speech.try_synth(
-                        spk, rendered, voice, base_speed)
+                    if choice_take(snapped_opts) or not qwen_actor(speech, voice):
+                        audio, speed, _ = speech.try_synth(
+                            spk, rendered, voice, base_speed, dialogue=True)
+                    else:
+                        audio, stream, render = choice_stream(
+                            speech, spk, snapped_opts, voice, base_speed)
+                        speed = render.speed
                 choice_logged = text
                 last_handled_norm = normalize_text(text)
                 # into the dedupe window: picking an option usually makes
@@ -4586,13 +5261,18 @@ def main():
                 pending_choice = None
                 if audio is not None:
                     with speech._play_lock:
-                        speech.play(audio, features=features, prompt=prompt)
-                        remember_story(spk, text, options=snapped_opts)
+                        speech.play(audio, features=features, prompt=prompt,
+                                    stream=stream)
+                        remember_story(spk, text, options=snapped_opts, acted=True)
                         stats["spoken"] += 1
                         yield_state["speaker"] = spk
                         yield_state["event_id"] = add_event(
                             "choice (read)", "spoken", spk, text, voice, speed,
-                            can_replay=True, shot=True, synth_text=rendered)
+                            can_replay=True, shot=True, synth_text=rendered,
+                            **(dict(actor=render.actor, mixed=render.mixed)
+                               if render else dialogue_log(speech, voice)))
+                        if stream is not None:
+                            stream.event = events[-1]
                     print(f"[choice → {voice}] {text[:70]}", flush=True)
                     if rendered != text:
                         print(f"  ↳ synth heard: {tts_text(rendered)}", flush=True)
@@ -4609,7 +5289,15 @@ def main():
             # so a loading screen, lore card, narration and ordinary dialogue
             # are told apart instead of all reading as "spoken"
             screen_kind = "spoken"
+            # Keep row confidence even if the comms classifier replaces the plate.
+            row_conf = state.get("conf", 0.)
+            # Set only by the unknown-speaker gate below, when the frame's
+            # own pixels showed a nameplate drawn over this line.
+            plate_ink = False
             if loading:
+                if fast:
+                    combat.reset()
+                clear_direction(speech)
                 # loading-screen lore: read as narration, never as dialogue
                 state = {"speaker": None, "dialogue": loading, "choices": []}
                 screen_kind = "loading screen"
@@ -4628,7 +5316,7 @@ def main():
                              "dialogue": overlay, "choices": []}
                     screen_kind = "overlay"
                 elif narration and (screens.trusts_dialogue(blocks)
-                                    or frame_is_dark()
+                                    or frame_is_dark(item.jpeg if item else None)
                                     or narration_self_certain(narration)):
                     # narration requires the game's story chrome — menu
                     # banners and event-hub screens must not be narrated
@@ -4642,6 +5330,10 @@ def main():
                     # is never spoken at all. Ride out a short gap; a real
                     # screen change lands on the branches above instead.
                     announce_hud()
+                    if fast:
+                        combat.miss()
+                    if prediction:
+                        prediction.reset()
                     miss_streak += 1
                     if miss_streak > MISS_TOLERANCE:
                         candidate, candidate_count = None, 0
@@ -4667,13 +5359,15 @@ def main():
                     # only of a frame already shaped like a world line,
                     # because the answer costs a full frame decode
                     drawn = (False if comms
-                             else world_speaker(screens, blocks, state))
+                             else world_speaker(screens, blocks, state,
+                                                item.jpeg if item else None))
                     if comms:
                         state = {"speaker": comms[0], "dialogue": comms[1],
                                  "choices": []}
                         screen_kind = "comms"
                     elif drawn is not False:
                         state = dict(state, speaker=drawn)
+                        plate_ink = True
                     else:
                         # visible in the log (once per line): silent drops
                         # here made missing-speaker/missing-hint issues
@@ -4686,6 +5380,10 @@ def main():
                             add_event(
                                 "skipped (unknown speaker, no story chrome)",
                                 "skip", spk, state["dialogue"], shot=True)
+                        if fast:
+                            combat.miss()
+                        if prediction:
+                            prediction.reset()
                         candidate, candidate_count = None, 0
                         announce_hud()
                         continue
@@ -4699,6 +5397,10 @@ def main():
             # first sentence would be spoken while the rest is still being
             # matched, and there is no taking that back.
             if boot_notice(state["dialogue"]):
+                if fast:
+                    combat.miss()
+                if prediction:
+                    prediction.reset()
                 ntext = normalize_text(state["dialogue"])
                 if not same_line(ntext, last_notice_logged):
                     last_notice_logged = ntext
@@ -4715,7 +5417,24 @@ def main():
             typing = (last_raw_norm is not None and raw_norm != last_raw_norm
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
-            if typing and not state["dialogue"].rstrip().endswith(LINE_END):
+            dialogue = screen_kind in ("spoken", "comms")
+            # Everything read on this path is part of the scene: a spoken
+            # line, the narrator's cards (narration, lore, loading tips) or
+            # a host's bubble. All of it takes the dialogue engine, so the
+            # voice does not change engines between two lines. `dialogue`
+            # still means a dialogue-box line: the box tracking, the name
+            # prefix and the wait for a whole line stay with it.
+            # Waiting through a period can outlive the nameplate. Retain a
+            # known speaker while this same box grows, even before it fires.
+            # Once confirmed, extension_speaker also handles late additions.
+            if (dialogue and not state["speaker"] and candidate and candidate[0]
+                    and candidate[1] and raw_norm.startswith(candidate[1])
+                    and getattr(getattr(speech, "qwen", None), "realtime", False)
+                    and wait_for_qwen_line(speech, candidate[0], state["dialogue"])):
+                state["speaker"] = candidate[0]
+            wait_for_line = dialogue and wait_for_qwen_line(
+                speech, state["speaker"], state["dialogue"])
+            if typing and not wait_for_line and not state["dialogue"].rstrip().endswith(LINE_END):
                 head = stream_prefix(state["dialogue"])
                 if head:
                     # the clipped head repeats identically while the rest is
@@ -4723,13 +5442,19 @@ def main():
                     # instead of waiting out the patient mid-sentence hold
                     state["dialogue"] = head
             key = (state["speaker"], normalize_text(state["dialogue"]))
-            dialogue = screen_kind in ("spoken", "comms")
-            if (dialogue and held_dialogue and not fired_text_left
+            short_tail = (wait_for_line and getattr(speech.qwen, "realtime", False)
+                          and not fired_text_left
+                          and short_followup(state["dialogue"], key, fired_key, yield_state))
+            if (dialogue and held_dialogue and not fired_text_left and not short_tail
                     and key[1] != held_dialogue.norm
                     and held_dialogue.matches(key[1], dialogue_gray, state.get("boxes"))):
                 # Keep the original decision, including a voiced skip, even
                 # if the nameplate and the line both flicker. A real gap or
                 # retyping releases it through fired_text_left below.
+                if fast:
+                    combat.miss()
+                if prediction:
+                    prediction.reset()
                 if candidate != fired_key:
                     # An isolated outlier on either side of this match
                     # must not count as two consecutive observations.
@@ -4780,7 +5505,7 @@ def main():
                 if not candidate_growing:
                     # genuinely new line (not the typewriter extending the
                     # current one) — anchor the VAD gate window here
-                    candidate_t0 = time.monotonic()
+                    candidate_t0 = item.sampled if item else time.monotonic()
                 # Reads too different for the jitter branch to absorb (>5%
                 # apart) yet clearly the same line still churning. KEPT
                 # deliberately: the jitter branch and MISS_TOLERANCE cover
@@ -4800,11 +5525,72 @@ def main():
                 else:
                     unstable_count = 0
                 candidate, candidate_count = key, 1
+                candidate_sample = item.sampled if item else 0.
+            # Short battle calls often disappear before the four-read
+            # story hold. Only accelerate intact HUD lines, and only for a
+            # speaker something vouches for: a Casting row, or — for a boss
+            # met mid-fight and for `???`, who by definition have none —
+            # the plate's ink on this very frame. An uncast name must still
+            # be read off the plate exactly; an unread plate has only ink.
+            quick = False
+            quick_since = None
+            tm = None
+            if fast:
+                raw_line = state["dialogue"].strip()
+                quick = (wait_for_line and (not item or fresh_read)
+                         and (key[0] in VOICES["characters"] or plate_ink)
+                         and row_conf >= .90 and not candidate_growing and not short_tail
+                         and not refire_blocked(key, fired_key, fired_text_left)
+                         and screens.combat_line(blocks, key[0], raw_line,
+                                                 drawn=plate_ink))
+                if quick:
+                    tm = textmap_for(screens.name)
+                    quick = not (tm and tm.has_continuation(raw_line))
+                if quick:
+                    quick_since = combat.observe(key[0], raw_line,
+                                                 sampled=item.sampled if item else None)
+                else:
+                    combat.miss()
+            verified = False
+            observed_at = None
+            if prediction:
+                with speech._play_lock:
+                    if wait_for_line and getattr(speech.qwen, "realtime", False):
+                        observed_at = prediction.time_read(key[0], state["dialogue"])
+                    if (observed_at is not None and prediction.enabled and speech.qwen.ready
+                            and (quick or conf >= CONF_TRUSTED) and key[0]
+                            and not refire_blocked(key, fired_key, fired_text_left)
+                            and (quick or (tm := textmap_for(screens.name)))):
+                        verified = prediction.observe(
+                            key[0], state["dialogue"], tm,
+                            lambda text: prepare_dialogue(
+                                speech, key[0], text, candidate_t0, recent_lines),
+                            visible=quick)
+                    elif prediction.render or prediction.rejected:
+                        prediction.reject()
+            if item and ((prediction and prediction.matches == 1)
+                         or (fast and combat.seen == 1)):
+                scan.confirm.set()
             # a line ending mid-sentence is probably still typing its next
             # visual row — hold a few extra reads so we speak it whole
             complete = state["dialogue"].rstrip().endswith(LINE_END)
-            if complete and not candidate_growing:
+            if complete and (verified or quick_since is not None):
                 required = STABLE_READS
+            elif (complete and prediction and prediction.render
+                    and prediction.conflicts(state["dialogue"])):
+                # The map knows a continuation. Allow a longer typewriter
+                # pause, but fall back to visible words if it never comes.
+                required = STABLE_READS + 4
+            elif complete and wait_for_line and getattr(speech.qwen, "realtime", False):
+                # A typewriter can pause at ANY period, including the very
+                # first screen read. Keep the whole box for two more reads.
+                required = STABLE_READS + 2
+            elif complete and not candidate_growing:
+                required = STABLE_READS
+            elif complete and wait_for_line and len(sentences(state["dialogue"])) == 1:
+                # A typewriter often pauses on the first period. Give the
+                # next sentence two more frames to appear, then move on.
+                required = STABLE_READS + 2
             elif complete:
                 # SENTENCE STREAMING: the text is still growing but pauses at
                 # a sentence boundary (HSR's typewriter pauses exactly there).
@@ -4829,9 +5615,16 @@ def main():
             # past the new threshold and the line is never spoken at all.
             # fired_key then stops a re-fire — punctuation jitter normalizes
             # to the same string, while a genuine extension differs.
+            # At 12 Hz a four-read pause would otherwise shrink by half.
+            # Keep the original typing window for unverified story text.
+            if (item and dialogue and required > STABLE_READS and not verified
+                    and item.sampled - candidate_sample < (required - 1) / SAMPLE_FPS - .015):
+                continue
             if candidate_count < required or refire_blocked(
                     key, fired_key, fired_text_left):
                 continue
+            if item:
+                scan.prioritize_voice()
             confirmed_at = time.monotonic()
             fired_key = key
             fired_text_left = False
@@ -4843,7 +5636,11 @@ def main():
             # to trip the threshold. Includes 0.95-similar jitter variants so
             # a clean earlier sighting beats a single-char jitter on the
             # firing frame.
-            best = best_variant(candidate_variants, key[1])
+            # Neither OCR voting nor fuzzy repair can validate a guess.
+            raw = state["dialogue"]
+            conflict = prediction and prediction.conflicts(raw)
+            best = (raw if verified or conflict or quick_since is not None
+                    else best_variant(candidate_variants, key[1]))
             if best and best != state["dialogue"]:
                 state["dialogue"] = best
 
@@ -4856,8 +5653,11 @@ def main():
             # line is not just pronounced right, it MATCHES the next read
             # of itself, so the jitter that makes a line read twice stops
             # at the source.
-            state["dialogue"] = snap_text(screens.name, state["dialogue"],
-                                          log_guard=last_handled_norm)
+            if not verified and not conflict and quick_since is None:
+                state["dialogue"] = snap_text(screens.name, state["dialogue"],
+                                              log_guard=last_handled_norm)
+            if prediction and not verified:
+                prediction.reset()
             new_norm = normalize_text(state["dialogue"])
 
             # Compare against the recent window. Three outcomes:
@@ -4865,9 +5665,11 @@ def main():
             #   extension — line grew after we spoke a stable prefix
             #               (typewriter race) → speak only the remainder
             #   new       — speak in full
-            dup, ext_base = window_verdict(new_norm, state["speaker"],
-                                           recent_lines)
+            dup, ext_base = window_verdict(new_norm, state["speaker"], recent_lines,
+                                           short_tail=short_tail and new_norm == key[1])
             if dup:
+                if prediction:
+                    prediction.reset()
                 # Log only genuinely INTERESTING repeats — a line we spoke
                 # long ago coming round again. A re-read of the line still
                 # on screen (or the one we just spoke) is noise: it answers
@@ -4891,6 +5693,9 @@ def main():
                 last_dup_logged = new_norm
                 continue
 
+            # before the window entry below takes the grown text
+            state["speaker"] = extension_speaker(state["speaker"], ext_base,
+                                                 recent_lines)
             speak_text = state["dialogue"]
             if ext_base:
                 # map the normalized prefix length back to a raw split point
@@ -4902,7 +5707,7 @@ def main():
                         idx = i + 1
                         break
                 speak_text = speak_text[idx:].lstrip(" .,!?…—-")
-                if len(normalize_text(speak_text)) < 3:
+                if len(normalize_text(speak_text)) < 3 and not short_tail:
                     continue
                 print(f"[extension — speaking remainder] {speak_text[:60]}",
                       flush=True)
@@ -4929,6 +5734,8 @@ def main():
                 continue
             stopped_norm = None
             if skip_muted(state["speaker"], state["dialogue"]):
+                if prediction:
+                    prediction.reset()
                 continue
 
             # Speculative synthesis: render audio while the VAD gate listens;
@@ -4937,7 +5744,13 @@ def main():
             following_prefix = continues_spoken_line(
                 ext_base, yield_state["last_spoken_norm"])
             voice, base_speed = pick_voice(state["speaker"])
-            render = DialogueRender()
+            # Plan once, before adding accessibility prefixes or splitting
+            # sentences. A render can still be suppressed by the VO gate.
+            note = cue = None
+            qwen = getattr(speech, "qwen", None)
+            name = state["speaker"]
+            if dialogue:
+                note, cue = dialogue_direction(speech, name, voice, speak_text)
             # this speaker's VO has consistently been detected before, so
             # weak evidence is enough to hold our tongue (the gate below)
             # and the render can wait for the verdict (just here)
@@ -4947,15 +5760,28 @@ def main():
                 state["speaker"] if dialogue else None, speak_text, bool(ext_base))
             features = ("speaker_names",) if rendered != speak_text else ()
 
-            # A voice pack can be removed by the dashboard while the
-            # remainder renders. Keep its whole render on the joined path.
-            stream = (dialogue and not ext_base and not features
-                      and voice not in VOICES.get("custom_voices", {}))
+            # Realtime uses the Qwen preset for the entire take. Ordinary
+            # custom packs still finish before playback in case of deletion.
+            by_qwen = qwen_actor(speech, voice)
+            realtime = bool(getattr(qwen, "realtime", False) and by_qwen)
+            # Kokoro narration still arrives whole. Qwen renders a card at
+            # about half its length, so it starts on the first sentence the
+            # way dialogue does.
+            stream = realtime or ((dialogue or by_qwen) and not ext_base and not features
+                                  and voice not in VOICES.get("custom_voices", {}))
+            render = full_since = None
+            if verified:
+                take = prediction_take(qwen, voice, rendered, note) if realtime and not ext_base else None
+                with speech._play_lock:
+                    render, full_since = prediction.claim(name, speak_text, take)
+            render = render or DialogueRender()
+
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
+                kwargs={"dialogue": True, "note": note},
                 daemon=True)
-            speculative = speculate_synth(state["speaker"], candidate_t0)
-            if speculative:
+            speculative = full_since is not None or speculate_synth(state["speaker"], candidate_t0)
+            if speculative and full_since is None:
                 synth_thread.start()
 
             # --- VAD gate ---
@@ -4973,9 +5799,18 @@ def main():
             gate_since = line_audio_start(t_stable, candidate_t0)
             forced = always_read(state["speaker"])
             voiced = False if forced else is_voiced(gate_since, soft)
-            deadline = t_stable + (0 if forced else VAD_WAIT)
+            # Listen from the first full observation while verifying it.
+            # Keep the late checks and watcher even for precomputed audio.
+            early = quick_since if quick_since is not None else full_since
+            if item and quick_since is not None:
+                # VAD has been listening since capture, including time spent
+                # recognizing both matching combat frames. Preserve the full
+                # listening interval and all late game-voice checks.
+                early = max(quick_since, gate_since)
+            gate_start = early if early is not None and audio_ready(early) else t_stable
+            deadline = gate_start + (0 if forced else VAD_WAIT)
             while not voiced and time.monotonic() < deadline:
-                time.sleep(0.05)
+                time.sleep(min(.05, max(0., deadline - time.monotonic())) if item else .05)
                 voiced = is_voiced(gate_since, soft)
             if not voiced and not forced:
                 quiet_deadline = time.monotonic() + 2.5
@@ -5036,12 +5871,20 @@ def main():
                 if not speculative:
                     synth_thread.start()
                 render.ready.wait()
+                if full_since is not None and not render.pcm:
+                    # Failed before releasing audio. Use normal fallback,
+                    # keeping the final VO check after synthesis.
+                    prediction.discarded += 1
+                    full_since = None
+                    render = DialogueRender()
+                    render.run(speech, rendered, voice, base_speed, False,
+                               dialogue=True, note=note)
             if ext_base and not voiced:
                 # the remainder continues a line we're still speaking —
                 # let the prefix finish instead of cutting it off
-                wait_until = time.monotonic() + 15
+                wait_until = time.monotonic() + (90 if realtime else 15)
                 while speech.playing and time.monotonic() < wait_until:
-                    if not commands.empty() and accessibility_on("enabled"):
+                    if not commands.empty() and (realtime or accessibility_on("enabled")):
                         if handle_commands(speech, recent_lines):
                             stopped_norm = new_norm
                             pending_choice = None
@@ -5050,6 +5893,7 @@ def main():
                             break
                     time.sleep(0.05)
                 if stopped_norm == new_norm or not observing["on"] or screen_read.active:
+                    render.cancelled.set()
                     continue
                 # The watcher can cut the prefix after the extension has
                 # passed its gate. That cut belongs to this whole line.
@@ -5058,9 +5902,10 @@ def main():
                     if (following_prefix and not forced
                             and yield_state["last_spoken_norm"] is None):
                         stopped_norm = new_norm
+                        render.cancelled.set()
                         continue
             listen_since = None
-            if dialogue and not ext_base and not voiced and not forced:
+            if (dialogue or by_qwen) and not ext_base and not voiced and not forced:
                 # Synthesis can outlast the gate. Check available audio once
                 # more, then let the watcher cover the handoff and opening.
                 # A queued extension may have waited seconds for its prefix,
@@ -5077,6 +5922,10 @@ def main():
                 # stop before the next line must also keep this verdict.
                 save_spoken_cache(recent_lines)
             if voiced:
+                if quick_since is not None:
+                    combat.result(True)
+                if full_since is not None:
+                    prediction.discarded += 1
                 stats["skipped_voiced"] += 1
                 skip_label = ("skipped (voiced — soft gate)" if soft
                               else "skipped (voiced)")
@@ -5106,9 +5955,19 @@ def main():
             with speech._play_lock:
                 speech.play(audio, features=features,
                             listen_since=listen_since, stream=None if done else render)
-                if not done:
+                if quick_since is not None:
+                    combat.result(False)
+                if observed_at is not None and render.pcm and not ext_base:
+                    prediction.played(observed_at, speech.t_play, full_since is not None)
+                if not done or render.pcm:
                     start_ms = (speech.t_play - confirmed_at) * 1000
-                remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
+                story = remember_story(state["speaker"], state["dialogue"],
+                                       dialogue=dialogue, acted=True)
+                if note is not None and not qwen.failed:
+                    story.note = note
+                    # A typewriter continuation is part of the same turn.
+                    if not following_prefix:
+                        qwen.continuity.played(name, cue, speech.t_play)
                 speed = render.speed
                 stats["spoken"] += 1
                 last_handled_norm = new_norm
@@ -5116,8 +5975,13 @@ def main():
                 yield_state["speaker"] = state["speaker"]
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
-                    voice, speed, can_replay=True, shot=True, synth_text=rendered)
-            if not done:
+                    voice, speed, can_replay=True, shot=True, synth_text=rendered,
+                    actor=render.actor or qwen_actor(speech, voice),
+                    combine=getattr(speech, "combine_sentences", False),
+                    mixed=render.mixed, realtime=render.pcm)
+                if not done:
+                    render.event = events[-1]
+            if not done or render.pcm:
                 print(f"[dialogue stream] {start_ms:.0f} ms after confirmation,"
                       f" {len(audio) / 24000:.2f}s buffered", flush=True)
             gate_max = max((p for t, p in list(vad_history)
@@ -5131,10 +5995,13 @@ def main():
                   + (f"\n  ↳ synth heard: {said}" if said != speak_text else ""),
                   flush=True)
     finally:
+        scan.stop()
         hud.cancel()
         yield_state["stop"].set()
         screen_read.cancel(speech)
         speech.stop()
+        if getattr(speech, "qwen", None):
+            speech.qwen.close()
         # let an in-flight swap finish first: killing mid-swap leaves the
         # worker to respawn ffmpeg AFTER we quit, and an orphaned capture
         # keeps overwriting the frame file for the next run

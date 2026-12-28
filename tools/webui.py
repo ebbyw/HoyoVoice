@@ -130,13 +130,32 @@ h1 a{color:#8ab4f8;font-size:13px;font-weight:normal;text-decoration:none;margin
 table{border-collapse:collapse;width:100%}td,th{padding:4px 8px;text-align:left;border-bottom:1px solid #26272e;vertical-align:top}
 .act-spoken{color:#7ec97e}.act-skip{color:#888}.act-yield{color:#d9a441}.act-always{color:#888}
 .act-choice{color:#8ab4f8}
-select,input,button{background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px}
+select,input,textarea,button{background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px}
 button{cursor:pointer}button:hover{border-color:#7ec97e}
 a.btn{display:inline-block;background:#1e2027;color:#e8e8ec;border:1px solid #33353d;border-radius:6px;padding:4px 8px;font-size:13px;text-decoration:none}
 a.btn:hover{border-color:#7ec97e}
 .pill{display:inline-block;background:#1e2027;border-radius:10px;padding:2px 10px;margin:2px 6px 2px 0;font-size:12px}
 #log.hidden{display:none}.muted{color:#778}.voice{color:#8ab4f8}
 .live{color:#7ec97e}.paused{color:#e0605e}
+#enginePanel{background:#1b1e26;border:1px solid #383e4c;border-radius:10px;padding:12px 14px;margin:0 0 15px}
+#sayText{font:inherit;vertical-align:middle;resize:vertical;width:min(29em,92%)}
+#enginePanel h2{margin:0;color:#f1f3f9;font-size:15px}
+#engineRow{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;justify-content:space-between}
+#engineButtons{display:flex;gap:3px;background:#12141a;padding:3px;border-radius:8px}
+#engineButtons button{padding:7px 13px;background:transparent;color:#c8cdd9;border:1px solid transparent;font-weight:600}
+#engineButtons button[aria-pressed=true]{background:#afceff;color:#112447}
+#engineButtons button:enabled:hover{border-color:#afceff}
+#engineButtons button:disabled{cursor:default}
+#engineInfo,#engineError,#engineHelp{margin:7px 0 0;line-height:1.45;overflow-wrap:anywhere}
+#engineHelp{color:#bac1d0;font-size:13px}
+#engineInfo{color:#a1e2bc;font-weight:600}
+#engineInfo[data-state=loading]{color:#afceff}
+#engineInfo[data-state=fallback],#engineError{color:#ffd479}
+#enginePanel a{color:#afceff}
+#sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
+#sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+#combineSentences,#qwenRealtime,#qwenPredict,#qwenCombat,#adaptiveOCR{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp,#realtimeHelp,#predictHelp,#combatHelp,#scanHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -172,6 +191,41 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <div class="cols">
   <div>
     <div id="status" class="muted" style="font-size:16px;margin-bottom:10px"></div>
+    <section id="enginePanel" aria-labelledby="engineTitle">
+      <div id="engineRow">
+        <h2 id="engineTitle">Dialogue engine</h2>
+        <div id="engineButtons" role="group" aria-labelledby="engineTitle">
+          <button id="useQwen" type="button" aria-pressed="false" disabled onclick="switchEngine('qwen')">Qwen3-TTS</button>
+          <button id="useKokoro" type="button" aria-pressed="false" disabled onclick="switchEngine('kokoro')">Kokoro</button>
+        </div>
+      </div>
+      <p id="engineInfo" role="status">Checking the reader…</p>
+      <p id="engineError" role="alert" hidden></p>
+      <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
+        Menus, screen reading and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
+      <div id="sentenceRow" hidden>
+        <label><input type="checkbox" id="qwenRealtime" aria-describedby="realtimeHelp"
+          onchange="updateEngine('/api/qwen-realtime',{enabled:this.checked})">Qwen Realtime</label>
+        <p id="realtimeHelp"></p>
+        <div id="predictRow" hidden>
+          <label><input type="checkbox" id="qwenPredict" aria-describedby="predictHelp"
+            onchange="updateEngine('/api/qwen-predict',{enabled:this.checked})">Predict dialogue</label>
+          <p id="predictHelp"></p>
+          <label><input type="checkbox" id="qwenCombat" aria-describedby="combatHelp"
+            onchange="updateEngine('/api/qwen-combat',{enabled:this.checked})">Genshin combat mode</label>
+          <p id="combatHelp"></p>
+        </div>
+        <label><input type="checkbox" id="combineSentences" aria-describedby="sentenceHelp"
+          onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
+        <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
+          Uncheck to hear each sentence separately.</p>
+      </div>
+      <div style="margin-top:12px">
+        <label><input type="checkbox" id="adaptiveOCR" disabled aria-describedby="scanHelp"
+          onchange="updateEngine('/api/adaptive-ocr',{enabled:this.checked})">Adaptive OCR</label>
+        <p id="scanHelp"></p>
+      </div>
+    </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
     <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
     <div style="margin-bottom:6px">
@@ -179,7 +233,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <span id="castCount" class="muted"></span>
     </div>
     <div class="castwrap">
-    <table id="casting"><thead><tr><th>character</th><th>voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="casting"><thead><tr><th>character</th><th>voice</th><th id="qwenCol" hidden title="The Qwen voice for dialogue. It belongs to the Kokoro voice, so it applies to every character cast to that voice. Kokoro keeps the voice on Kokoro.">Qwen voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
     </div>
     <div style="margin-top:8px">
       <span class="muted">Add cast</span>
@@ -213,12 +267,13 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
     </div>
     <div style="margin-top:8px">
       <label class="muted" for="sayText">Test TTS</label>
-      <input id="sayText" placeholder="type any line to hear it spoken…" size="28" autocomplete="off">
+      <textarea id="sayText" rows="2" placeholder="Paste one speaker’s dialogue, including line breaks…" autocomplete="off"></textarea>
       <select id="sayVoice" aria-label="Test voice"></select>
       <button onclick="say()">Speak</button>
+      <div id="qwenStatus" class="voice" hidden></div>
     </div>
     <div style="margin-top:8px">
-      <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Voice designer &amp; audition studio →</a>
+      <a href="/voices" style="color:#8ab4f8" title="Design, audition, blend and import voices">Kokoro voice designer &amp; audition studio →</a>
     </div>
   </div>
   <div>
@@ -295,6 +350,96 @@ function interacting(id){const el=document.getElementById(id);
   const a=document.activeElement;   // block only for open controls, not mere hover
   return a&&el.contains(a)&&(a.tagName==='SELECT'||a.tagName==='INPUT');}
 function post(url,body){return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
+let switching=false, engineVersion=0;
+function showEngine(s){
+  const info=document.getElementById('engineInfo'), qw=document.getElementById('useQwen'),
+        ko=document.getElementById('useKokoro');
+  const state=s.dialogue_engine, isQwen=state==='qwen'||state==='loading';
+  const mode=s.qwen_realtime?'Qwen Realtime':'Qwen3-TTS';
+  const text=state==='fallback'?s.qwen_status:
+    state==='loading'?'Loading '+mode+'…':
+    isQwen?mode+' ready':s.setup_hint?'Kokoro active. '+s.setup_hint:'Kokoro active';
+  info.dataset.state=state;
+  if(info.textContent!==text) info.textContent=text;
+  qw.setAttribute('aria-pressed',String(isQwen));
+  ko.setAttribute('aria-pressed',String(!isQwen));
+  const label=state==='fallback'?'Retry Qwen3-TTS':'Qwen3-TTS';
+  if(qw.textContent!==label) qw.textContent=label;
+  qw.disabled=switching||!s.can_switch_engine||isQwen||!!s.setup_hint;
+  ko.disabled=switching||!s.can_switch_engine||state==='kokoro';
+  const combine=document.getElementById('combineSentences');
+  document.getElementById('sentenceRow').hidden=!isQwen;
+  const rt=document.getElementById('qwenRealtime');
+  rt.checked=!!s.qwen_realtime;
+  rt.disabled=switching||!s.can_switch_engine||!isQwen||(!rt.checked&&!!s.realtime_hint);
+  document.getElementById('realtimeHelp').textContent=(!rt.checked&&s.realtime_hint)||
+    'Streams audio as it is generated. Reads wrapped rows and sentences together. Switching reloads Qwen.';
+  const prediction=s.prediction||{};
+  const predict=document.getElementById('qwenPredict');
+  document.getElementById('predictRow').hidden=!rt.checked;
+  predict.checked=!!prediction.enabled;
+  predict.disabled=switching||!s.can_switch_engine||!rt.checked;
+  document.getElementById('predictHelp').textContent=prediction.enabled?
+    'Prepares a unique TextMap match or a visible combat line silently and verifies it before playback. '+
+    prediction.map+' · '+prediction.prepared+' prepared · '+prediction.used+' played · '+
+    prediction.discarded+' discarded':
+    'Off for this session. Enable to prepare live dialogue using a local TextMap.';
+  if(prediction.last_ms!=null){
+    document.getElementById('predictHelp').textContent+=' · Last line ('+prediction.last_mode+
+      ') '+prediction.last_ms+' ms from full text to playback';
+  }
+  const scan=s.adaptive_ocr||{};
+  const check=document.getElementById('adaptiveOCR');
+  check.checked=!!scan.enabled;
+  check.disabled=switching||!s.can_switch_engine||!!s.recording||!!s.finalizing;
+  const status=scan.enabled?
+    [(scan.target?'Target '+scan.target+' scans/s':'Background OCR paused'),
+      scan.target?scan.fps+' scans/s measured':'',
+      scan.region_ms==null?'':'Region '+scan.region_ms+' ms',
+      scan.full_ms==null?'':'Full '+scan.full_ms+' ms',
+      scan.age_ms==null?'':'Scan to reader '+scan.age_ms+' ms',
+      scan.replaced+' superseded',scan.expired+' expired'].filter(Boolean).join(' · '):
+    (scan.failed?'Background OCR stopped. Using standard OCR.':
+      'Scans in the background and speeds up during dialogue. Switching briefly restarts video capture.');
+  document.getElementById('scanHelp').textContent=status+
+    (s.recording||s.finalizing?' Finish recording to change this setting.':'');
+  const c=s.combat||{};
+  const combat=document.getElementById('qwenCombat');
+  combat.checked=!!c.enabled;
+  combat.disabled=predict.disabled;
+  const help=document.getElementById('combatHelp');
+  help.textContent='Prioritize bottom subtitles while the HP bar is visible. Short calls can start after two matching reads.';
+  if(c.enabled){
+    help.textContent=(c.scanning?'HP bar detected':'Waiting for Genshin HP bar')+
+      ' · '+c.accelerated+' fast starts · '+c.voiced+' voiced skips · '+c.fleeting+' single reads'+
+      (scan.enabled||c.bottom_ms==null?'':' · Bottom OCR '+c.bottom_ms+' ms')+
+      (scan.enabled||c.full_ms==null?'':' · Full OCR '+c.full_ms+' ms');
+  }
+  combine.checked=rt.checked||!!s.combine_sentences;
+  combine.disabled=rt.checked||switching||!s.can_switch_engine||!isQwen;
+  document.getElementById('sentenceHelp').hidden=rt.checked;
+}
+function switchEngine(engine){return updateEngine('/api/dialogue-engine',{engine});}
+async function updateEngine(url,body){
+  if(switching) return;
+  switching=true;
+  engineVersion++;
+  const err=document.getElementById('engineError');
+  err.hidden=true;
+  document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=document.getElementById('adaptiveOCR').disabled=true;
+  try{
+    const res=await post(url,body);
+    if(!res.ok) throw new Error((await res.json()).error);
+  }catch(e){
+    err.textContent=e.message||'Could not change dialogue settings. Check the reader.';
+    err.hidden=false;
+  }finally{
+    switching=false;
+    engineVersion++;
+    refreshDashboard();
+  }
+}
 function toggleObserve(){post('/api/observe',{on:!observing});}
 function toggleLog(){hidden=!hidden;document.getElementById('log').classList.toggle('hidden',hidden);
   document.getElementById('toggleLog').textContent=hidden?'Show':'Hide';}
@@ -394,6 +539,13 @@ document.addEventListener('change',e=>{
     post('/api/assign',{character:decodeURIComponent(t.dataset.ch),voice:t.value});
   if(t.dataset.role==='default'&&t.value)
     post('/api/default',{slot:t.dataset.slot,voice:t.value});
+  if(t.dataset.role==='qwen'){
+    // The choice belongs to the Kokoro voice. Show it on the other rows that
+    // share the voice now, since the focused picker holds off the re-render.
+    for(const el of document.querySelectorAll('#casting select[data-role="qwen"]'))
+      if(el.dataset.voice===t.dataset.voice) el.value=t.value;
+    post('/api/qwen-voice',{voice:t.dataset.voice,actor:t.value});
+  }
   if(t.dataset.role==='mute'||t.dataset.role==='always'){
     // the two are opposites: ticking one clears the other in the row now,
     // since the focused checkbox holds off the re-render (live.py clears
@@ -412,10 +564,21 @@ document.addEventListener('click',e=>{
     post('/api/delete',{character:decodeURIComponent(e.target.dataset.ch)});
   }
 });
+let nextPoll;
+function refreshDashboard(){
+  clearTimeout(nextPoll);
+  tick();
+}
 async function tick(){
+  const version=engineVersion;
   try{
     const s=await (await fetch('/api/state')).json();
+    if(switching||version!==engineVersion) return;
+    showEngine(s);
     observing=s.observing;
+    const qwenStatus=document.getElementById('qwenStatus');
+    qwenStatus.hidden=!s.qwen_status;
+    qwenStatus.textContent=s.dialogue_engine==='qwen'?'Last render: '+s.qwen_status:s.qwen_status||'';
     const announcement=document.getElementById('readerAnnouncement');
     const statusText=s.accessibility?.enabled && s.accessibility.status?s.reader_status:'';
     if(announcement.textContent!==statusText) announcement.textContent=statusText;
@@ -457,13 +620,32 @@ async function tick(){
        'anchor avg '+m.anchor_avg_ms+'ms','roi crops '+m.roi_crops,
        'lines/min '+m.lines_per_min].map(x=>'<span class="pill">'+x+'</span>').join('');
     const vname=x=>{const i=x.indexOf('_');
-      return x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';};
+      const actor=s.qwen_voices?.[x];
+      const name=x.charAt(i+1).toUpperCase()+x.slice(i+2)+' ('+x.slice(0,i).toUpperCase()+')';
+      // A voice with its own Qwen voice print speaks dialogue as itself.
+      if(actor===x) return name+' (qw)';
+      // Otherwise Qwen speaks its dialogue with a borrowed preset. Either
+      // way the saved Kokoro voice still handles screen reading.
+      if(actor) return actor+' (qw) · '+x+' (ko)';
+      return name+' (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
+    const qwenOn=s.dialogue_engine==='qwen'||s.dialogue_engine==='loading';
+    document.getElementById('qwenCol').hidden=!qwenOn;
+    const qwenPick=voice=>{
+      if(!qwenOn) return '';
+      if(!voice) return '<td></td>';
+      const cur=s.qwen_overrides[voice]||'';
+      const o=(v,label)=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(label)+'</option>';
+      return '<td><select data-role="qwen" data-voice="'+esc(voice)+'" aria-label="Qwen voice for '+esc(voice)+'">'+
+        o('','Auto: '+(s.qwen_auto[voice]===voice?'its own voice':s.qwen_auto[voice]||'Kokoro'))+
+        s.qwen_presets.map(x=>o(x,x)).join('')+
+        (cur&&cur!=='kokoro'&&!s.qwen_presets.includes(cur)?o(cur,cur):'')+
+        o('kokoro','Kokoro')+'</select></td>';};
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
         always=s.always_read.includes(ch);
       return '<tr data-ch="'+enc+'"><td>'+esc(ch)+(assigned?(auto?' <span class="muted">(auto)</span>':''):' <span class="muted">(unassigned)</span>')+'</td>'+
-        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+
+        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+qwenPick(voice)+
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
         '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
@@ -473,9 +655,9 @@ async function tick(){
       male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
-      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
+      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+qwenPick(voice)+
       '<td></td><td></td><td></td></tr>';
-    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults]);
+    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices,s.qwen_overrides,qwenOn]);
     if(castFp!==lastCastFp&&!interacting('casting')){
       lastCastFp=castFp;
       let rows='';
@@ -488,7 +670,7 @@ async function tick(){
       document.querySelector('#casting tbody').innerHTML=rows;
       filterCast();   // rebuild wipes row visibility — re-apply the search
     }
-    const voicesFp=s.voices.join(',');
+    const voicesFp=JSON.stringify([s.voices,s.qwen_voices]);
     for(const id of ['sayVoice','newVoice']){
       const el=document.getElementById(id);
       // rebuilt when a voice is installed or removed; the current pick survives
@@ -510,13 +692,19 @@ async function tick(){
       lastLogFp=logFp;
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
-      '<td class="voice">'+esc(e.voice)+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
-      '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
+      '<td class="voice">'+esc(e.actor?e.actor+' (qw)'+(e.mixed?' → '+e.voice+' (ko)':''):e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
+      '<td class="act-'+e.cls+'">'+esc(e.action)+(e.sentence_mode?' · '+esc(e.sentence_mode):'')+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
-  }catch(err){document.getElementById('status').textContent='· disconnected';}
-  setTimeout(tick,1000);
+  }catch(err){
+    if(switching||version!==engineVersion) return;
+    document.getElementById('status').textContent='· disconnected';
+    document.getElementById('engineInfo').textContent='Waiting for the reader…';
+    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=document.getElementById('adaptiveOCR').disabled=true;
+    document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  }
+  nextPoll=setTimeout(tick,1000);
 }
 document.getElementById('sayText').value='';
 tick();
@@ -729,9 +917,13 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 # "which shot ids?" was previously unanswerable from the
                 # log alone
                 shot = f"  shot #{e['id']}" if e.get("shot") else ""
+                voice = f"{e['voice']} (ko)" if e.get("voice") else ""
+                if e.get("actor"):
+                    voice = f"{e['actor']} (qw)" + (f" → {voice}" if e.get("mixed") else "")
+                mode = f" [{e['sentence_mode']}]" if e.get("sentence_mode") else ""
                 out.append(f"  {e['t']}  {(e['speaker'] or '—'):20.20s} "
-                           f"{e['action']:34.34s} {(e['voice'] or ''):10s}"
-                           f"{speed}{shot}")
+                           f"{e['action']:34.34s} {voice:10s}"
+                           f"{mode}{speed}{shot}")
                 out.append(f"            {e['text']}")
                 if e.get("spoken"):   # the line as the synthesizer heard it
                     out.append(f"            ↳ synth heard: {e['spoken']}")
@@ -840,8 +1032,107 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="This control is disabled. Check your settings."), 403
         return reader_command("reader_action", data["action"], data.get("shortcut", False))
 
+    @app.post("/api/dialogue-engine")
+    def dialogue_engine():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or data.get("engine") not in ("qwen", "kokoro"):
+            return jsonify(error="Choose Qwen3-TTS or Kokoro."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("dialogue_engine", data["engine"])
+
+    @app.post("/api/qwen-voice")
+    def qwen_voice():
+        """Pick the Qwen voice for one Kokoro voice: a preset, "kokoro" to
+        keep the voice on Kokoro, or "" for the built-in mapping."""
+        from voice_lab.direction import QWEN
+        d = request.get_json(silent=True)
+        if (not isinstance(d, dict) or d.get("voice") not in catalog()
+                or d.get("actor") not in ("", "kokoro", *QWEN)):
+            return jsonify(error="Choose a listed voice."), 400
+        shared["commands"].put(("qwen_voice", d["voice"], d["actor"]))
+        return jsonify(ok=True)
+
+    @app.post("/api/qwen-realtime")
+    def qwen_realtime():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to use Qwen Realtime."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_realtime", data["enabled"])
+
+    @app.post("/api/qwen-predict")
+    def qwen_predict():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to predict dialogue."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_predict", data["enabled"])
+
+    @app.post("/api/adaptive-ocr")
+    def adaptive_ocr():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to use adaptive OCR."), 400
+        if getattr(shared.get("speech"), "adaptive", None) is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("adaptive_ocr", data["enabled"])
+
+    @app.post("/api/qwen-combat")
+    def qwen_combat():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to use Genshin combat mode."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_combat", data["enabled"])
+
+    @app.post("/api/qwen-combine")
+    def qwen_combine():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to combine sentences."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_combine", data["enabled"])
+
     @app.get("/api/state")
     def state():
+        speech = shared.get("speech")
+        qwen = getattr(speech, "qwen", None)
+        engine = "kokoro"
+        hint = ""
+        actors = {}
+        presets, picked, auto = [], {}, {}
+        if qwen and qwen.failed:
+            engine = "fallback"
+        elif qwen:
+            from voice_lab.qwen import (actor_for, label, override_for, realtime_hint,
+                                        shade_for)
+            engine = "qwen" if qwen.ready else "loading"
+            from voice_lab.direction import QWEN
+            overrides = shared["voices"].get("settings", {}).get("qwen_voices")
+            voices = catalog()
+
+            def cast(voice, choices):
+                # Realtime plays a preset plain: see live.qwen_cast.
+                return label(actor_for(voice, choices, qwen.voices),
+                             "" if getattr(qwen, "realtime", False) else
+                             shade_for(voice, choices, VOICE_CATALOG, qwen.voices))
+            actors = {v: cast(v, overrides) for v in voices}
+            # What the Casting picker offers, what was picked and what "Auto" means.
+            presets = list(QWEN)
+            auto = {v: cast(v, None) for v in voices}
+            for v in (overrides if isinstance(overrides, dict) else ()):
+                choice = override_for(v, overrides)
+                if choice:
+                    # A preset with a shade is typed into voices.json: keep its spelling.
+                    picked[v] = overrides[v] if choice[0] else "kokoro"
+        elif speech is not None:
+            from voice_lab.qwen import setup_hint
+            hint = setup_hint()
         return jsonify({
             "events": list(shared["events"]),
             "characters": shared["voices"]["characters"],
@@ -850,6 +1141,18 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "always_read": shared["voices"].get("always_read", []),
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
+            "dialogue_engine": engine,
+            "combine_sentences": getattr(speech, "combine_sentences", False),
+            "adaptive_ocr": speech.adaptive.status() if getattr(speech, "adaptive", None) else {},
+            "combat": speech.combat.status() if getattr(speech, "combat", None) else {},
+            "prediction": speech.prediction.status() if getattr(speech, "prediction", None) else {},
+            "qwen_realtime": bool(qwen and not qwen.failed and getattr(qwen, "realtime", False)),
+            "realtime_hint": realtime_hint() if qwen and not qwen.failed else "",
+            "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",
+            "setup_hint": hint,
+            "qwen_status": getattr(qwen, "status", ""),
+            "qwen_voices": actors,
+            "qwen_presets": presets, "qwen_overrides": picked, "qwen_auto": auto,
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),
             "custom_sources": {
                 k: v.get("source", "") for k, v in
@@ -1083,7 +1386,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
     @app.post("/api/say")
     def say():
         d = request.get_json()
-        if d.get("text") and d.get("voice") in catalog():
+        if isinstance(d.get("text"), str) and d["text"].strip() and d.get("voice") in catalog():
             shared["commands"].put(("say", d["text"], d["voice"]))
         return jsonify(ok=True)
 

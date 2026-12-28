@@ -76,6 +76,13 @@ class Profile:
     READER_LABEL = "quick read"
 
     MIN_CONF = 0.8
+    # Confidence floor for a dialogue continuation row directly underneath
+    # already-confident dialogue row(s) inside a nameplated box. Short
+    # trailing wrap-over words (e.g. a lone 3-4 letter row) can dip below
+    # MIN_CONF on either OCR engine; requiring a confirmed plate, confident
+    # row(s) above, dialogue row pitch, and letters keeps stray HUD noise out.
+    # None = disabled (every row must clear MIN_CONF).
+    CONTINUATION_MIN_CONF = 0.50
     # Confidence floor for the nameplate slot alone. That slot is heavily
     # constrained by geometry (short, inside a narrow band, above the line),
     # so it can carry weaker text evidence than a line that will be spoken
@@ -93,6 +100,8 @@ class Profile:
     LINE_H = 0.022
 
     # --- dialogue screen ---
+    # Include Star Rail's higher nameplate and the hint strip below the text.
+    STORY_ROI = {"x": (0., 1.), "y": (0., .36)}
     PLATE_Y = (0.18, 0.31)          # nameplate can appear anywhere here
     PLATE_X = (0.35, 0.65)
     PLATE_MAX_W = 0.30              # names are short; dialogue lines are wide
@@ -326,6 +335,28 @@ class Profile:
                   and any(c.isalpha() for c in b["text"])):
                 state["choices"].append(b)
 
+        # Rescue a lower-confidence continuation row sitting directly one
+        # row-pitch below already-confident dialogue row(s) under a confirmed
+        # plate. Runs before ghost filtering and sorting; live.py's CONF_SHAKY
+        # rule still makes the resulting line earn an extra stable sighting.
+        if (plate is not None and state["dialogue"]
+                and self.CONTINUATION_MIN_CONF is not None):
+            lowest_cy = min(b["y"] + b["h"] / 2 for b in state["dialogue"])
+            for b in blocks:
+                if (b is plate or b in state["dialogue"]
+                        or not (self.CONTINUATION_MIN_CONF
+                                <= b["confidence"] < self.MIN_CONF)
+                        or b["text"].strip() in self.IGNORE
+                        or self._row(b) in subtitle
+                        or not any(c.isalpha() for c in b["text"])):
+                    continue
+                cy = b["y"] + b["h"] / 2
+                if (dlg_bot <= cy <= dlg_top
+                        and self.is_dialogue_seed(b)
+                        and 0.5 * self.LINE_H <= lowest_cy - cy
+                        <= 1.6 * self.LINE_H):
+                    state["dialogue"].append(b)
+
         # Drop ghost duplicates: the text fade-in makes Vision sometimes
         # return BOTH a stale partial and the full line as overlapping boxes.
         # Judged on the boxes' real geometry, not on row buckets: a ghost is
@@ -337,11 +368,14 @@ class Profile:
         # the middle of the assembled line. Widest first: the widest box of
         # an overlap cluster is the fullest reading of that text.
         kept = []
-        for b in sorted(state["dialogue"], key=lambda b: -b["w"]):
+        # A rescued wrap can itself be a double-height ghost. It must
+        # never evict or duplicate the confident row that admitted it.
+        for b in sorted(state["dialogue"],
+                        key=lambda b: (b["confidence"] < self.MIN_CONF, -b["w"])):
             x0, x1 = b["x"], b["x"] + b["w"]
             y0, y1 = b["y"], b["y"] + b["h"]
             if any(max(0.0, min(x1, c["x"] + c["w"]) - max(x0, c["x"]))
-                   > 0.6 * b["w"]
+                   > 0.6 * min(b["w"], c["w"])
                    and max(0.0, min(y1, c["y"] + c["h"]) - max(y0, c["y"]))
                    > 0.5 * min(b["h"], c["h"]) for c in kept):
                 continue

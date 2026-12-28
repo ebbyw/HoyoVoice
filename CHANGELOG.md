@@ -9,6 +9,29 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Adaptive OCR** scans in the background and briefly targets 12 reads
+  per second as dialogue changes. A skipped result breaks the two-read
+  check for choices and page rows as well as dialogue. Screenshots use
+  the frame behind the OCR boxes even if capture has moved on. Three
+  consecutive scans over the 1.5-second age limit return the reader to
+  standard OCR so a slow machine can still read lines.
+- **Short dialogue endings.** In Genshin shot 14 the last word landed at
+  0.64 confidence, below the usual 0.80 cutoff. A row directly below
+  confident dialogue under a nameplate can now survive that cutoff.
+  A synthetic double-height box showed why the stronger row must win
+  an overlap. Windows also retries tight word crops with vertical padding
+  and keeps the original reading if that retry fails or returns only symbols.
+
+- **Voice Lab and live Qwen speech.** Compare three performances on an
+  Apple Silicon Mac, or choose Qwen for live reading on Mac and Windows RTX.
+  A predicted line needs a fresh OCR check before playback. The pixel gate
+  watches the old text boxes and could miss a new row outside them.
+  If the streaming device fails to open, clip playback keeps the edges of
+  each audio block and skips the 80 ms pause meant for separate sentences.
+  A simulated disconnect also checks that Stop releases the device even
+  when the driver rejects the abort. A failed Realtime repeat now reports
+  the failure and leaves the spoken history alone.
+
 - **Genshin inventory names and descriptions.** Two optional switches in
   Accessibility let the narrator read the selected card on the Quest and
   Gadget tabs. In the Quest recording, several items passed in a quarter
@@ -39,11 +62,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   screenshot or recognized text to the session log.
 
 - **Optional accessibility controls.** The dashboard links to a separate
-  page for speaker names, longer prompts, choice numbering, repeat and stop
-  controls, keyboard shortcuts and screen-reader status announcements.
-  All start off. In a Genshin replay, Katheryne’s guild menu stayed silent
-  by default. With longer lists and numbering enabled, the reader sent all
-  seven options to synthesis in order, including the top reward option.
+  page for speaker names, choice numbering, repeat and stop controls,
+  keyboard shortcuts and screen-reader status announcements. All start off.
+  In a Genshin replay with numbering enabled, the reader sent all seven
+  options of Katheryne’s guild menu to synthesis in order, including the
+  top reward option.
   Repeat keeps the full list because the dashboard log cuts off at 160
   characters, partway through that prompt. Repeating a page while its title
   was playing used to read the whole page and then both remaining chunks
@@ -101,6 +124,13 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Changed
 
+- **Choice lists of three or more options are read.** They used to be
+  logged as a menu and left silent. The reader now speaks a recognized list
+  in the player's voice, the way it speaks a one- or two-option reply. The
+  list has to be on screen when it is read, and leaving it stops the read.
+  A list without a speaker beside it, such as map destinations, is still
+  rejected.
+
 - **Longer replies can start after the first sentence.** When a confirmed
   line has at least a second of opening audio ready, the reader can play it
   while Kokoro finishes the rest. A shorter opening ran dry in a busy test.
@@ -127,6 +157,20 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   The ignore rules now cover cast exports, interrupted settings writes
   and text indexes, which contain both source text and the chosen name.
   The reporting guide asks for a redacted excerpt first.
+
+- **Genshin combat mode also speeds up speakers you have not met.** Combat
+  mode started a short line after two matching reads only for a speaker
+  already in Casting. A boss talking through its fight is not cast until
+  its first line has been spoken, and `???` never is, so their short calls
+  still waited four reads and could leave the screen first. Combat mode
+  now accepts the nameplate's gold as proof as well, the same pixel check
+  that lets open-play lines be read at all. A readable name must still
+  match the plate exactly. An unreadable plate is read by the narrator.
+  The gold is checked on both reads, and the HP readout, the
+  complete-sentence test and the game voice check still apply. In a
+  simulated fight, a call shown for two reads from an uncast boss and
+  from `???` went unread before and is spoken now. This was checked with
+  simulated frames on a Mac and has not run in a live fight on Windows.
 
 ### Fixed
 

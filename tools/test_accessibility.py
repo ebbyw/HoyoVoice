@@ -23,7 +23,7 @@ class AccessibilityTests(unittest.TestCase):
                 validate(raw)
 
     def test_master_preserves_independent_preferences_across_restart(self):
-        for key in ("speaker_names", "longer_choices", "number_choices", "status",
+        for key in ("speaker_names", "number_choices", "status",
                     "tracked_objectives", "interaction_prompts",
                     "highlighted_items", "item_descriptions"):
             saved = validate(normalize({key: True}))
