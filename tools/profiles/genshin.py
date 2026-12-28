@@ -699,13 +699,78 @@ class Genshin(Profile):
             return None
         return [" ".join(b["text"].strip() for b in rows)]
 
+    # Note card: a clue pinned up over the dimmed notebook, one centered
+    # line of the Traveler's thoughts under it, 'Continue' in the corner.
+    # Measured off rec_20261227_171431 (1080p, 11 frames at 2 fps, all
+    # agreeing to 0.002): caption cx=0.5007 cy=0.3088 h=0.0233; 'Continue'
+    # cx=0.9208 cy=0.0762; the card's lower edge at y=0.396 (pixel row 652).
+    #
+    # Nothing read it. The caption sits above the plate band (0.204-0.28),
+    # so classify() has no line; and the narration fallback demands an
+    # otherwise empty screen, which the notebook behind the card is not —
+    # dimmed, its heading still came back at confidence 1.0 (cx=0.302
+    # cy=0.7545). That heading is also why this is not left to the
+    # narration reader with a wider band: on a page whose heading sat
+    # 0.005 lower it would have been spoken as the caption's first word.
+    #
+    # So only CENTERED rows are looked at. The notebook is everywhere
+    # behind the card, slot included, and its text is on the pages either
+    # side of the spine, not on it.
+    NOTE_CONTINUE = {"x": (0.86, 0.96), "y": (0.05, 0.10)}
+    # From the dialogue rows' ceiling up to the card's lower edge. A
+    # narration card shows the same Continue hint; its text is centered on
+    # the screen (cy=0.512), and one long enough to reach down here has a
+    # row above the caption's too — the band is 0.065 taller than the first
+    # row's slot against a narration pitch of 0.045 — so the topmost row
+    # falls outside NOTE_FIRST and the frame is refused.
+    NOTE_CAPTION = {"x": (0.21, 0.79), "y": (0.20, 0.39)}
+    NOTE_ROW = {"x": (0.48, 0.52), "y": (0.20, 0.39)}
+    NOTE_FIRST = {"x": (0.48, 0.52), "y": (0.295, 0.325)}
+    # Caption rows measure 0.0233, narration rows 0.045. Midpoint.
+    NOTE_MAX_H = 0.034
+    # The capture's caption fits one row, so a wrapped one is unmeasured:
+    # following rows are taken at the field tutorial's pitch (0.025-0.032)
+    # rather than left behind as the second half of a sentence.
+    NOTE_MAX_PITCH = 0.04
+    # A thought can be short ("What is this thing?"), so not _is_prose's
+    # 40 characters — but more than a label.
+    NOTE_MIN_CHARS = 12
+    NOTE_MIN_WORDS = 3
+
+    def _note_card(self, conf):
+        if not any(in_region(b, self.NOTE_CONTINUE)
+                   and self._is_hint(b["text"], ("continue",)) for b in conf):
+            return None
+        # a dialogue box draws Auto beside its hint; a card never does
+        if any(b["y"] < 0.10 and self._is_hint(b["text"], ("auto",))
+               for b in conf):
+            return None
+        band = [b for b in conf if in_region(b, self.NOTE_CAPTION)]
+        rows = [r for r in map(_bounds, self._reading_rows(band))
+                if in_region(r, self.NOTE_ROW)]
+        if (not rows or not in_region(rows[0], self.NOTE_FIRST)
+                or rows[0]["h"] > self.NOTE_MAX_H):
+            return None
+        centers = [b["y"] + b["h"] / 2 for b in rows]
+        if any(a - b > self.NOTE_MAX_PITCH
+               for a, b in zip(centers, centers[1:])):
+            return None
+        text = " ".join(b["text"].strip() for b in rows)
+        if (len(text) < self.NOTE_MIN_CHARS
+                or len(text.split()) < self.NOTE_MIN_WORDS
+                or sum(c.isdigit() for c in text)
+                > self.NARRATION_MAX_DIGIT_RATIO * len(text)):
+            return None
+        return [text]
+
     def classify_infoscreen(self, blocks):
-        """Read a trial guide or the caption under a field tutorial."""
+        """Read a trial guide, or the caption under a field tutorial or a
+        note card."""
         if "infoscreen" not in self.SCREENS:
             return None
         conf = self.confident(blocks)
         if self._tutorial_pager(conf) is None:
-            return self._field_tutorial(conf)
+            return self._field_tutorial(conf) or self._note_card(conf)
         pool = [b for b in blocks
                 if b["confidence"] >= self.READABLE_MIN_CONF
                 and b["text"].strip() not in self.IGNORE]

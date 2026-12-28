@@ -57,6 +57,18 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   dialogue rows and stays centered. Replay queued one reading in nine seconds,
   and RapidOCR returned the same complete passage on all nine sampled frames.
 
+- **Genshin note cards.** When a clue is pinned up over the notebook, the
+  narrator reads the line of the Traveler's thoughts beneath the card. The
+  recording of one had no reading in it. The line sits above every row the
+  dialogue reader looks at, and the narration reader wants an otherwise
+  empty screen. The notebook behind the card is dimmed, yet its heading
+  still came back from Apple Vision at full confidence. The reader now
+  takes only centered rows in the slot under the card, so the notebook is
+  never read with it. Narration cards show the same Continue prompt; their
+  text is taller and centered on the screen, and they stay with the
+  narration reader. All 11 sampled frames of the six-second recording
+  returned the same line, and replay queued one reading.
+
 - **Windows capture lab for developers.** The [synthetic test](tools/capture_lab/README.md)
   now launches its own target process. The first Windows run separated two
   tones, but that could not establish whether screen-reader speech leaked
