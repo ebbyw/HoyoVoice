@@ -9,6 +9,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Snezhnograd and Imagenae flow as single words.** In a Qwen Realtime
+  reading, “Snezh-noh-grahd” left gaps of about 450 and 310 ms inside the
+  name. “Imagin-nay” gave Kokoro two n sounds and a stressed ending.
+  Joined spellings smoothed both readings in comparisons with Kokoro,
+  Qwen and Qwen Realtime on Mac. Melusine, Melusines and Onikabuto also
+  lost the extra beats. Run `tools/pronounce_names.py --write --offline`
+  with the reader’s Python to update an existing installation.
+
 - **Genshin field and combat lines finish in order.** A new subtitle used
   to stop the current reading. The reader now queues confirmed calls and
   comms while OCR keeps watching. Apple Vision read The Shimmering One

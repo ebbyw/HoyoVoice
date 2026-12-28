@@ -443,15 +443,10 @@ TERMS = {
     # "father". "mam" is mˈæm. Lowercase like "shaman" — it is a common
     # noun, and a capitalised replacement mid-sentence reads as a name.
     "maam": "mam",
-    # ˈɪmɪʤnˌi / ˈɪmɪʤnˌiː on the two engines — "IM-ij-nee", the middle
-    # vowel dropped and the ending read as -ee. The word should be heard as
-    # "imagine" plus "-ay". The literal "imagine-ay" is NOT the respelling: a
-    # standalone "ay" chunk is /aɪ/ on both engines ("im-AJ-in-EYE"), the
-    # same trap as "eh" and "ey" in the header. "Imagin-nay" is ɪmˈæʤɪnnˈA
-    # on both — the doubled n is a held /n/, not a syllable. "Imadgi-nay"
-    # (ɪmˈæʤinˈA) avoids the doubling but shifts the third vowel to /i/,
-    # "im-AJ-ee-nay", and was rejected for it.
-    "Imagenae": "Imagin-nay",
+    # "Imagin-nay" doubled the n and put a second primary stress on
+    # -nay. Qwen split it after "imagine". Imaginay gives ɪmˈæʤɪnˌA
+    # with one n and keeps the final vowel of "day" on both phonemizers.
+    "Imagenae": "Imaginay",
     # unhyphenated on purpose: "aa-shah" phonemizes to ˈɑˌɑʃˌɑ, an extra
     # syllable, and "Ah-shah" splits the two engines (misaki ˌɑʃˈɑ, espeak
     # ˈɑːʃˈɑː). "Ahshaa" is ˈɑʃɑ on both.
@@ -686,8 +681,8 @@ TERMS = {
     # 212: kˈænʤu. "Kahn-joh" is kˈɑnʤˈO on both.
     "Kanjou": "Kahn-joh",
     # 215: ˌɑnɪkəbjˈuɾO — a /bju/ where the beetle has "boo", and the t
-    # flapped. "Oh-nee-kah-boo-toh" is ˈOnˈikˈɑbˈutˈO on both.
-    "Onikabuto": "Oh-nee-kah-boo-toh",
+    # flapped. Joining the five beats keeps /bu/ and /t/ on both.
+    "Onikabuto": "Ohneekahbootoh",
     # Sumeru:
     # 223: hˈænɪjjə. "Hah-nee-yah" is hˈɑnˈijˈɑ on both.
     "Haniyyah": "Hah-nee-yah",
@@ -855,16 +850,18 @@ TERMS = {
     # only the final r is missing, and "Ee-ther" voices the th.
     # Fontaine, Nod-Krai, and a Star Rail planet:
     # 306 and 206 — mˈɛlusˌIn(z), "MEL-oo-sine", where the Fontaine species
-    # ends on the vowel of "seen" and a z. "Mel-oo-zeen" is mˈɛlˈuzˈin on
-    # both; the plural needs its own entry, substitution being word-bounded.
-    "Melusine": "Mel-oo-zeen",
-    "Melusines": "Mel-oo-zeens",
+    # ends on the vowel of "seen" and a z. Joining the syllables
+    # keeps those sounds and stops Qwen spelling out "Mel-oo-zeen"
+    # a syllable at a time. Substitution is word-bounded.
+    "Melusine": "Meloozeen",
+    "Melusines": "Meloozeens",
     # 237: ɡˈɑɹdiənɪʤ — the French swallowed into "-ee-uh-nidge".
     # "Gar-din-nahj" is ɡˈɑɹdˈɪnnˈɑʤ on both.
     "Gardiennage": "Gar-din-nahj",
-    # 231: snˈɛʒnəɡɹˌæd — the zh is right (it is right in "Snezhnaya" too),
-    # the -grad is the flat a of "fat". "Snezh-noh-grahd" is snˈɛʒnˈOɡɹˈɑd.
-    "Snezhnograd": "Snezh-noh-grahd",
+    # "Snezh-noh-grahd" got three primary stresses from Kokoro and
+    # three separate words from Qwen Realtime. Sch- gives /ʃ/ where
+    # Shn- spells out S H. Keep -ahd for the open a of "father".
+    "Snezhnograd": "Schneznograhd",
     # 234: ʤɑɹɹˈɪlOvˌiˈI — a doubled rhotic, and the numeral read as the
     # LETTERS, "vee-eye". "Ja-rillo Six" is jˈɑɹˈɪlO sˈɪks on both.
     "Jarilo-VI": "Ja-rillo Six",
