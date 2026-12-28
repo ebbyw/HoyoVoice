@@ -125,7 +125,8 @@ def test_muted_reads():
         live.VOICES["always_voiced"] = ["Rin Tohsaka", "Ebby", "Trailblazer"]
         live.VOICES["characters"]["The Herta"] = {"voice": "af_nova", "speed": 1.1}
         assert live.pick_voice("The Herta") == ("af_nova", 1.1)
-        assert live.pick_voice("The Harbor Office") == ("bm_george", 1.0)
+        assert live.pick_voice(
+            "The harbor office closes at dusk") == ("bm_george", 1.0)
         assert live.pick_voice(None) == ("bm_george", 1.0)
         run_frames()
         muted = [e["speaker"] for e in live.events if e["action"] == "muted char"]
