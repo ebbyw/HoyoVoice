@@ -28,7 +28,7 @@ class PredictionTests(unittest.TestCase):
     def test_only_unique_whole_lines_including_cached_maps(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "lines.txt"
-            path.write_text(LINE + "\n" + ALT)
+            path.write_text(LINE + "\n" + ALT, encoding="utf-8")
             for tm in (TextMap.load(path), TextMap.load(path)):
                 self.assertIsNone(tm.unique_completion(OPENING))
                 self.assertEqual(tm.unique_completion(LINE[:-2]), LINE)
