@@ -76,6 +76,13 @@ class Profile:
     READER_LABEL = "quick read"
 
     MIN_CONF = 0.8
+    # Confidence floor for a dialogue continuation row directly underneath
+    # already-confident dialogue row(s) inside a nameplated box. Short
+    # trailing wrap-over words (e.g. a lone 3-4 letter row) can dip below
+    # MIN_CONF on either OCR engine; requiring a confirmed plate, confident
+    # row(s) above, dialogue row pitch, and letters keeps stray HUD noise out.
+    # None = disabled (every row must clear MIN_CONF).
+    CONTINUATION_MIN_CONF = 0.50
     # Confidence floor for the nameplate slot alone. That slot is heavily
     # constrained by geometry (short, inside a narrow band, above the line),
     # so it can carry weaker text evidence than a line that will be spoken
@@ -325,6 +332,28 @@ class Profile:
                   # in it (shot #211, 2026-08-12)
                   and any(c.isalpha() for c in b["text"])):
                 state["choices"].append(b)
+
+        # Rescue a lower-confidence continuation row sitting directly one
+        # row-pitch below already-confident dialogue row(s) under a confirmed
+        # plate. Runs before ghost filtering and sorting; live.py's CONF_SHAKY
+        # rule still makes the resulting line earn an extra stable sighting.
+        if (plate is not None and state["dialogue"]
+                and self.CONTINUATION_MIN_CONF is not None):
+            lowest_cy = min(b["y"] + b["h"] / 2 for b in state["dialogue"])
+            for b in blocks:
+                if (b is plate or b in state["dialogue"]
+                        or not (self.CONTINUATION_MIN_CONF
+                                <= b["confidence"] < self.MIN_CONF)
+                        or b["text"].strip() in self.IGNORE
+                        or self._row(b) in subtitle
+                        or not any(c.isalpha() for c in b["text"])):
+                    continue
+                cy = b["y"] + b["h"] / 2
+                if (dlg_bot <= cy <= dlg_top
+                        and self.is_dialogue_seed(b)
+                        and 0.5 * self.LINE_H <= lowest_cy - cy
+                        <= 1.6 * self.LINE_H):
+                    state["dialogue"].append(b)
 
         # Drop ghost duplicates: the text fade-in makes Vision sometimes
         # return BOTH a stale partial and the full line as overlapping boxes.

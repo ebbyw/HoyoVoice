@@ -158,6 +158,17 @@ DEFAULT_DET_LIMIT_SIDE_LEN = 1280
 # below Genshin's PLATE_MIN_CONF (0.3) so stylized nameplates still reach the
 # profile while pure garbage is dropped.
 DECOUPLED_MIN_SCORE = 0.25
+# Tight short-crop retry: a short all-lowercase row with no ascenders or
+# descenders (e.g. "vow—") is cropped tightly by DBNet so glyphs fill nearly
+# the whole crop height, making lowercase letters look uppercase-sized to
+# rec_en.onnx and splitting probability between V/v and W/w below MIN_CONF.
+# Retrying ONLY narrow, low-confidence word crops with synthetic vertical
+# padding (the crop's own border median, so adjacent rows are never sliced)
+# restores x-height context with zero impact on confident crops.
+SHORT_CROP_RETRY_CONF = 0.80
+SHORT_CROP_MAX_ASPECT = 6.0
+SHORT_CROP_PAD_FRAC = 0.17
+SHORT_CROP_RETRY_GAIN = 0.05
 
 
 def _flatten_gray(g):
@@ -234,6 +245,17 @@ def _crop_for_rec(raw_bgr, box_pts, np):
         scaled = (crop.astype(np.float32) - lo) * (255.0 / (hi - lo))
         return np.clip(scaled, 0, 255).astype(np.uint8)
     return crop
+
+
+def _pad_vertical_median(crop, np):
+    """Pad top and bottom of a tight text crop with the median color of its
+    own top and bottom border rows, restoring x-height context without
+    slicing into adjacent lines."""
+    pad_y = max(2, int(round(crop.shape[0] * SHORT_CROP_PAD_FRAC)))
+    med = np.median(np.vstack([crop[0, :], crop[-1, :]]), axis=0).astype(
+        crop.dtype)
+    band = np.broadcast_to(med, (pad_y, crop.shape[1], crop.shape[2]))
+    return np.ascontiguousarray(np.vstack([band, crop, band]))
 
 
 def _complete_image(data):
@@ -505,9 +527,28 @@ class RapidEngine:
             if not crops:
                 return []
             rec_out = self.ocr.text_rec(crops)
-            rec_res = rec_out[0] if isinstance(rec_out, tuple) else rec_out
+            rec_res = list((rec_out[0] if isinstance(rec_out, tuple)
+                            else rec_out) or [])
+            retry_idx, retry_crops = [], []
+            for i, (crop, item) in enumerate(zip(crops, rec_res)):
+                text, score = item[0], float(item[1])
+                h, w = crop.shape[:2]
+                if (text and DECOUPLED_MIN_SCORE <= score < SHORT_CROP_RETRY_CONF
+                        and h >= 8 and w <= h * SHORT_CROP_MAX_ASPECT
+                        and sum(c.isalpha() for c in text) >= 2):
+                    retry_idx.append(i)
+                    retry_crops.append(_pad_vertical_median(crop, np))
+            if retry_crops:
+                retry_out = self.ocr.text_rec(retry_crops)
+                retry_res = (retry_out[0] if isinstance(retry_out, tuple)
+                             else retry_out) or []
+                for idx, new_item in zip(retry_idx, retry_res):
+                    old_score = float(rec_res[idx][1])
+                    new_text, new_score = new_item[0], float(new_item[1])
+                    if new_text and new_score > old_score + SHORT_CROP_RETRY_GAIN:
+                        rec_res[idx] = new_item
             out = []
-            for b, item in zip(kept_boxes, rec_res or []):
+            for b, item in zip(kept_boxes, rec_res):
                 text, score = item[0], float(item[1])
                 if text and score >= DECOUPLED_MIN_SCORE:
                     out.append((b, text, score))

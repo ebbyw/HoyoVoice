@@ -359,6 +359,58 @@ def test_crop_for_rec_stretches_low_contrast_only():
     assert int(c_lo.min()) == 0 and int(c_lo.max()) == 255
 
 
+def test_pad_vertical_median_preserves_width_and_uses_border_color():
+    crop = np.full((30, 90, 3), (40, 80, 120), dtype=np.uint8)
+    crop[6:24, 10:80] = 255
+    padded = ocrd_win._pad_vertical_median(crop, np)
+    assert padded.flags["C_CONTIGUOUS"]
+    assert padded.shape == (30 + 2 * 5, 90, 3)
+    assert np.array_equal(padded[0, 0], np.array([40, 80, 120], dtype=np.uint8))
+    assert np.array_equal(padded[-1, 0], np.array([40, 80, 120], dtype=np.uint8))
+    assert np.array_equal(padded[5:35], crop)
+
+
+def test_decoupled_retries_narrow_low_conf_word_crops_only():
+    rec_calls = []
+
+    class _StubOcr:
+        def text_det(self, img):
+            # 0: narrow low-conf word (should retry & improve)
+            # 1: narrow low-conf single glyph (skip retry: <2 letters)
+            # 2: wide low-conf line (skip retry: aspect > 6)
+            # 3: narrow high-conf word (skip retry: conf >= 0.80)
+            return np.array([
+                [[100, 50], [185, 50], [185, 74], [100, 74]],
+                [[100, 90], [125, 90], [125, 114], [100, 114]],
+                [[100, 130], [400, 130], [400, 154], [100, 154]],
+                [[100, 170], [185, 170], [185, 194], [100, 194]],
+            ], dtype=np.float32), 0.01
+
+        def text_rec(self, crops):
+            rec_calls.append([c.shape for c in crops])
+            if len(rec_calls) == 1:
+                return [("VoW-", 0.62), ("×", 0.65),
+                        ("a long shaky line", 0.70), ("Auto", 0.99)], 0.01
+            return [("vow—", 0.90)], 0.01
+
+    e = ocrd_win.RapidEngine.__new__(ocrd_win.RapidEngine)
+    e.Image, e.np = Image, np
+    e.gray_ok, e.gray_trials, e._cls_kw = True, 3, {"use_cls": False}
+    e.mode, e.empty_run, e._decoupled = "cpu", 0, True
+    e.ocr = _StubOcr()
+    with tempfile.TemporaryDirectory() as tmp:
+        img = Image.new("RGB", (640, 360), (30, 30, 30))
+        p = Path(tmp) / "f.png"
+        img.save(p)
+        blocks = e.recognize(p)
+    assert len(rec_calls) == 2
+    assert len(rec_calls[1]) == 1
+    assert rec_calls[1][0][0] > rec_calls[0][0][0]
+    by_text = {b["text"]: b["confidence"] for b in blocks}
+    assert by_text["vow—"] == 0.90 and "VoW-" not in by_text
+    assert by_text["×"] == 0.65 and by_text["Auto"] == 0.99
+
+
 def test_slow_rapid_is_better_than_no_engine():
     rapid = Mock(mode="cpu")
     with patch.dict(ocrd_win.os.environ, HOYOVOICE_OCR_ENGINE="auto"), \
