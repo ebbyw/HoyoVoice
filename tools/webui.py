@@ -154,8 +154,8 @@ a.btn:hover{border-color:#7ec97e}
 #enginePanel a{color:#afceff}
 #sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
 #sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
-#combineSentences,#qwenRealtime{width:17px;height:17px;accent-color:#afceff;margin:0}
-#sentenceHelp,#realtimeHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
+#combineSentences,#qwenRealtime,#qwenPredict{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp,#realtimeHelp,#predictHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -207,6 +207,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
         <label><input type="checkbox" id="qwenRealtime" aria-describedby="realtimeHelp"
           onchange="updateEngine('/api/qwen-realtime',{enabled:this.checked})">Qwen Realtime</label>
         <p id="realtimeHelp"></p>
+        <div id="predictRow" hidden>
+          <label><input type="checkbox" id="qwenPredict" aria-describedby="predictHelp"
+            onchange="updateEngine('/api/qwen-predict',{enabled:this.checked})">Predict dialogue</label>
+          <p id="predictHelp"></p>
+        </div>
         <label><input type="checkbox" id="combineSentences" aria-describedby="sentenceHelp"
           onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
         <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
@@ -361,6 +366,20 @@ function showEngine(s){
   rt.disabled=switching||!s.can_switch_engine||!isQwen||(!rt.checked&&!!s.realtime_hint);
   document.getElementById('realtimeHelp').textContent=(!rt.checked&&s.realtime_hint)||
     'Streams audio as it is generated. Reads wrapped rows and sentences together. Switching reloads Qwen.';
+  const prediction=s.prediction||{};
+  const predict=document.getElementById('qwenPredict');
+  document.getElementById('predictRow').hidden=!rt.checked;
+  predict.checked=!!prediction.enabled;
+  predict.disabled=switching||!s.can_switch_engine||!rt.checked;
+  document.getElementById('predictHelp').textContent=prediction.enabled?
+    'Prepares a unique TextMap match silently and verifies the complete line before playback. '+
+    prediction.map+' · '+prediction.prepared+' prepared · '+prediction.used+' played · '+
+    prediction.discarded+' discarded':
+    'Off for this session. Enable to prepare live dialogue using a local TextMap.';
+  if(prediction.last_ms!=null){
+    document.getElementById('predictHelp').textContent+=' · Last line ('+prediction.last_mode+
+      ') '+prediction.last_ms+' ms from full text to playback';
+  }
   combine.checked=rt.checked||!!s.combine_sentences;
   combine.disabled=rt.checked||switching||!s.can_switch_engine||!isQwen;
   document.getElementById('sentenceHelp').hidden=rt.checked;
@@ -373,7 +392,7 @@ async function updateEngine(url,body){
   const err=document.getElementById('engineError');
   err.hidden=true;
   document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
-  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=true;
+  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=true;
   try{
     const res=await post(url,body);
     if(!res.ok) throw new Error((await res.json()).error);
@@ -647,7 +666,7 @@ async function tick(){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
     document.getElementById('engineInfo').textContent='Waiting for the reader…';
-    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=true;
+    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }
   nextPoll=setTimeout(tick,1000);
@@ -1008,6 +1027,15 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="No live reader is available."), 409
         return reader_command("qwen_realtime", data["enabled"])
 
+    @app.post("/api/qwen-predict")
+    def qwen_predict():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to predict dialogue."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_predict", data["enabled"])
+
     @app.post("/api/qwen-combine")
     def qwen_combine():
         data = request.get_json(silent=True)
@@ -1062,6 +1090,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "voices": catalog(),
             "dialogue_engine": engine,
             "combine_sentences": getattr(speech, "combine_sentences", False),
+            "prediction": speech.prediction.status() if getattr(speech, "prediction", None) else {},
             "qwen_realtime": bool(qwen and not qwen.failed and getattr(qwen, "realtime", False)),
             "realtime_hint": realtime_hint() if qwen and not qwen.failed else "",
             "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",

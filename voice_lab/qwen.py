@@ -41,14 +41,23 @@ def realtime_hint():
 
 
 def start_with_qwen():
-    """Normal Windows starts use the installed worker in this checkout."""
+    """Prefer the installed dialogue worker, never downloading at launch."""
     if os.environ.get("HOYOVOICE_BACKEND") == "replay":
         return False
     override = os.environ.get("HOYOVOICE_DIALOGUE", "").strip().lower()
     if sys.platform == "win32":
         # setx from another checkout is insufficient without local weights.
         return override in ("", "qwen") and not setup_hint()
-    return override == "qwen"
+    return override == "qwen" or (
+        sys.platform == "darwin" and not override
+        and (HOME / "qwen.files").is_file() and not setup_hint())
+
+
+def start_realtime():
+    """Select streaming only after this checkout's one-time setup."""
+    if sys.platform == "darwin":
+        return (HOME / "qwen.files").is_file() and not realtime_hint()
+    return sys.platform == "win32" and not realtime_hint()
 
 
 def failure_hint(exc):

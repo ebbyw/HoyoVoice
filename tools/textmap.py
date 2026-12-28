@@ -94,12 +94,13 @@ import re
 import tempfile
 import zlib
 from array import array
+from bisect import bisect_left
 from collections import Counter
 from pathlib import Path
 
 # Bump whenever the index layout or entry normalization changes so stale
 # on-disk caches rebuild automatically.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 # A misread can lose or gain this share of a line's length before it stops
 # being a candidate. Two dialogue rows fused into one lose about a third.
@@ -347,6 +348,7 @@ class TextMap:
         # to be indexed as the whole line — that is the form a settled read
         # will be looking for. Same group as its parent, so the margin gate
         # reads the two as one entry rather than as rivals.
+        whole = len(lines)
         lines += [(h, g) for v, g in lines if (h := stream_head(v))]
         self.entries = []          # (key, original, group)
         # trigram → positions, kept PER LENGTH BUCKET. One flat index makes
@@ -357,7 +359,8 @@ class TextMap:
         # applied anyway) and cuts it to a few ms.
         self.buckets = {}          # bucket → {trigram: [positions]}
         seen = set()
-        for line, group in lines:
+        count = 0
+        for i, (line, group) in enumerate(lines):
             line = (line or "").strip()
             k = key(line)
             if not MIN_CHARS <= len(k) <= MAX_CHARS or k in seen:
@@ -365,6 +368,8 @@ class TextMap:
             seen.add(k)
             pos = len(self.entries)
             self.entries.append((k, line, group))
+            if i < whole:
+                count += 1
             idx = self.buckets.setdefault(len(k) // BUCKET, {})
             for t in trigrams(k):
                 # machine ints, appended straight in: a Python list of the
@@ -372,6 +377,26 @@ class TextMap:
                 # on top of the numbers, and this index is the whole memory
                 # cost of loading one.
                 idx.setdefault(t, array("i")).append(pos)
+
+        self._index_whole_lines(count)
+
+    def _index_whole_lines(self, count):
+        # No artificial first sentences in the prediction index. Keep just
+        # one integer per full line, even for a half-million-entry dump.
+        self._prefixes = array("I", sorted(range(count), key=lambda i: self.entries[i][0]))
+
+    def unique_completion(self, text):
+        """An unambiguous literal opening can prepare audio, never authorize it."""
+        k = key(text)
+        if len(k) < 18 or k.count(" ") < 3:
+            return None
+        order = self._prefixes
+        i = bisect_left(order, k, key=lambda pos: self.entries[pos][0])
+        if i == len(order) or not self.entries[order[i]][0].startswith(k):
+            return None
+        if i + 1 < len(order) and self.entries[order[i + 1]][0].startswith(k):
+            return None
+        return self.entries[order[i]][1]
 
     def __len__(self):
         return len(self.entries)
@@ -401,6 +426,7 @@ class TextMap:
             with cache_path.open(encoding="utf-8") as fh:
                 if json.loads(fh.readline(65536)) != meta:
                     return None
+                count = json.loads(fh.readline(32))
                 entries, buckets = [], {}
                 for line in fh:
                     if line == "\n":
@@ -429,7 +455,10 @@ class TextMap:
         tm = cls.__new__(cls)
         tm.min_score = meta["min_score"]
         tm.min_margin = meta["min_margin"]
+        if type(count) is not int or not 0 <= count <= len(entries):
+            return None
         tm.entries = entries
+        tm._index_whole_lines(count)
         tm.buckets = buckets
         return tm
 
@@ -442,6 +471,7 @@ class TextMap:
                     prefix=cache_path.name + ".", suffix=".tmp", delete=False) as fh:
                 tmp = Path(fh.name)
                 fh.write(json.dumps(meta) + "\n")
+                fh.write(str(len(tm._prefixes)) + "\n")
                 for entry in tm.entries:
                     fh.write(json.dumps(entry) + "\n")
                 fh.write("\n")

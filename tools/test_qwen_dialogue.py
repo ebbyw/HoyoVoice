@@ -15,7 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def main():
     with tempfile.TemporaryDirectory() as folder, patch.dict(
             os.environ, HOYOVOICE_STATE_DIR=folder, HOYOVOICE_DIALOGUE="qwen"), \
-            patch("voice_lab.qwen.setup_hint", return_value=""):
+            patch("voice_lab.qwen.setup_hint", return_value=""), \
+            patch("voice_lab.qwen.start_realtime", return_value=False):
         import live
         from voice_lab.benchmark import scene
         from voice_lab.direction import CUES
