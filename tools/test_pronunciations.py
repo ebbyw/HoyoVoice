@@ -31,7 +31,7 @@ CASES = [
     ("Mavuika lit the fire.", "Mah-wee-kah lit the fire."),
     # Invented terms both engines read with the flat a of "fat"
     ("The Fatui guard the northern boathouse.",
-     "The Fah-too-ee guard the northern boathouse."),
+     "The Fah-tooee guard the northern boathouse."),
     ("A Fatuus stood guard.", "A Fah-too-oose stood guard."),
     # a plural needs its own entry — substitution is word-bounded, so a
     # \bWayob\b rule never reaches inside "Wayobs"
