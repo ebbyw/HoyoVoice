@@ -405,38 +405,54 @@ def main():
                 assert speech.qwen.cached.call_count == 3 and not engine.calls
                 assert live.events[-1]["actor"] == "Serena"
 
-        # Full-screen narration is the scene's narrator. It takes the Qwen
-        # voice of the narrator's saved voice, in the read, the log and
-        # Repeat. A narrator kept on Kokoro still reads it on Kokoro.
+        # Full-screen narration, lore cards and loading tips are the scene's
+        # narrator. Each takes the Qwen voice of the narrator's saved voice,
+        # in the read, the log and Repeat. A narrator kept on Kokoro still
+        # reads them on Kokoro.
         from test_hsr_choice_speaker import PROMPT, block
         told = "The harbor fell silent as the last ferry left the pier."
-        card = [block(told, .30, .50, w=.40, h=.03), PROMPT[-1]]
-        for pinned in (False, True):
-            speech = make_reader(engine)
-            speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
-            engine.calls.clear()
-            with conversation([(card, True, None)] * 5), \
-                    patch.object(live, "Speech", return_value=speech), \
-                    patch.object(speech, "warm_qwen"), \
-                    patch.object(live, "is_voiced", return_value=False), \
-                    patch.dict(live.VOICES["settings"],
-                               qwen_voices={"bm_george": "kokoro"} if pinned else {}):
-                run_frames()
-                assert [e["action"] for e in live.events] == ["narration"], live.events
-                assert len(speech.player.clips) == 1
-                if pinned:
-                    assert not speech.qwen.cached.called
-                    assert [c[:2] for c in engine.calls] == [(told, "bm_george")]
-                    assert live.events[-1]["actor"] is None
-                    continue
-                actor = live.qwen_cast("bm_george")[0]
-                assert actor and not engine.calls
-                assert speech.qwen.cached.call_args.args[:2] == (told, actor)
-                assert live.events[-1]["actor"] == live.qwen_actor(speech, "bm_george")
-                speech.qwen.closed = False  # main() closed the worker on exit
-                live.repeat_story(speech)
-                assert speech.qwen.cached.call_count == 2 and not engine.calls
-                assert live.events[-1]["actor"] == live.qwen_actor(speech, "bm_george")
+        beast = "A gigantic beast that surfaced on the day the last ferry left."
+        lamps = "Sailors say the lamps along the pier never go out in a storm."
+        cards = {
+            "narration": ([block(told, .30, .50, w=.40, h=.03), PROMPT[-1]], told),
+            "lore card": ([block("The Harbor Colossus", .40, .60, w=.20, h=.035),
+                           block(beast, .25, .50, w=.50, h=.03)],
+                          "The Harbor Colossus. " + beast),
+            "loading screen": ([block("OSPROD_D0000000_A0000000_L0000000 UID:000000000",
+                                      .02, .015, w=.30, h=.02),
+                                block("The Harbor Lights", .42, .25, w=.16, h=.03),
+                                block(lamps, .28, .18, w=.44, h=.03)],
+                               "The Harbor Lights " + lamps),
+        }
+        for kind, (card, told) in cards.items():
+            for pinned in (False, True):
+                speech = make_reader(engine)
+                speech.combine_sentences = True  # one take, so the count is exact
+                speech.qwen.cached = Mock(return_value=np.full(26000, .1, dtype="float32"))
+                engine.calls.clear()
+                with conversation([(card, True, None)] * 5), \
+                        patch.object(live, "Speech", return_value=speech), \
+                        patch.object(speech, "warm_qwen"), \
+                        patch.object(live, "is_voiced", return_value=False), \
+                        patch.dict(live.VOICES["settings"],
+                                   qwen_voices={"bm_george": "kokoro"} if pinned else {}):
+                    run_frames()
+                    assert [e["action"] for e in live.events] == [kind], (kind, live.events)
+                    assert len(speech.player.clips) == 1
+                    if pinned:
+                        assert not speech.qwen.cached.called
+                        assert engine.calls and all(c[1] == "bm_george" for c in engine.calls)
+                        assert live.events[-1]["actor"] is None
+                        continue
+                    actor = live.qwen_cast("bm_george")[0]
+                    assert actor and not engine.calls, kind
+                    assert [c.args[:2] for c in speech.qwen.cached.call_args_list] == [
+                        (told, actor)], kind
+                    assert live.events[-1]["actor"] == live.qwen_actor(speech, "bm_george")
+                    speech.qwen.closed = False  # main() closed the worker on exit
+                    live.repeat_story(speech)
+                    assert speech.qwen.cached.call_count == 2 and not engine.calls
+                    assert live.events[-1]["actor"] == live.qwen_actor(speech, "bm_george")
 
         # Three or more options are a menu. Its first word must not wait
         # for a whole list to render, so it stays on Kokoro.
