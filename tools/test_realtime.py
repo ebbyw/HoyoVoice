@@ -415,6 +415,50 @@ class RealtimeTests(unittest.TestCase):
                 self.assertEqual(render.actor, "Serena")
                 np.testing.assert_array_equal(clips[0], BLOCK)
 
+    def test_clip_fallback_keeps_block_edges_and_skips_sentence_gap(self):
+        speech = reader()
+        render = live.DialogueRender()
+        block = BLOCK.copy()
+        block[:2000] = 0
+        block[-3000:] = 0
+        render.publish_pcm(block, "Serena")
+        render.finish()
+        with (patch("realtime_output.RealtimeOutput", side_effect=OSError("unavailable")),
+              patch.object(speech.sf, "write"), patch.object(live.time, "monotonic") as clock):
+            clock.return_value = 1.
+            speech.play(block, stream=render)
+            speech.player.playing = False
+            clock.return_value += len(block) / 24000
+            speech.advance_dialogue()
+        self.assertEqual(len(speech.player.clips), 2)
+        for clip in speech.player.clips:
+            np.testing.assert_array_equal(clip, block)
+
+    def test_disconnected_output_does_not_break_stop(self):
+        speech = reader()
+        device = Mock()
+        output = device.OutputStream.return_value
+        output.abort.side_effect = output.close.side_effect = OSError("unplugged")
+        with patch.dict(sys.modules, sounddevice=device):
+            speech._pcm = RealtimeOutput(speech.player, BLOCK, False)
+        speech._stream = live.DialogueRender()
+        speech.stop()
+        output.close.assert_called_once()
+        self.assertIsNone(speech._pcm)
+        self.assertFalse(speech.playing)
+
+    def test_failed_manual_render_is_not_spoken(self):
+        speech = reader()
+        with conversation([]), patch.object(speech, "synth", side_effect=ValueError("empty")):
+            story = live.remember_story("Mira", LINE, dialogue=True)
+            with self.assertRaisesRegex(RuntimeError, "Could not repeat"):
+                live.repeat_story(speech)
+            self.assertFalse(story.repeated)
+            live.commands.put(("say", LINE, "af_heart"))
+            live.handle_commands(speech, [])
+            self.assertFalse(live.events)
+            self.assertFalse(speech.player.clips)
+
     def test_device_callback_has_no_join_gap(self):
         player = Mock()
         player._output_index.return_value = 7

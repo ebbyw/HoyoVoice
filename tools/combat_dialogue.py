@@ -5,8 +5,6 @@ import time
 
 from dialogue_prediction import literal
 
-# Keep the hint strip, speaker plate, wrapped rows, HP bar and UID in view.
-BOTTOM = {"x": (0., 1.), "y": (0., .32)}
 REFRESH_AFTER = 3
 
 

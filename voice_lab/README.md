@@ -1,6 +1,6 @@
 # HoyoVoice Lab
 
-Compare English dialogue on an Apple Silicon Mac. This optional studio has its own Python environment and works without a capture card, a running game or a paid API. The live reader and its cast stay unchanged.
+Compare English dialogue on an Apple Silicon Mac. This optional studio has its own Python environment and works without a capture card, a running game or a paid API. The lab keeps its own cast. Once setup installs Qwen, the live reader defaults to Qwen Realtime on its next launch. Use `HOYOVOICE_DIALOGUE=kokoro` to keep Kokoro at startup.
 
 ## Start
 

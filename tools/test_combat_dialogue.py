@@ -13,7 +13,7 @@ from test_dashboard_privacy import client_for
 from test_webui_log import make_shared
 from test_genshin_chrome import CHROME, GENSHIN, block
 from test_genshin_comms import COMMS_FRAME, BOARD_FRAME
-from combat_dialogue import BOTTOM, CombatDialogue
+from combat_dialogue import CombatDialogue
 from textmap import TextMap
 import live
 
@@ -159,7 +159,7 @@ class CombatTests(unittest.TestCase):
             blocks, fresh, _ = live.read_frame(ocr, combat)
             self.assertTrue(fresh)
             self.assertEqual(blocks[1]["text"], "Run! Watch out!")
-            self.assertEqual(ocr.recognize.call_args.args[1], BOTTOM)
+            self.assertEqual(ocr.recognize.call_args.args[1], GENSHIN.COMBAT_ROI)
 
     def test_windows_neutral_confidence_allows_two_matching_reads(self):
         blocks = [dict(b, confidence=.90) for b in frame("Watch your back!")]
@@ -220,7 +220,7 @@ class CombatTests(unittest.TestCase):
             for _ in range(5):
                 live.read_frame(ocr, combat)
             self.assertEqual([c.args[1] for c in ocr.recognize.call_args_list],
-                             [None, BOTTOM, BOTTOM, BOTTOM, None])
+                             [None, GENSHIN.COMBAT_ROI, GENSHIN.COMBAT_ROI, GENSHIN.COMBAT_ROI, None])
             self.assertIsNone(live.read_frame(ocr, combat)[0])
             self.assertFalse(combat.scanning)
             self.assertEqual(live.read_frame(ocr, combat)[0], CHROME)

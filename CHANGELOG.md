@@ -9,6 +9,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Voice Lab and live Qwen speech.** Compare three performances on an
+  Apple Silicon Mac, or choose Qwen for live reading on Mac and Windows RTX.
+  A predicted line needs a fresh OCR check before playback. The pixel gate
+  watches the old text boxes and could miss a new row outside them.
+  If the streaming device fails to open, clip playback keeps the edges of
+  each audio block and skips the 80 ms pause meant for separate sentences.
+  A simulated disconnect also checks that Stop releases the device even
+  when the driver rejects the abort. A failed Realtime repeat now reports
+  the failure and leaves the spoken history alone.
+
 - **Genshin inventory names and descriptions.** Two optional switches in
   Accessibility let the narrator read the selected card on the Quest and
   Gadget tabs. In the Quest recording, several items passed in a quarter
