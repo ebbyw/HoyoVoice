@@ -18,6 +18,8 @@ To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `
 
 For fast Genshin subtitles, try [Genshin combat mode](voice_lab/Windows.md#try-genshin-combat-mode) under **Qwen Realtime**. It detects the HP bar and prioritizes bottom-screen text automatically. The switch starts off each session.
 
+The separate [Adaptive OCR](voice_lab/Windows.md#try-adaptive-ocr) switch scans in the background and targets up to 12 scans per second during dialogue. It starts off each session and uses the existing OCR engine.
+
 ### Optional voice comparison on Apple Silicon
 
 [Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.

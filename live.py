@@ -38,6 +38,7 @@ STATE = Path(os.environ.get("HOYOVOICE_STATE_DIR", str(ROOT)))
 sys.path.insert(0, str(ROOT / "tools"))
 from profiles import (ProfileSelector, narration_self_certain,  # noqa: E402
                       split_camel)
+from adaptive_ocr import AdaptiveOCR, BURST_FPS, NORMAL_FPS  # noqa: E402
 from change_gate import ChangeGate, MAX_SKIP_RUN  # noqa: E402
 from combat_dialogue import REFRESH_AFTER, CombatDialogue  # noqa: E402
 from dialogue_prediction import Prediction, Take  # noqa: E402
@@ -153,7 +154,7 @@ def _game_switched(p):
 game = ProfileSelector(VOICES.get("settings", {}).get("game", "auto"),
                        on_switch=_game_switched)
 
-SAMPLE_FPS = 6
+SAMPLE_FPS = NORMAL_FPS
 STABLE_READS = 2
 # OCR confidence thresholds for stabilization (classify() reports the
 # weakest block that made the line; an engine without confidences reports
@@ -515,6 +516,7 @@ stats = {"spoken": 0, "skipped_voiced": 0, "yielded": 0, "always_voiced": 0,
 # nothing inside the crop will ever disagree. Packs are cached per game; a
 # game without anchor data gets an empty pack and zero behavior change.
 anchor_packs = {}
+anchor_lock = threading.Lock()
 anchor_state = {"enabled": True, "roi": True, "matched": (),
                 "crop_run": 0, "crops": 0}
 # Count every frame without a full read. Counting only fresh crops
@@ -571,12 +573,12 @@ def match_anchors(profile_name, gray=None):
     return pack.roi_for(matched)
 
 
-def frame_is_dark():
+def frame_is_dark(jpeg=None):
     """True black narration screens sometimes show only a ▼ glyph and no
     Continue text — accept them by checking the frame is nearly all black."""
     try:
         from PIL import Image
-        img = Image.open(FRAME)
+        img = Image.open(io.BytesIO(jpeg) if jpeg else FRAME)
         # JPEG draft decode: the mean of a 1/8-scale DCT decode is the
         # mean of the full decode to within a count or two, and this runs
         # repeatedly on exactly the black narration screens it exists for
@@ -641,7 +643,8 @@ def save_shot(eid):
     global shot_ids
     try:
         from PIL import Image
-        img = Image.open(FRAME)
+        jpeg = latest_ocr.get("jpeg")
+        img = Image.open(io.BytesIO(jpeg) if jpeg else FRAME)
         # draft with the ASPECT-CORRECT target: (854, 854) would be a
         # silent no-op (1080//2 < 854 vetoes the scale), (854, 480) picks
         # the 1/2 DCT decode. Measured 21 → 9 ms for the same-size output;
@@ -769,7 +772,8 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
 def metrics():
     up = int(time.time() - stats["started"])
     synth = stats["synth_ms"]
-    ocr = stats["ocr_ms"]
+    ocr = list(stats["ocr_ms"])
+    anchor_samples = list(stats["anchor_ms"])
     mins = max(up / 60, 1e-6)
     now = time.monotonic()
     recent = [p for t, p in list(vad_history) if t >= now - 3.0]
@@ -790,9 +794,8 @@ def metrics():
         "synth_saved": stats["synth_saved"],
         "ocr_avg_ms": int(sum(ocr) / len(ocr)) if ocr else 0,
         "ocr_skipped": gate.skips,
-        "anchor_avg_ms": (int(sum(stats["anchor_ms"])
-                              / len(stats["anchor_ms"]))
-                          if stats["anchor_ms"] else 0),
+        "anchor_avg_ms": (int(sum(anchor_samples) / len(anchor_samples))
+                          if anchor_samples else 0),
         "roi_crops": anchor_state["crops"],
         "lost_frames": lost_frames["n"],
         "fused_reads": stats["fused_reads"],
@@ -2661,6 +2664,7 @@ class Speech:
         self.qwen = Qwen(realtime=start_realtime()) if start_with_qwen() else None
         self.prediction = Prediction()
         self.combat = CombatDialogue()
+        self.adaptive = AdaptiveOCR()
         self.combine_sentences = False
         if self.qwen:
             print("Qwen3-TTS enabled for dialogue and Test TTS", flush=True)
@@ -3679,7 +3683,34 @@ def set_observing(speech, on):
     print(f"[observation {'resumed' if on else 'paused'}]", flush=True)
 
 
+def set_scan_mode(scan, enabled):
+    """Only switch ffmpeg's JPEG output rate between takes, never per line."""
+    if os.environ.get("HOYOVOICE_BACKEND") == "replay" or scan.video is None:
+        raise RuntimeError("Adaptive OCR needs a live capture.")
+    if enabled == scan.enabled and not scan.error:
+        return
+    if recording["on"] or recording["finalizing"] or video_swapping():
+        raise RuntimeError("Finish recording or switching capture before changing OCR.")
+    scan.stop()
+    with video_lock:
+        video = scan.video
+        old = video.fps
+        video.fps = BURST_FPS if enabled else SAMPLE_FPS
+        if video.fps != old:
+            try:
+                video.restart()
+            except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                video.fps = old
+                video.restart()
+                raise RuntimeError("Could not change capture speed.") from exc
+    scan.enabled, scan.error = enabled, False
+    print(f"[ocr] Adaptive OCR {enabled}, capture {video.fps} fps", flush=True)
+
+
 def reader_command(speech, cmd):
+    if cmd[0] == "adaptive_ocr":
+        set_scan_mode(speech.adaptive, cmd[1])
+        return {"ok": True}
     if cmd[0] == "qwen_combat":
         if (os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen
                 or speech.qwen.failed or not speech.qwen.realtime):
@@ -3754,7 +3785,7 @@ def handle_commands(speech, recent_lines):
             speech.prediction.reset()
         if hasattr(speech, "combat"):
             speech.combat.reset()
-        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine",
+        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "adaptive_ocr",
                       "qwen_combine", "qwen_realtime", "qwen_predict", "qwen_combat"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
@@ -4141,6 +4172,9 @@ def main():
     combat = getattr(speech, "combat", None)
     if not isinstance(combat, CombatDialogue):
         combat = None
+    scan = getattr(speech, "adaptive", None)
+    if not isinstance(scan, AdaptiveOCR):
+        scan = AdaptiveOCR()
     active_game = game.profile.name
     print("model ready", flush=True)
 
@@ -4186,11 +4220,19 @@ def main():
     register_custom_voices(speech)
     speech.warm_qwen()
 
+    def live_metrics():
+        data = metrics()
+        data["ocr_skipped"] += scan.skips
+        data["roi_crops"] += scan.crops
+        if scan.enabled or scan.error:
+            data.update({"adaptive_" + k: v for k, v in scan.status().items()})
+        return data
+
     port = start_webui({"events": events, "voices": VOICES,
                         "speech": speech,
                         "voice_import": voice_import, "preview_voice": speech.preview,
                         "uploads_dir": str(UPLOADS),
-                        "unknown": unknown_speakers, "metrics_fn": metrics,
+                        "unknown": unknown_speakers, "metrics_fn": live_metrics,
                         "commands": commands, "observing": observing,
                         "frame": FRAME, "screen_read": screen_read,
                         "shots_dir": str(SHOTS), "frame_dir": str(FRAME.parent),
@@ -4202,6 +4244,7 @@ def main():
 
     threading.Thread(target=audio_thread, daemon=True).start()
     video = backend.create_video_capture(DEVICES, FRAME, SAMPLE_FPS)
+    scan.video = video
     audio_cap = backend.create_audio_capture(DEVICES, AUDIO_PCM)
     video.restart()
     audio_cap.restart()
@@ -4502,12 +4545,35 @@ def main():
           f"{game.profile.label}", flush=True)
     print("live — watching feed + listening for VO", flush=True)
 
+    def scan_anchors(name, gray):
+        with anchor_lock:
+            return match_anchors(name, gray)
+
+    def reset_scan():
+        nonlocal candidate, candidate_count, candidate_growing, last_raw_norm
+        nonlocal last_sequence
+        scan.stop()
+        last_sequence = 0
+        gate.reset()
+        anchor_state["crop_run"] = ANCHOR_MAX_CROP_RUN
+        latest_ocr.update(blocks=None, text_blocks=None, jpeg=None, full=False)
+        candidate, candidate_count, candidate_growing, last_raw_norm = None, 0, False, None
+        if prediction:
+            prediction.reset()
+        if combat:
+            combat.reset()
+
     replay = os.environ.get("HOYOVOICE_BACKEND") == "replay"
+    scan_context = None
+    last_sequence = 0
+    candidate_sample = 0.
     if not replay and not observing["on"]:
         threading.Thread(target=speech.warm_up, daemon=True).start()
     try:
         while not replay or not backend.finished():
-            time.sleep(0.03)
+            if scan.thread:
+                scan.resume()
+            time.sleep(.008 if scan.thread else .03)
             if prediction:
                 with speech._play_lock:
                     prediction.expire()
@@ -4525,6 +4591,8 @@ def main():
                 lexicon_stale["flag"] = False
                 custom_words_file()
                 if getattr(ocr, "uses_custom_words", False):
+                    if scan.thread:
+                        reset_scan()
                     ocr.restart()
                     print("[ocr] lexicon refreshed — daemon restarted",
                           flush=True)
@@ -4559,6 +4627,8 @@ def main():
                     save_voices()
                     print(f"[devices] video={DEVICES['video']} "
                           f"audio={DEVICES['audio']}", flush=True)
+                    if scan.thread:
+                        reset_scan()
                     with video_lock:    # waits out an in-flight swap
                         video.restart()
                     audio_cap.restart()
@@ -4605,6 +4675,9 @@ def main():
             maintain_audio(audio_cap)
 
             if not observing["on"]:
+                if scan_context is not None:
+                    reset_scan()
+                    scan_context = None
                 if combat:
                     combat.reset()
                 if prediction:
@@ -4623,18 +4696,70 @@ def main():
             # Manual reads must also run on an unchanged or missing frame.
             # Give narration the player until it finishes or is cancelled.
             if screen_read.active:
+                if scan_context is not None:
+                    reset_scan()
+                    scan_context = None
                 interrupt_hud()
                 screen_read.advance(speech, ocr, FRAME)
                 continue
-            if mtime is None:
-                continue
 
-            fast = (combat and combat.enabled and game.profile.name == "genshin"
-                    and speech.qwen and speech.qwen.realtime and not speech.qwen.failed
-                    and not replay)
-            blocks, fresh_read, frame_gray = read_frame(
-                ocr, combat if fast else None,
-                confirm_prediction=bool(prediction and prediction.matches == 1))
+            fast = bool(combat and combat.enabled and game.profile.name == "genshin"
+                        and speech.qwen and speech.qwen.realtime and not speech.qwen.failed
+                        and not replay)
+            if scan.error and scan.enabled:
+                scan.stop()
+                scan.enabled = False
+                with video_lock:
+                    video.fps = SAMPLE_FPS
+                    if not recording["on"] and not recording["finalizing"] and not video_swapping():
+                        video.restart()
+            context = ((game.profile.name, fast, hud_enabled())
+                       if scan.enabled and not replay else None)
+            if context != scan_context:
+                reset_scan()
+                scan_context = context
+            item = None
+            if context:
+                # Capture and recognition proceed even while the main loop
+                # waits for VAD or the first audio block. Only this loop votes,
+                # manages dialogue history and owns playback.
+                if scan.thread is None:
+                    match = functools.partial(scan_anchors, context[0])
+                    scan.start(FRAME, ocr, game.profile, combat=fast, hud=context[2],
+                               gate=gate, regions=anchor_state["roi"],
+                               anchors=match if anchor_state["enabled"] else None,
+                               samples=stats["ocr_ms"])
+                item = scan.take()
+                if item is None:
+                    continue
+                if item.sequence != last_sequence + 1:
+                    # A superseded result may have contained a different line.
+                    candidate, candidate_count, candidate_growing = None, 0, False
+                    last_raw_norm = None
+                    if combat:
+                        combat.miss()
+                    if prediction:
+                        prediction.reset()
+                last_sequence = item.sequence
+                if not item.fresh and (not candidate or (prediction and prediction.matches == 1)
+                                       or (fast and combat.seen == 1)):
+                    # A new row may be outside the previous line's boxes.
+                    # A cached observation cannot verify a predicted ending.
+                    scan.confirm.set()
+                    continue
+                blocks, fresh_read, frame_gray = item.blocks, item.fresh, item.gray
+                latest_ocr.update(blocks=blocks, text_blocks=None, full=item.full,
+                                  jpeg=item.jpeg)
+                if fast:
+                    combat.scanning = item.hud
+                if blocks is None or (item.full and not blocks):
+                    lost_frames["n"] += 1
+            elif mtime is None:
+                continue
+            else:
+                blocks, fresh_read, frame_gray = read_frame(
+                    ocr, combat if fast else None,
+                    confirm_prediction=bool(prediction and prediction.matches == 1))
             full_read = fresh_read and latest_ocr.get("full", True)
             # A dashboard game change takes effect even on a blank frame.
             # Only nonempty reads can vote for an automatic profile switch.
@@ -4687,10 +4812,11 @@ def main():
                     _gray = frame_gray if _trusted else None
                     if _trusted and _gray is None:
                         try:
-                            _gray = decode_half(FRAME)
+                            _gray = decode_half(item.jpeg if item else FRAME)
                         except Exception:
                             _gray = None
-                    msg = _bp.maybe_bootstrap(_gray, _trusted)
+                    with anchor_lock:
+                        msg = _bp.maybe_bootstrap(_gray, _trusted)
                     if msg:
                         print(f"[anchors] {screens.name}: {msg}", flush=True)
 
@@ -4917,7 +5043,7 @@ def main():
             state = screens.classify(blocks)
             # A skipped OCR still decoded the current frame for the pixel
             # gate. Never fetch a second frame just for repeat detection.
-            dialogue_gray = frame_gray if fresh_read else gate.last_gray
+            dialogue_gray = frame_gray if fresh_read or item else gate.last_gray
             # Narrow the gate to the blocks this line was built from. Handed
             # every block on the frame it watches the HUD and the UID too,
             # which sit over open world — see tools/change_gate.py.
@@ -5187,7 +5313,7 @@ def main():
                              "dialogue": overlay, "choices": []}
                     screen_kind = "overlay"
                 elif narration and (screens.trusts_dialogue(blocks)
-                                    or frame_is_dark()
+                                    or frame_is_dark(item.jpeg if item else None)
                                     or narration_self_certain(narration)):
                     # narration requires the game's story chrome — menu
                     # banners and event-hub screens must not be narrated
@@ -5230,7 +5356,8 @@ def main():
                     # only of a frame already shaped like a world line,
                     # because the answer costs a full frame decode
                     drawn = (False if comms
-                             else world_speaker(screens, blocks, state))
+                             else world_speaker(screens, blocks, state,
+                                                item.jpeg if item else None))
                     if comms:
                         state = {"speaker": comms[0], "dialogue": comms[1],
                                  "choices": []}
@@ -5375,7 +5502,7 @@ def main():
                 if not candidate_growing:
                     # genuinely new line (not the typewriter extending the
                     # current one) — anchor the VAD gate window here
-                    candidate_t0 = time.monotonic()
+                    candidate_t0 = item.sampled if item else time.monotonic()
                 # Reads too different for the jitter branch to absorb (>5%
                 # apart) yet clearly the same line still churning. KEPT
                 # deliberately: the jitter branch and MISS_TOLERANCE cover
@@ -5395,6 +5522,7 @@ def main():
                 else:
                     unstable_count = 0
                 candidate, candidate_count = key, 1
+                candidate_sample = item.sampled if item else 0.
             # Short battle calls often disappear before the four-read
             # story hold. Only accelerate intact HUD lines, and only for a
             # speaker something vouches for: a Casting row, or — for a boss
@@ -5406,7 +5534,7 @@ def main():
             tm = None
             if fast:
                 raw_line = state["dialogue"].strip()
-                quick = (wait_for_line
+                quick = (wait_for_line and (not item or fresh_read)
                          and (key[0] in VOICES["characters"] or plate_ink)
                          and row_conf >= .90 and not candidate_growing and not short_tail
                          and not refire_blocked(key, fired_key, fired_text_left)
@@ -5416,7 +5544,8 @@ def main():
                     tm = textmap_for(screens.name)
                     quick = not (tm and tm.has_continuation(raw_line))
                 if quick:
-                    quick_since = combat.observe(key[0], raw_line)
+                    quick_since = combat.observe(key[0], raw_line,
+                                                 sampled=item.sampled if item else None)
                 else:
                     combat.miss()
             verified = False
@@ -5436,6 +5565,9 @@ def main():
                             visible=quick)
                     elif prediction.render or prediction.rejected:
                         prediction.reject()
+            if item and ((prediction and prediction.matches == 1)
+                         or (fast and combat.seen == 1)):
+                scan.confirm.set()
             # a line ending mid-sentence is probably still typing its next
             # visual row — hold a few extra reads so we speak it whole
             complete = state["dialogue"].rstrip().endswith(LINE_END)
@@ -5480,9 +5612,16 @@ def main():
             # past the new threshold and the line is never spoken at all.
             # fired_key then stops a re-fire — punctuation jitter normalizes
             # to the same string, while a genuine extension differs.
+            # At 12 Hz a four-read pause would otherwise shrink by half.
+            # Keep the original typing window for unverified story text.
+            if (item and dialogue and required > STABLE_READS and not verified
+                    and item.sampled - candidate_sample < (required - 1) / SAMPLE_FPS - .015):
+                continue
             if candidate_count < required or refire_blocked(
                     key, fired_key, fired_text_left):
                 continue
+            if item:
+                scan.prioritize_voice()
             confirmed_at = time.monotonic()
             fired_key = key
             fired_text_left = False
@@ -5660,10 +5799,15 @@ def main():
             # Listen from the first full observation while verifying it.
             # Keep the late checks and watcher even for precomputed audio.
             early = quick_since if quick_since is not None else full_since
+            if item and quick_since is not None:
+                # VAD has been listening since capture, including time spent
+                # recognizing both matching combat frames. Preserve the full
+                # listening interval and all late game-voice checks.
+                early = max(quick_since, gate_since)
             gate_start = early if early is not None and audio_ready(early) else t_stable
             deadline = gate_start + (0 if forced else VAD_WAIT)
             while not voiced and time.monotonic() < deadline:
-                time.sleep(0.05)
+                time.sleep(min(.05, max(0., deadline - time.monotonic())) if item else .05)
                 voiced = is_voiced(gate_since, soft)
             if not voiced and not forced:
                 quiet_deadline = time.monotonic() + 2.5
@@ -5848,6 +5992,7 @@ def main():
                   + (f"\n  ↳ synth heard: {said}" if said != speak_text else ""),
                   flush=True)
     finally:
+        scan.stop()
         hud.cancel()
         yield_state["stop"].set()
         screen_read.cancel(speech)

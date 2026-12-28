@@ -29,10 +29,10 @@ class CombatDialogue:
                     full_ms=round(median(self.full_ms)) if self.full_ms else None,
                     accelerated=self.accelerated, voiced=self.voiced, fleeting=self.fleeting)
 
-    def observe(self, name, text):
+    def observe(self, name, text, *, sampled=None):
         """Only consecutive matching complete observations can shorten the wait."""
         key = name, literal(text)
-        now = time.monotonic()
+        now = time.monotonic() if sampled is None else sampled
         if self.pending != key or now - self.since > 1.5:
             self.miss()
             self.pending, self.since = key, now

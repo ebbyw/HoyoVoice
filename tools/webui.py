@@ -154,8 +154,8 @@ a.btn:hover{border-color:#7ec97e}
 #enginePanel a{color:#afceff}
 #sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
 #sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
-#combineSentences,#qwenRealtime,#qwenPredict,#qwenCombat{width:17px;height:17px;accent-color:#afceff;margin:0}
-#sentenceHelp,#realtimeHelp,#predictHelp,#combatHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
+#combineSentences,#qwenRealtime,#qwenPredict,#qwenCombat,#adaptiveOCR{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp,#realtimeHelp,#predictHelp,#combatHelp,#scanHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -219,6 +219,11 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
           onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
         <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
           Uncheck to hear each sentence separately.</p>
+      </div>
+      <div style="margin-top:12px">
+        <label><input type="checkbox" id="adaptiveOCR" disabled aria-describedby="scanHelp"
+          onchange="updateEngine('/api/adaptive-ocr',{enabled:this.checked})">Adaptive OCR</label>
+        <p id="scanHelp"></p>
       </div>
     </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
@@ -383,6 +388,21 @@ function showEngine(s){
     document.getElementById('predictHelp').textContent+=' · Last line ('+prediction.last_mode+
       ') '+prediction.last_ms+' ms from full text to playback';
   }
+  const scan=s.adaptive_ocr||{};
+  const check=document.getElementById('adaptiveOCR');
+  check.checked=!!scan.enabled;
+  check.disabled=switching||!s.can_switch_engine||!!s.recording||!!s.finalizing;
+  const status=scan.enabled?
+    [(scan.target?'Target '+scan.target+' scans/s':'Background OCR paused'),
+      scan.target?scan.fps+' scans/s measured':'',
+      scan.region_ms==null?'':'Region '+scan.region_ms+' ms',
+      scan.full_ms==null?'':'Full '+scan.full_ms+' ms',
+      scan.age_ms==null?'':'Scan to reader '+scan.age_ms+' ms',
+      scan.replaced+' superseded',scan.expired+' expired'].filter(Boolean).join(' · '):
+    (scan.failed?'Background OCR stopped. Using standard OCR.':
+      'Scans in the background and speeds up during dialogue. Switching briefly restarts video capture.');
+  document.getElementById('scanHelp').textContent=status+
+    (s.recording||s.finalizing?' Finish recording to change this setting.':'');
   const c=s.combat||{};
   const combat=document.getElementById('qwenCombat');
   combat.checked=!!c.enabled;
@@ -392,8 +412,8 @@ function showEngine(s){
   if(c.enabled){
     help.textContent=(c.scanning?'HP bar detected':'Waiting for Genshin HP bar')+
       ' · '+c.accelerated+' fast starts · '+c.voiced+' voiced skips · '+c.fleeting+' single reads'+
-      (c.bottom_ms==null?'':' · Bottom OCR '+c.bottom_ms+' ms')+
-      (c.full_ms==null?'':' · Full OCR '+c.full_ms+' ms');
+      (scan.enabled||c.bottom_ms==null?'':' · Bottom OCR '+c.bottom_ms+' ms')+
+      (scan.enabled||c.full_ms==null?'':' · Full OCR '+c.full_ms+' ms');
   }
   combine.checked=rt.checked||!!s.combine_sentences;
   combine.disabled=rt.checked||switching||!s.can_switch_engine||!isQwen;
@@ -407,7 +427,7 @@ async function updateEngine(url,body){
   const err=document.getElementById('engineError');
   err.hidden=true;
   document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
-  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=true;
+  document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=document.getElementById('adaptiveOCR').disabled=true;
   try{
     const res=await post(url,body);
     if(!res.ok) throw new Error((await res.json()).error);
@@ -681,7 +701,7 @@ async function tick(){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
     document.getElementById('engineInfo').textContent='Waiting for the reader…';
-    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=true;
+    document.getElementById('combineSentences').disabled=document.getElementById('qwenRealtime').disabled=document.getElementById('qwenPredict').disabled=document.getElementById('qwenCombat').disabled=document.getElementById('adaptiveOCR').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }
   nextPoll=setTimeout(tick,1000);
@@ -1051,6 +1071,15 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="No live reader is available."), 409
         return reader_command("qwen_predict", data["enabled"])
 
+    @app.post("/api/adaptive-ocr")
+    def adaptive_ocr():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to use adaptive OCR."), 400
+        if getattr(shared.get("speech"), "adaptive", None) is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("adaptive_ocr", data["enabled"])
+
     @app.post("/api/qwen-combat")
     def qwen_combat():
         data = request.get_json(silent=True)
@@ -1114,6 +1143,7 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "voices": catalog(),
             "dialogue_engine": engine,
             "combine_sentences": getattr(speech, "combine_sentences", False),
+            "adaptive_ocr": speech.adaptive.status() if getattr(speech, "adaptive", None) else {},
             "combat": speech.combat.status() if getattr(speech, "combat", None) else {},
             "prediction": speech.prediction.status() if getattr(speech, "prediction", None) else {},
             "qwen_realtime": bool(qwen and not qwen.failed and getattr(qwen, "realtime", False)),

@@ -182,8 +182,11 @@ class ChangeGate:
             # frame gates cleanly instead of paying a second OCR to re-baseline
             self.run = 0
         try:
-            with open(path, "rb") as f:
-                data = f.read()
+            if isinstance(path, bytes):
+                data = path  # pinned by the background reader
+            else:
+                with open(path, "rb") as f:
+                    data = f.read()
             g = self._decode(data)
         except Exception:
             g = None

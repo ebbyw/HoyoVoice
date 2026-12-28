@@ -87,6 +87,20 @@ For a known character, a unique opening of at least four words and 18 normalized
 
 Compare similar live scenes with **Predict dialogue** on and off. **Test TTS** skips screen recognition and cannot test prediction. The dashboard shows prepared, played and discarded counts. Its last-line timing and the corresponding log entry measure from the first observation of the final text to the playback call. This excludes earlier capture, OCR and speaker hardware latency. A discarded take can also mean the game supplied its own voice.
 
+## Try adaptive OCR
+
+Start HoyoVoice normally, refresh [Dialogue engine](http://127.0.0.1:8470/#enginePanel) and turn on **Adaptive OCR** just above **Analytics**. This experiment starts off each session. It works with either voice engine and uses the existing OCR installation. Switching briefly restarts video capture. Finish recording and wait for finalization before switching.
+
+The live frame feed runs at 12 fps while enabled. A background reader targets six scans per second, briefly doubling that rate when Genshin or Star Rail dialogue appears or changes. It takes the latest frame and keeps only one pending result while speech is busy. It can focus on the subtitle area between full-screen reads, with a full-screen retry if that layout disappears. Calibrated regions take priority. The reader still checks for game voices and waits for ordinary multi-sentence dialogue to finish typing.
+
+For a boss fight, keep **Qwen Realtime**, **Predict dialogue** and **Genshin combat mode** on. Compare the same live scene with only **Adaptive OCR** changed. Count calls that start before the next subtitle, missed lines and any speech over the game. **Test TTS** bypasses OCR.
+
+- **Target** shows the requested rate. The measured rate includes checks that reused unchanged text. Extra capture and recognition work can slow speech on a busy PC.
+- **Region** and **Full** show median recognition time for each kind of scan. **Scan to reader** includes recognition and waiting for the reader, before speech synthesis.
+- **Superseded** and **expired** count discarded observations, including repeats of the same subtitle. Neither is a count of missed lines.
+
+Turn off **Adaptive OCR** to return to standard capture and scanning. The separate combat switch still works.
+
 ## Try Genshin combat mode
 
 Start HoyoVoice normally and open [Dialogue engine](http://127.0.0.1:8470/#enginePanel). With **Qwen Realtime** ready, turn on **Genshin combat mode** for this session. Leave **Predict dialogue** on to let Qwen prepare a short call silently on first sight. This works without a TextMap. A local map helps protect the first sentence of a longer line.
