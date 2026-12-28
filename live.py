@@ -180,6 +180,13 @@ MISS_TOLERANCE = 3
 # as closed (drop the queue, stop reading). Scrolling briefly hides the
 # hints the detector keys on, so a short count fires on ordinary scrolling.
 READER_CLOSE_AFTER = 2.0
+# How long a panel's settled rows wait for an unsettled row above them
+# before they are read without it (see reader_release). A row caught mid
+# fade-in or misread while the panel moves settles on the next frame or
+# the one after — under a second at the slowest OCR measured (395 ms a
+# frame with the synthesizer sharing the GPU). Past that it is something
+# that will not settle, and it must not silence the rows under it.
+READER_HOLD_MAX = 1.5
 # A line is a repeat only against the line spoken IMMEDIATELY before it,
 # and only when the same character said both. Anyone else speaking in
 # between makes it a fresh line: characters really do say the same words
@@ -1888,6 +1895,97 @@ def same_line(a, b, cutoff=0.9):
     if sm.real_quick_ratio() < cutoff or sm.quick_ratio() < cutoff:
         return False
     return sm.ratio() >= cutoff
+
+
+def _reader_known(n, keys):
+    """True if row key `n` is one of `keys`, a clipped piece of one, or
+    the same row read slightly differently."""
+    if n in keys:
+        return True
+    # A scrolled panel clips its TOP message, so the tail of one already
+    # read comes back as its own bubble ("City right now" from "…is in
+    # Seafeld City right now"). Fuzzy ratio can't see that — a short
+    # fragment scores low against the long original — so test containment.
+    # The length floor keeps genuine short replies ("Okay").
+    if len(n) >= 8 and any(n in o for o in keys):
+        return True
+    return any(same_line(n, o, 0.9) for o in keys)
+
+
+def reader_release(items, prev, seen, hold=True, sender=None):
+    """One frame of a reading panel → (rows to queue, this frame's rows,
+    whether a row is being waited for).
+
+    `items` are the panel's (sender, text) rows in reading order, `prev`
+    the normalized rows of the frame before, `seen` the keys already
+    queued on this page — added to here. `sender` resolves a row's sender
+    label and is called only for rows that are about to be judged for
+    reading: a label caught mid fade-in must not be learned as a name.
+
+    A row is queued once it has SETTLED, i.e. read the same on two frames
+    running. A row seen the instant it appears is caught mid fade-in and
+    read verbatim — that is where "started shan ing (ocation" came from;
+    the same text reads at 0.98+ confidence a frame later. The same goes
+    for a row caught mid-SCROLL, drawn in half as it slides under the
+    panel's clip edge: it OCRs as garbage, or as a fragment dedupe can't
+    match against the whole row it becomes. A half-drawn row reads
+    differently every frame while it moves, so it can't settle until it
+    is whole. Moving is not itself the problem — a row that is fully
+    drawn reads the same text wherever it sits and is queued while the
+    panel is still moving, which is what we want.
+
+    Settling is per row, and the rows that pass are queued together as
+    one spoken item, so a row that settles a frame LATE must not be left
+    behind: it would be queued in the next item, after the rows that sit
+    below it on the page. Session 2026-12-27 17:39 opened a 19-row note
+    and queued it as the page with four rows missing from its middle,
+    then those four rows on their own. So while a new row is still
+    unsettled and settled new rows sit below it, nothing is queued; the
+    frame that settles it queues them all, in page order. With `hold`
+    false the rows below go without it, which is how a row that never
+    settles is kept from silencing the rest of the page — the caller
+    drops `hold` once the wait has run READER_HOLD_MAX.
+
+    Only a row BELOW everything already read can hold the frame. An
+    unsettled row above rows that were read is a row already read coming
+    back misread (the top row sliding under the clip edge), or an older
+    message scrolling into view; either way the rows after it have been
+    spoken and waiting cannot put it back in front of them.
+    """
+    cur = {normalize_text(t) for _, t in items}
+    # exact membership first: on a motionless panel every row is
+    # byte-identical to last frame, and the fuzzy scan is O(rows²)
+    settled = {c for c in cur
+               if c in prev or any(same_line(c, p, 0.92) for p in prev)}
+    rows = []               # (ready to queue, sender, text, key), unread only
+    batch = set()           # their keys: a row repeated on this frame is one
+    behind = 0              # rows[:behind] have a row already read under them
+    for spk, t in items:
+        tn = normalize_text(t)
+        ready = tn in settled
+        if ready and sender is not None:
+            spk = sender(spk)
+        # dedupe on text alone for substantial messages — sender label
+        # jitter must not requeue the same message; keep sender in the key
+        # only for short echoes ("ok")
+        n = tn if len(tn) >= 12 else normalize_text((spk or "") + t)
+        if len(n) <= 2:
+            continue
+        if _reader_known(n, seen):
+            behind = len(rows)
+        elif not _reader_known(n, batch):
+            batch.add(n)
+            rows.append((ready, spk, t, n))
+    held = any(not ready and any(r[0] for r in rows[i + 1:])
+               for i, (ready, *_) in enumerate(rows) if i >= behind)
+    if held and hold:
+        return [], cur, True
+    new = []
+    for ready, spk, t, n in rows:
+        if ready:
+            seen.add(n)
+            new.append((spk, t))
+    return new, cur, held
 
 
 def dialogue_synthesis_text(speaker, text, extension=False):
@@ -4300,6 +4398,7 @@ def main():
     qr_pages = {}                       # reader page → rows already read on it
     qr_gone_t0 = 0.0                    # when the reader panel first vanished
     reader_prev = set()                 # last frame's panel rows (settle check)
+    reader_hold_t0 = None               # since when rows wait on one above them
     reader_closed = True                # panel-closed handling already done
     read_queue = deque()
     # The item being spoken off read_queue, unpacked into sentence chunks
@@ -4328,6 +4427,19 @@ def main():
             return m[0]
         chat_senders.append(name)
         return name
+
+    def chat_sender(spk):
+        """The sender a chat row is read as."""
+        if spk:
+            return canon_sender(spk.strip())
+        if spk is None and chat_senders:
+            # label scrolled off the top (or was missed): a run of
+            # messages only labels its first, so inherit the last known
+            # sender rather than reading in the narrator's voice — which
+            # is what a None sender falls back to
+            return chat_senders[-1]
+        return spk
+
     print(f"game: {'auto-detect' if game.auto else 'fixed'} — reading as "
           f"{game.profile.label}", flush=True)
     print("live — watching feed + listening for VO", flush=True)
@@ -4591,63 +4703,15 @@ def main():
                 qr_seen = qr_pages.setdefault(
                     screens.reader_page(blocks) if qr is not None else None,
                     set())
-                # A row is queued the instant it's seen, so a frame caught
-                # mid fade-in gets read verbatim — that is where "started
-                # shan ing (ocation" came from; the same text reads at 0.98+
-                # confidence once settled. Require a row to survive one more
-                # frame before reading it.
-                #
-                # It does the same job for a row caught mid-SCROLL. Moving
-                # is not itself the problem — a row that is fully drawn
-                # reads the same text wherever it sits, settles at once and
-                # is spoken while the panel is still moving, which is what
-                # we want. The problem is a row drawn in HALF as it slides
-                # under the panel's clip edge: that OCRs as garbage, or as a
-                # fragment dedupe can't match against the whole row it
-                # becomes, so it would be read and then read again complete.
-                # A half-drawn row reads differently every frame while it
-                # moves, so it can't settle until it is whole.
-                cur = {normalize_text(t) for _, t in items}
-                # exact membership first: on a motionless panel every row is
-                # byte-identical to last frame, and the fuzzy scan is O(rows²)
-                settled = {c for c in cur
-                           if c in reader_prev
-                           or any(same_line(c, p, 0.92) for p in reader_prev)}
-                reader_prev = cur
-                items = [(s, t) for s, t in items
-                         if normalize_text(t) in settled]
-                new = []
-                for spk, t in items:
-                    if spk:
-                        spk = canon_sender(spk.strip())
-                    elif spk is None and chat is not None and chat_senders:
-                        # label scrolled off the top (or was missed): a run of
-                        # messages only labels its first, so inherit the last
-                        # known sender rather than reading in the narrator's
-                        # voice — which is what a None sender falls back to
-                        spk = chat_senders[-1]
-                    # dedupe on text alone for substantial messages — sender
-                    # label jitter must not requeue the same message; keep
-                    # sender in the key only for short echoes ("ok")
-                    tn = normalize_text(t)
-                    n = tn if len(tn) >= 12 else normalize_text((spk or "") + t)
-                    # A scrolled panel clips its TOP message, so the tail of
-                    # one already read comes back as its own bubble ("City
-                    # right now" from "…is in Seafeld City right now"). Fuzzy
-                    # ratio can't see that — a short fragment scores low
-                    # against the long original — so test containment. The
-                    # length floor keeps genuine short replies ("Okay").
-                    # the cheap set test guards the containment and fuzzy
-                    # scans: rows already seen — the common case, every frame
-                    # a panel sits open — skip both entirely
-                    if len(n) > 2 and n not in qr_seen:
-                        fragment = (len(n) >= 8
-                                    and any(n in o for o in qr_seen))
-                        if (not fragment
-                                and not any(same_line(n, o, 0.9)
-                                            for o in qr_seen)):
-                            qr_seen.add(n)
-                            new.append((spk, t))
+                new, reader_prev, held = reader_release(
+                    items, reader_prev, qr_seen,
+                    hold=(reader_hold_t0 is None
+                          or now - reader_hold_t0 < READER_HOLD_MAX),
+                    sender=chat_sender if chat is not None else None)
+                if not held:
+                    reader_hold_t0 = None
+                elif reader_hold_t0 is None:
+                    reader_hold_t0 = now
                 if qr is not None:
                     if new:
                         rows = [snap_text(screens.name, fix_ocr_text(t))
@@ -4681,6 +4745,7 @@ def main():
                 if (not reader_closed
                         and now - qr_gone_t0 >= READER_CLOSE_AFTER):
                     reader_closed = True
+                    reader_hold_t0 = None
                     dropped = len(read_queue)
                     read_queue.clear()
                     # the item mid-speech goes too: its unspoken chunks and
@@ -4707,6 +4772,7 @@ def main():
                     # nothing: the rows are only ever used as the thing a
                     # later frame is compared AGAINST.
                     reader_prev = set()
+                    reader_hold_t0 = None
 
             # pump the reading queue. An item is spoken in sentence chunks
             # (reader_chunks): the first chunk goes to the synthesizer
