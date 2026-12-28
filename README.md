@@ -12,9 +12,9 @@ Capture, text recognition and speech run locally on Apple Silicon Macs and Windo
 
 Run `.\Qwen.cmd setup` once in PowerShell to install the optional GPU worker and generate five pairs of Kokoro and Qwen WAVs. Then start HoyoVoice normally. On Windows this branch detects Qwen in the current checkout and starts it for dialogue and **Test TTS**. If the reader was already running, finish any recording and restart it once after updating.
 
-Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue engine** above **Analytics**. Wait for **Qwen3-TTS ready** or select **Kokoro** for this session. The log shows which voice spoke each line. For a two-character audition without the game, run `.\Qwen.cmd scene`. See the [Windows guide](voice_lab/Windows.md) for casting, timing and startup overrides.
+Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue engine** above **Analytics**. Wait for **Qwen Realtime ready** (or **Qwen3-TTS ready** with only the regular worker installed) or select **Kokoro** for this session. The log shows which voice spoke each line. For a two-character audition without the game, run `.\Qwen.cmd scene`. See the [Windows guide](voice_lab/Windows.md) for casting, timing and startup overrides.
 
-To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `.\Qwen.cmd realtime` once, then start the reader and enable **Qwen Realtime** in **Dialogue engine**. It streams one speaker’s dialogue across sentences and wrapped rows. See [Realtime setup and comparison](voice_lab/Windows.md#try-qwen-realtime).
+To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `.\Qwen.cmd realtime` once, then start the reader normally. **Qwen Realtime** is the default on this branch after a successful check. It streams one speaker’s dialogue across sentences and wrapped rows. **Predict dialogue** can prepare a line silently from an optional [local TextMap](docs/README.md#optional-text-matching). Turn it off in **Dialogue engine** to compare timing in game. See [Realtime setup and comparison](voice_lab/Windows.md#try-qwen-realtime).
 
 ### Optional voice comparison on Apple Silicon
 

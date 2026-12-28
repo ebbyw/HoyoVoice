@@ -43,7 +43,7 @@ def setup(realtime=False):
               flush=True)
         run("voice_lab.check_realtime")
         (folder / "verified").touch()
-        print("Start HoyoVoice and enable Qwen Realtime under Dialogue engine.", flush=True)
+        print("Start HoyoVoice normally. Look for Qwen Realtime ready under Dialogue engine.", flush=True)
         return
     run("pip", "install", "qwen-tts==0.1.1", "transformers==4.57.3", "accelerate==1.12.0",
         "huggingface-hub>=0.34,<1", "numpy>=1.26,<2.4", "librosa>=0.11", "soundfile>=0.13")

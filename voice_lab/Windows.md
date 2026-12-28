@@ -39,7 +39,7 @@ A voice that uses a preset instead gets a fixed shade, a small pitch and vocal-s
 Connect the usual game feed. Start HoyoVoice normally with `.\.venv\Scripts\python.exe hoyovoice.py start`. If you're updating a running copy, finish any recording and use `restart` once instead. The optional `.\Qwen.cmd start` shortcut still works.
 
 1. Open the [reader dashboard](http://127.0.0.1:8470/#enginePanel) on the PC and look just below **Pause/Resume**, above **Analytics**. Refresh the page after an update.
-2. Under **Dialogue engine**, wait for **Qwen3-TTS ready**. The reader silently generates a short sample before reporting success. Choose the speaker output and a voice marked `(qw)` under **Test TTS**, then press **Speak**. Check the newest log entry for the preset that spoke.
+2. Under **Dialogue engine**, wait for **Qwen Realtime ready** or **Qwen3-TTS ready** with only the regular worker installed. The reader silently generates a short sample before reporting success. Choose the speaker output and a voice marked `(qw)` under **Test TTS**, then press **Speak**. Check the newest log entry for the preset that spoke.
 3. Select **Kokoro** or **Qwen3-TTS** between lines to compare the same text. The buttons affect this session and leave the saved cast intact. Choose video and audio inputs and press **Resume** when ready.
 
 - Qwen handles mapped dialogue, comms, one- and two-option reply prompts, Test TTS and spoken replays. A reply uses the Qwen voice of the player character's saved voice. Menus, prompts with three or more options, automatic page reads, screen reading and designer previews use Kokoro. A worker failure activates Kokoro. Check the dashboard message and `live.log`, then select **Retry Qwen3-TTS**. A buffered line restarts in Kokoro. If the opening already streamed, the log shows both voices in order.
@@ -55,7 +55,9 @@ Run `.\Qwen.cmd stop` to stop. A second start command leaves an already-running 
 
 ## Try Qwen Realtime
 
-Start here if regular Qwen already works. Finish any recording and close the game for the first test. In the existing HoyoVoice folder, run these commands in PowerShell.
+Already passed the Realtime check in this folder? Pull this branch and restart HoyoVoice normally. You can skip the installation commands below. A verified Realtime worker takes priority on startup. With only regular Qwen installed, the reader uses regular Qwen. With neither installed, it uses Kokoro.
+
+For a first Realtime setup, start here if regular Qwen already works. Finish any recording and close the game for the first test. In the existing HoyoVoice folder, run these commands in PowerShell.
 
 ```powershell
 git switch feature/voice-comparison-studio
@@ -67,8 +69,8 @@ git pull --ff-only
 
 Wait for **Qwen Realtime passed** before starting the reader. This one-time setup installs [faster-qwen3-tts](https://pypi.org/project/faster-qwen3-tts/0.5.4/) and its own CUDA PyTorch environment under `.voice-lab\rtx\realtime`. Allow several GB for packages. It reuses the existing CustomVoice weights and leaves regular Qwen intact. The check runs local inference after warmup, reports first block time, full generation time and audio duration, and writes `.voice-lab\benchmark\realtime.wav`. If setup fails, keep using regular Qwen and save the first error in PowerShell.
 
-1. Open the [reader dashboard](http://127.0.0.1:8470/#enginePanel). In **Dialogue engine** above **Analytics**, select **Qwen3-TTS**, then check **Qwen Realtime** between lines. Wait for **Qwen Realtime ready**. Refresh the page after updating if the checkbox is missing.
-2. Under **Test TTS**, pick a voice marked **(qw)** and paste both rows below. Press **Speak** and look for **realtime** in the log. Compare again with the toggle off. Switching reloads the worker and restores your previous **Combine sentences** choice. Realtime starts off each session.
+1. Open the [reader dashboard](http://127.0.0.1:8470/#enginePanel). In **Dialogue engine** above **Analytics**, check that **Qwen Realtime** is selected. Wait for **Qwen Realtime ready**. Refresh the page after updating if the checkbox is missing.
+2. Under **Test TTS**, pick a voice marked **(qw)** and paste both rows below. Press **Speak** and look for **realtime** in the log. Compare again with the toggle off. Switching reloads the worker and restores your previous **Combine sentences** choice. A normal restart restores Realtime.
 3. Try the scene with the game running. The first block time on the dashboard excludes OCR and the game voice check. In `live.log`, look for `[dialogue stream]` to see time from text confirmation to playback and `[Qwen Realtime]` to see whether the audio buffer ran dry. A long gap with zero buffer starvation can be a pause in the generated performance or a separate OCR extension. A positive number indicates playback caught up to generation.
 
 > The harbor is quiet.
@@ -76,6 +78,14 @@ Wait for **Qwen Realtime passed** before starting the reader. This one-time setu
 > Where did everyone go? Wait, I see them!
 
 Realtime feeds one speaker’s dialogue to the model and plays the audio in order as it arrives. It gives the text two extra reads to settle at punctuation. Wrapped lines share the same voice and acting note. Dialogues over 480 characters after pronunciation adjustments are grouped into multiple takes on the same stream. Text that appears later can still trigger a separate continuation. Embedded sound effects keep their own boundaries. If synthesis fails before speech starts, the reader can use Kokoro. A failure after playback begins ends the take without repeating it in a different voice. Choose **Retry Qwen3-TTS** to return to the regular worker.
+
+## Compare live prediction
+
+**Predict dialogue** starts on under **Qwen Realtime**. It uses the existing optional [local TextMap](../docs/README.md#optional-text-matching) for the current game. The first load after this update rebuilds the local index in the background. Look for **TextMap ready** while observing a scene. With no map, dialogue continues through regular Realtime.
+
+For a known character, a unique opening of at least four words and 18 normalized characters can start one silent take. The reader checks two matching observations of the complete text, including numbers and punctuation, then checks the speaker, voice, pronunciation and direction again. It listens for game voiceover during confirmation. Conflicting audio is discarded before playback. Only a played line contributes acting context. A stale map, ambiguous text or a different ending can cost the usual wait. If more text appears after playback has already started, the usual continuation rules still apply.
+
+Compare similar live scenes with **Predict dialogue** on and off. **Test TTS** skips screen recognition and cannot test prediction. The dashboard shows prepared, played and discarded counts. Its last-line timing and the corresponding log entry measure from the first observation of the final text to the playback call. This excludes earlier capture, OCR and speaker hardware latency. A discarded take can also mean the game supplied its own voice.
 
 ## Compare sentence delivery
 

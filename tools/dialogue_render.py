@@ -34,6 +34,18 @@ class DialogueRender:
                 self._clips.append(audio)
                 self.ready.set()
 
+    def prepare(self, take):
+        # Qwen serializes requests and checks cancellation between blocks.
+        # A prediction never calls the regular Kokoro fallback on its own.
+        try:
+            take.worker.synth(take.text, take.actor, take.note, stream=self)
+        except Exception as exc:
+            self.error = type(exc).__name__
+        finally:
+            with self._lock:
+                self._done = True
+                self.ready.set()
+
     def run(self, speech, text, voice, base_speed, stream, *, dialogue=True, note=None):
         audio = None
         try:
