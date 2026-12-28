@@ -5020,6 +5020,12 @@ def main():
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
             dialogue = screen_kind in ("spoken", "comms")
+            # Full-screen narration is the scene's narrator, between two
+            # spoken lines, so its voice takes the dialogue engine as well.
+            # Only the render, the log and Repeat follow `acted`. The box
+            # tracking, the name prefix and the wait for a whole line stay
+            # with `dialogue`: a narration card has no box and no nameplate.
+            acted = dialogue or screen_kind == "narration"
             # Waiting through a period can outlive the nameplate. Retain a
             # known speaker while this same box grows, even before it fires.
             # Once confirmed, extension_speaker also handles late additions.
@@ -5318,8 +5324,12 @@ def main():
 
             # Realtime uses the Qwen preset for the entire take. Ordinary
             # custom packs still finish before playback in case of deletion.
-            realtime = bool(getattr(qwen, "realtime", False) and qwen_actor(speech, voice, dialogue))
-            stream = realtime or (dialogue and not ext_base and not features
+            by_qwen = qwen_actor(speech, voice, acted)
+            realtime = bool(getattr(qwen, "realtime", False) and by_qwen)
+            # Kokoro narration still arrives whole. Qwen renders a card at
+            # about half its length, so it starts on the first sentence the
+            # way dialogue does.
+            stream = realtime or ((dialogue or by_qwen) and not ext_base and not features
                                   and voice not in VOICES.get("custom_voices", {}))
             render = full_since = None
             if verified:
@@ -5330,7 +5340,7 @@ def main():
 
             synth_thread = threading.Thread(
                 target=render.run, args=(speech, rendered, voice, base_speed, stream),
-                kwargs={"dialogue": dialogue, "note": note},
+                kwargs={"dialogue": acted, "note": note},
                 daemon=True)
             speculative = full_since is not None or speculate_synth(state["speaker"], candidate_t0)
             if speculative and full_since is None:
@@ -5425,7 +5435,7 @@ def main():
                     full_since = None
                     render = DialogueRender()
                     render.run(speech, rendered, voice, base_speed, False,
-                               dialogue=dialogue, note=note)
+                               dialogue=acted, note=note)
             if ext_base and not voiced:
                 # the remainder continues a line we're still speaking —
                 # let the prefix finish instead of cutting it off
@@ -5452,7 +5462,7 @@ def main():
                         render.cancelled.set()
                         continue
             listen_since = None
-            if dialogue and not ext_base and not voiced and not forced:
+            if (dialogue or by_qwen) and not ext_base and not voiced and not forced:
                 # Synthesis can outlast the gate. Check available audio once
                 # more, then let the watcher cover the handoff and opening.
                 # A queued extension may have waited seconds for its prefix,
@@ -5504,7 +5514,7 @@ def main():
                     prediction.played(observed_at, speech.t_play, full_since is not None)
                 if not done or render.pcm:
                     start_ms = (speech.t_play - confirmed_at) * 1000
-                story = remember_story(state["speaker"], state["dialogue"], dialogue=dialogue)
+                story = remember_story(state["speaker"], state["dialogue"], dialogue=acted)
                 if note is not None and not qwen.failed:
                     story.note = note
                     # A typewriter continuation is part of the same turn.
@@ -5518,7 +5528,7 @@ def main():
                 yield_state["event_id"] = add_event(
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
-                    actor=render.actor or qwen_actor(speech, voice, dialogue),
+                    actor=render.actor or qwen_actor(speech, voice, acted),
                     combine=getattr(speech, "combine_sentences", False),
                     mixed=render.mixed, realtime=render.pcm)
                 if not done:
