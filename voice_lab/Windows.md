@@ -87,6 +87,16 @@ For a known character, a unique opening of at least four words and 18 normalized
 
 Compare similar live scenes with **Predict dialogue** on and off. **Test TTS** skips screen recognition and cannot test prediction. The dashboard shows prepared, played and discarded counts. Its last-line timing and the corresponding log entry measure from the first observation of the final text to the playback call. This excludes earlier capture, OCR and speaker hardware latency. A discarded take can also mean the game supplied its own voice.
 
+## Try Genshin combat mode
+
+Start HoyoVoice normally and open [Dialogue engine](http://127.0.0.1:8470/#enginePanel). With **Qwen Realtime** ready, turn on **Genshin combat mode** for this session. Leave **Predict dialogue** on to let Qwen prepare a short call silently on first sight. This works without a TextMap. A local map helps protect the first sentence of a longer line.
+
+While the centered HP readout is visible, the reader can scan the bottom 32% between full reads. It returns to full reads if the HP bar disappears or a menu or choice is detected. An OCR worker without region support keeps scanning the full frame. No manual crop or extra install is needed.
+
+Short, complete lines from a known nameplate can start after two matching observations. The game voice check still applies. A new call can interrupt one in progress. If you hear premature starts during longer conversations, switch combat mode off.
+
+Compare **Bottom OCR** and **Full OCR** for the median time of up to 30 recent reads per region. **Fast starts** counts accelerated playback starts, **single reads** counts eligible lines seen just once before changing or disappearing, and **voiced skips** counts calls withheld for game speech. A line missed by OCR entirely won't appear in these counts.
+
 ## Compare sentence delivery
 
 With **Qwen3-TTS** selected and **Qwen Realtime** off, leave **Combine sentences** unchecked for the first take. Under **Test TTS**, choose a voice marked `(qw)` and try “The harbor is quiet. Where did everyone go?” Press **Speak**, then check **Combine sentences** and play the same line again. The **Log** action shows **split** or **combined** for eligible lines. In these two modes Test TTS plays fully rendered audio. Compare the same scene in game to check the timing of live playback.

@@ -385,6 +385,16 @@ class TextMap:
         # one integer per full line, even for a half-million-entry dump.
         self._prefixes = array("I", sorted(range(count), key=lambda i: self.entries[i][0]))
 
+    def has_continuation(self, text):
+        """Also protect short and ambiguous openings in fast combat dialogue."""
+        k = key(text)
+        if not k:
+            return False
+        order = self._prefixes
+        prefix = k + " "
+        i = bisect_left(order, prefix, key=lambda pos: self.entries[pos][0])
+        return i < len(order) and self.entries[order[i]][0].startswith(prefix)
+
     def unique_completion(self, text):
         """An unambiguous literal opening can prepare audio, never authorize it."""
         k = key(text)

@@ -26,6 +26,7 @@ class Prediction:
         self.map_status = "Waiting for dialogue"
         self.prepared = self.used = self.discarded = 0
         self.last_ms = self.last_mode = None
+        self.visible = False
         self.take = self.expected = self.name = None
         self.observation = self.observed_at = None
         self.thread = self.render = self.rejected = None
@@ -41,6 +42,7 @@ class Prediction:
         if not keep_timing:
             self.observation = self.observed_at = None
         self.rejected = None
+        self.visible = False
         render, self.render = self.render, None
         if render is not None:
             render.cancelled.set()
@@ -66,10 +68,14 @@ class Prediction:
             self.observation, self.observed_at = key, time.monotonic()
         return self.observed_at
 
-    def observe(self, name, text, tm, prepare):
+    def observe(self, name, text, tm, prepare, *, visible=False):
         """Return True only on consecutive observations of the whole line."""
         now = time.monotonic()
         observed = literal(text)
+        # Two observations must qualify under the same rules. In particular,
+        # a story frame cannot confirm a combat-only take after the HUD fades.
+        if self.render is not None and self.visible != visible:
+            self.reset(keep_timing=True)
         if self.render is not None and (
                 name != self.name or not self.expected.startswith(observed)):
             # A fuzzy snap must not put a rejected ending back into the box.
@@ -78,7 +84,9 @@ class Prediction:
             else:
                 self.reset(keep_timing=True)
         if self.render is None:
-            expected = tm.unique_completion(observed)
+            # Combat can prepare just the visible words, even without a
+            # map. It still needs the same confirmation and VO checks.
+            expected = observed if visible else tm.unique_completion(observed)
             if not expected or not literal(expected).startswith(observed):
                 return False
             if self.thread and self.thread.is_alive():
@@ -87,6 +95,7 @@ class Prediction:
             if take is None:
                 return False
             self.name, self.expected, self.take = name, literal(expected), take
+            self.visible = visible
             self.render = DialogueRender()
             self.thread = threading.Thread(target=self.render.prepare,
                                            args=(take,), daemon=True)

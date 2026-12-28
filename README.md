@@ -16,6 +16,8 @@ Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue eng
 
 To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `.\Qwen.cmd realtime` once, then start the reader normally. **Qwen Realtime** is the default on this branch after a successful check. It streams one speaker’s dialogue across sentences and wrapped rows. **Predict dialogue** can prepare a line silently from an optional [local TextMap](docs/README.md#optional-text-matching). Turn it off in **Dialogue engine** to compare timing in game. See [Realtime setup and comparison](voice_lab/Windows.md#try-qwen-realtime).
 
+For fast Genshin subtitles, try [Genshin combat mode](voice_lab/Windows.md#try-genshin-combat-mode) under **Qwen Realtime**. It detects the HP bar and prioritizes bottom-screen text automatically. The switch starts off each session.
+
 ### Optional voice comparison on Apple Silicon
 
 [Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.

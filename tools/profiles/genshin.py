@@ -731,6 +731,28 @@ class Genshin(Profile):
                    and b["y"] < 0.10 and b["x"] + b["w"] / 2 > 0.70
                    for b in self.confident(blocks))
 
+    def combat_hud(self, blocks):
+        """A centered HP fraction below the dialogue band, away from UI counters."""
+        return (any(.38 <= b["x"] + b["w"] / 2 <= .62
+                    and .045 <= b["y"] + b["h"] / 2 < self.DIALOGUE_MIN_Y
+                    and re.fullmatch(r"\d[\d,]{0,7}\s*/\s*\d[\d,]{2,7}", b["text"].strip())
+                    for b in self.confident(blocks))
+                and not self.is_menu(blocks) and not self.choice_blocks(blocks)
+                and not any(b["y"] < .10 and b["x"] > .65
+                            and self._BOX_CHROME.match(b["text"].strip())
+                            for b in self.confident(blocks)))
+
+    def combat_line(self, blocks, name, text):
+        """Demand the actual plate, even when regular OCR can infer a speaker."""
+        if (not name or not text.endswith((".", "!", "?")) or text.endswith("..")
+                or not 2 <= len(text) <= 100 or not any(c.isalpha() for c in text)
+                or not self.combat_hud(blocks)):
+            return False
+        return any(b["text"].strip() == name and b["confidence"] >= .90
+                   and self.PLATE_Y[0] <= b["y"] + b["h"] / 2 <= self.PLATE_Y[1]
+                   and self.LEFT_PLATE_X[0] <= b["x"] + b["w"] / 2 <= self.PLATE_X[1]
+                   and b["w"] <= self.PLATE_MAX_W for b in blocks)
+
     def trusts_dialogue(self, blocks):
         """Genshin has no Continue hint on the dialogue box. The auto-play
         toggle is the equivalent signal — drawn as part of the box, absent
