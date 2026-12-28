@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_combat_dialogue import (CALLS, CHROME, GENSHIN, BLOCK, capture, client_for,
-                                  frame, live, make_shared, reader, run_frames, world)
+                                  drain, frame, live, make_shared, reader, run_frames, world)
 from test_hsr_choice_speaker import HSR, PROMPT
 from adaptive_ocr import (AdaptiveOCR, BURST_FPS, BURST_SECONDS, NORMAL_FPS,
                           Observation, ScanPlan, dialogue_region)
@@ -215,8 +215,12 @@ class ScanTests(unittest.TestCase):
         speech.qwen.synth = Mock(side_effect=generate)
         rows = [Observation(blocks, None, JPEG, True, True, combat, n / 12, n / 12, n)
                 for n, blocks in zip(sequences or range(1, len(frames)+1), frames)]
+        def reads():
+            yield from rows
+            drain(speech)
+
         with capture("genshin", []), patch.object(speech, "warm_qwen"), \
-                patch.multiple(speech.adaptive, start=Mock(), take=Mock(side_effect=rows)), \
+                patch.multiple(speech.adaptive, start=Mock(), take=Mock(side_effect=reads())), \
                 patch.multiple(live, Speech=lambda: speech, VAD_WAIT=0,
                                vad_history=deque([(time.monotonic()-10, .0)]),
                                voiced_history={}, voiced_recent={},
@@ -253,9 +257,9 @@ class ScanTests(unittest.TestCase):
         self.assertFalse(self.scene(frames, True, [1, 2, 4]))
         self.assertEqual(self.scene(frames, True), [CALLS[0]])
 
-    def test_game_voice_still_suppresses_combat(self):
+    def test_speech_activity_alone_cannot_suppress_combat(self):
         frames = [[], frame(CALLS[0]), frame(CALLS[0])]
-        self.assertFalse(self.scene(frames, True, voiced=True))
+        self.assertEqual(self.scene(frames, True, voiced=True), [CALLS[0]])
 
     def test_typewriter_keeps_time_for_second_sentence(self):
         head = "Look out!"
