@@ -12,9 +12,11 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 - **Novokitezhgrad keeps its middle syllables.** In “Back to Novokitezhgrad
   today,” Qwen turned the city into something close to “novation … grad”
   and Kokoro read “kite.” Several spellings ending in “tezhgrahd” lost
-  syllables in Qwen Realtime. “NovoKeeteshGraad” kept all five syllables
-  in that line and in “We left Novokitezhgrad at dawn” on all three Mac
-  playback paths.
+  syllables in Qwen Realtime. “NovoKeeteshGraad” kept them but gave
+  Kokoro an English “sh” and a final “d.” “NahvaKeetizheGraht” brings
+  the opening closer to “nah-vuh” and cues a voiced “zh” and final “t.”
+  We compared both spellings in that line and “We left Novokitezhgrad
+  at dawn” with Kokoro, Qwen and Qwen Realtime on Mac.
 - **Five more names from the TextMaps.** Kokoro gave Sadunova and Drogin
   a j sound, read Chayka as “Chay-ka” and ended Yabuli with “lie.”
   “Chyka” fixed Kokoro but came out as “Kai” in a Qwen Realtime take.
