@@ -151,6 +151,10 @@ a.btn:hover{border-color:#7ec97e}
 #engineInfo[data-state=loading]{color:#afceff}
 #engineInfo[data-state=fallback],#engineError{color:#ffd479}
 #enginePanel a{color:#afceff}
+#sentenceRow{border-top:1px solid #383e4c;margin-top:10px;padding-top:10px}
+#sentenceRow label{display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer}
+#combineSentences{width:17px;height:17px;accent-color:#afceff;margin:0}
+#sentenceHelp{margin:5px 0 0 25px;color:#bac1d0;font-size:13px;line-height:1.45}
 .cols{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start;margin-top:8px}
 .cols>div:first-child{flex:1;min-width:260px}
 .cols>div:last-child{flex:0 1 480px;min-width:300px}
@@ -198,6 +202,12 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <p id="engineError" role="alert" hidden></p>
       <p id="engineHelp">Switch for this session. <a href="#sayText">Test TTS</a> uses the dialogue engine.
         Menus, choices and voice design use Kokoro. <b>(qw)</b> Qwen · <b>(ko)</b> Kokoro</p>
+      <div id="sentenceRow" hidden>
+        <label><input type="checkbox" id="combineSentences" aria-describedby="sentenceHelp"
+          onchange="updateEngine('/api/qwen-combine',{enabled:this.checked})">Combine sentences</label>
+        <p id="sentenceHelp">Qwen reads up to 200 characters in one take. Speech may start later.
+          Uncheck to hear each sentence separately.</p>
+      </div>
     </section>
     <h2 style="margin-top:0">Analytics</h2><div id="metrics"></div>
     <h2>Casting <span class="muted">(muted = never speak for this character · always = speak every line, even over VO)</span></h2>
@@ -206,7 +216,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
       <span id="castCount" class="muted"></span>
     </div>
     <div class="castwrap">
-    <table id="casting"><thead><tr><th>character</th><th>voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
+    <table id="casting"><thead><tr><th>character</th><th>voice</th><th id="qwenCol" hidden title="The Qwen voice for dialogue. It belongs to the Kokoro voice, so it applies to every character cast to that voice. Kokoro keeps the voice on Kokoro.">Qwen voice</th><th>muted</th><th>always</th><th></th></tr></thead><tbody></tbody></table>
     </div>
     <div style="margin-top:8px">
       <span class="muted">Add cast</span>
@@ -339,19 +349,25 @@ function showEngine(s){
   if(qw.textContent!==label) qw.textContent=label;
   qw.disabled=switching||!s.can_switch_engine||isQwen||!!s.setup_hint;
   ko.disabled=switching||!s.can_switch_engine||state==='kokoro';
+  const combine=document.getElementById('combineSentences');
+  document.getElementById('sentenceRow').hidden=!isQwen;
+  combine.checked=!!s.combine_sentences;
+  combine.disabled=switching||!s.can_switch_engine||!isQwen;
 }
-async function switchEngine(engine){
+function switchEngine(engine){return updateEngine('/api/dialogue-engine',{engine});}
+async function updateEngine(url,body){
   if(switching) return;
   switching=true;
   engineVersion++;
   const err=document.getElementById('engineError');
   err.hidden=true;
   document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
+  document.getElementById('combineSentences').disabled=true;
   try{
-    const res=await post('/api/dialogue-engine',{engine});
+    const res=await post(url,body);
     if(!res.ok) throw new Error((await res.json()).error);
   }catch(e){
-    err.textContent=e.message||'Could not change the engine. Check the reader.';
+    err.textContent=e.message||'Could not change dialogue settings. Check the reader.';
     err.hidden=false;
   }finally{
     switching=false;
@@ -458,6 +474,13 @@ document.addEventListener('change',e=>{
     post('/api/assign',{character:decodeURIComponent(t.dataset.ch),voice:t.value});
   if(t.dataset.role==='default'&&t.value)
     post('/api/default',{slot:t.dataset.slot,voice:t.value});
+  if(t.dataset.role==='qwen'){
+    // The choice belongs to the Kokoro voice. Show it on the other rows that
+    // share the voice now, since the focused picker holds off the re-render.
+    for(const el of document.querySelectorAll('#casting select[data-role="qwen"]'))
+      if(el.dataset.voice===t.dataset.voice) el.value=t.value;
+    post('/api/qwen-voice',{voice:t.dataset.voice,actor:t.value});
+  }
   if(t.dataset.role==='mute'||t.dataset.role==='always'){
     // the two are opposites: ticking one clears the other in the row now,
     // since the focused checkbox holds off the re-render (live.py clears
@@ -541,11 +564,23 @@ async function tick(){
       if(actor) return actor+' (qw) · '+x+' (ko)';
       return name+' (ko)';};
     const opts=v=>s.voices.map(x=>'<option value="'+esc(x)+'"'+(x===v?' selected':'')+'>'+esc(vname(x))+'</option>').join('');
+    const qwenOn=s.dialogue_engine==='qwen'||s.dialogue_engine==='loading';
+    document.getElementById('qwenCol').hidden=!qwenOn;
+    const qwenPick=voice=>{
+      if(!qwenOn) return '';
+      if(!voice) return '<td></td>';
+      const cur=s.qwen_overrides[voice]||'';
+      const o=(v,label)=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(label)+'</option>';
+      return '<td><select data-role="qwen" data-voice="'+esc(voice)+'" aria-label="Qwen voice for '+esc(voice)+'">'+
+        o('','Auto: '+(s.qwen_auto[voice]===voice?'its own voice':s.qwen_auto[voice]||'Kokoro'))+
+        s.qwen_presets.map(x=>o(x,x)).join('')+
+        (cur&&cur!=='kokoro'&&!s.qwen_presets.includes(cur)?o(cur,cur):'')+
+        o('kokoro','Kokoro')+'</select></td>';};
     const row=(ch,voice,assigned,auto)=>{
       const enc=encodeURIComponent(ch), muted=s.always_voiced.includes(ch),
         always=s.always_read.includes(ch);
       return '<tr data-ch="'+enc+'"><td>'+esc(ch)+(assigned?(auto?' <span class="muted">(auto)</span>':''):' <span class="muted">(unassigned)</span>')+'</td>'+
-        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+
+        '<td><select data-role="cast" data-ch="'+enc+'">'+(assigned?'':'<option></option>')+opts(voice)+'</select></td>'+qwenPick(voice)+
         '<td><input type="checkbox" data-role="mute" data-ch="'+enc+'"'+(muted?' checked':'')+'></td>'+
         '<td><input type="checkbox" data-role="always" data-ch="'+enc+'"'+(always?' checked':'')+'></td>'+
         '<td><button data-role="del" data-ch="'+enc+'" title="delete">✕</button></td></tr>';};
@@ -555,9 +590,9 @@ async function tick(){
       male:'reserved until the pool runs out of unused voices'};
     const defRow=(slot,voice)=>
       '<tr data-ch="'+encodeURIComponent(slot)+'"><td title="'+slotTitle[slot]+'"><i>'+slot+'</i> <span class="muted">(default)</span></td>'+
-      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+
+      '<td><select data-role="default" data-slot="'+slot+'">'+opts(voice)+'</select></td>'+qwenPick(voice)+
       '<td></td><td></td><td></td></tr>';
-    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices]);
+    const castFp=JSON.stringify([s.characters,s.unknown,s.always_voiced,s.always_read,s.defaults,s.qwen_voices,s.qwen_overrides,qwenOn]);
     if(castFp!==lastCastFp&&!interacting('casting')){
       lastCastFp=castFp;
       let rows='';
@@ -593,7 +628,7 @@ async function tick(){
       document.querySelector('#log tbody').innerHTML=s.events.slice().reverse().map(e=>
       '<tr><td class="muted">'+e.t+'</td><td>'+esc(e.speaker||'—')+'</td><td>'+esc(e.text)+'</td>'+
       '<td class="voice">'+esc(e.actor?e.actor+' (qw)'+(e.mixed?' → '+e.voice+' (ko)':''):e.voice?e.voice+' (ko)':'')+(e.speed&&e.speed!==1?' ×'+e.speed:'')+'</td>'+
-      '<td class="act-'+e.cls+'">'+esc(e.action)+'</td>'+
+      '<td class="act-'+e.cls+'">'+esc(e.action)+(e.sentence_mode?' · '+esc(e.sentence_mode):'')+'</td>'+
       '<td>'+(e.shot?'<a class="shot" href="/shots/'+e.id+'.jpg" target="_blank">📷<img loading="lazy" src="/shots/'+e.id+'.jpg"></a> ':'')+
       (e.can_replay?'<button onclick="replay('+e.id+')">↻</button>':'')+'</td></tr>').join('');
     }
@@ -601,6 +636,7 @@ async function tick(){
     if(switching||version!==engineVersion) return;
     document.getElementById('status').textContent='· disconnected';
     document.getElementById('engineInfo').textContent='Waiting for the reader…';
+    document.getElementById('combineSentences').disabled=true;
     document.getElementById('useQwen').disabled=document.getElementById('useKokoro').disabled=true;
   }
   nextPoll=setTimeout(tick,1000);
@@ -819,9 +855,10 @@ def start_webui(shared, port=DASHBOARD_PORT):
                 voice = f"{e['voice']} (ko)" if e.get("voice") else ""
                 if e.get("actor"):
                     voice = f"{e['actor']} (qw)" + (f" → {voice}" if e.get("mixed") else "")
+                mode = f" [{e['sentence_mode']}]" if e.get("sentence_mode") else ""
                 out.append(f"  {e['t']}  {(e['speaker'] or '—'):20.20s} "
                            f"{e['action']:34.34s} {voice:10s}"
-                           f"{speed}{shot}")
+                           f"{mode}{speed}{shot}")
                 out.append(f"            {e['text']}")
                 if e.get("spoken"):   # the line as the synthesizer heard it
                     out.append(f"            ↳ synth heard: {e['spoken']}")
@@ -939,6 +976,27 @@ def start_webui(shared, port=DASHBOARD_PORT):
             return jsonify(error="No live reader is available."), 409
         return reader_command("dialogue_engine", data["engine"])
 
+    @app.post("/api/qwen-voice")
+    def qwen_voice():
+        """Pick the Qwen voice for one Kokoro voice: a preset, "kokoro" to
+        keep the voice on Kokoro, or "" for the built-in mapping."""
+        from voice_lab.direction import QWEN
+        d = request.get_json(silent=True)
+        if (not isinstance(d, dict) or d.get("voice") not in catalog()
+                or d.get("actor") not in ("", "kokoro", *QWEN)):
+            return jsonify(error="Choose a listed voice."), 400
+        shared["commands"].put(("qwen_voice", d["voice"], d["actor"]))
+        return jsonify(ok=True)
+
+    @app.post("/api/qwen-combine")
+    def qwen_combine():
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or not isinstance(data.get("enabled"), bool):
+            return jsonify(error="Choose whether to combine sentences."), 400
+        if shared.get("speech") is None:
+            return jsonify(error="No live reader is available."), 409
+        return reader_command("qwen_combine", data["enabled"])
+
     @app.get("/api/state")
     def state():
         speech = shared.get("speech")
@@ -946,15 +1004,28 @@ def start_webui(shared, port=DASHBOARD_PORT):
         engine = "kokoro"
         hint = ""
         actors = {}
+        presets, picked, auto = [], {}, {}
         if qwen and qwen.failed:
             engine = "fallback"
         elif qwen:
-            from voice_lab.qwen import actor_for, label, shade_for
+            from voice_lab.qwen import actor_for, label, override_for, shade_for
             engine = "qwen" if qwen.ready else "loading"
+            from voice_lab.direction import QWEN
             overrides = shared["voices"].get("settings", {}).get("qwen_voices")
-            actors = {v: label(actor_for(v, overrides, qwen.voices),
-                               shade_for(v, overrides, VOICE_CATALOG, qwen.voices))
-                      for v in catalog()}
+            voices = catalog()
+
+            def cast(voice, choices):
+                return label(actor_for(voice, choices, qwen.voices),
+                             shade_for(voice, choices, VOICE_CATALOG, qwen.voices))
+            actors = {v: cast(v, overrides) for v in voices}
+            # What the Casting picker offers, what was picked and what "Auto" means.
+            presets = list(QWEN)
+            auto = {v: cast(v, None) for v in voices}
+            for v in (overrides if isinstance(overrides, dict) else ()):
+                choice = override_for(v, overrides)
+                if choice:
+                    # A preset with a shade is typed into voices.json: keep its spelling.
+                    picked[v] = overrides[v] if choice[0] else "kokoro"
         elif speech is not None:
             from voice_lab.qwen import setup_hint
             hint = setup_hint()
@@ -967,10 +1038,12 @@ def start_webui(shared, port=DASHBOARD_PORT):
             "unknown": sorted(shared["unknown"]),
             "voices": catalog(),
             "dialogue_engine": engine,
+            "combine_sentences": getattr(speech, "combine_sentences", False),
             "can_switch_engine": speech is not None and os.environ.get("HOYOVOICE_BACKEND") != "replay",
             "setup_hint": hint,
             "qwen_status": getattr(qwen, "status", ""),
             "qwen_voices": actors,
+            "qwen_presets": presets, "qwen_overrides": picked, "qwen_auto": auto,
             "custom_voices": sorted(shared["voices"].get("custom_voices", {})),
             "custom_sources": {
                 k: v.get("source", "") for k, v in

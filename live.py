@@ -208,6 +208,8 @@ SENTENCE_GAP = 0.08
 # next render. A full second covered all 60 qualifying reads even with
 # OCR running. This is audio duration, never a delay to add.
 STREAM_MIN_SAMPLES = 24000
+# Bound the extra time to first audio when waiting for a whole dialogue box.
+QWEN_COMBINE_LIMIT = 200
 
 VAD_THRESHOLD = 0.5
 VAD_LOOKBACK = 2.0
@@ -677,7 +679,7 @@ def take_screenshot():
 
 def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
               can_replay=False, shot=False, extend=False, synth_text=None,
-              actor=None, mixed=False):
+              actor=None, mixed=False, combine=False):
     """Append a log event — or, with `extend`, GROW the one just written.
 
     A line is handled twice by design: the first finished sentence goes
@@ -700,7 +702,8 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
             prev["text"] = text[:160]
             return prev["id"]
     event_seq["n"] += 1
-    said = tts_text(synth_text if synth_text is not None else text)[:160]
+    parts = speech_parts(spoken_form(synth_text if synth_text is not None else text))
+    said = format_spoken_parts(parts)[:160]
     events.append({
         "id": event_seq["n"], "t": datetime.now().strftime("%H:%M:%S"),
         # what the synthesizer was handed, when that isn't the line as
@@ -710,6 +713,7 @@ def add_event(action, cls, speaker=None, text="", voice=None, speed=None,
         "speaker": speaker, "text": text[:160], "voice": voice,
         # The Qwen preset that spoke instead of the saved Kokoro voice.
         "actor": actor, "mixed": mixed,
+        "sentence_mode": qwen_sentence_mode(parts, combine) if actor else None,
         "spoken": said if said != text[:160] else None,
         "speed": round(speed, 2) if speed else None,
         "action": action, "cls": cls, "can_replay": can_replay,
@@ -1655,6 +1659,16 @@ def sentences(text):
     return out or [text]
 
 
+def qwen_sentence_mode(parts, combine):
+    """One speaker, one short line, no effects or stage-direction boundaries."""
+    if len(parts) != 1 or parts[0][0] != "say":
+        return None
+    text = parts[0][1]
+    if sum(1 for s in sentences(text) if _PRONOUNCEABLE.search(s)) < 2:
+        return None
+    return "combined" if combine and len(text) <= QWEN_COMBINE_LIMIT else "split"
+
+
 def reader_chunks(text, target=240):
     """A readable page cut into sentence groups the pump can speak as it
     synthesizes, instead of synthesizing the whole page before any sound.
@@ -1691,8 +1705,11 @@ def tts_text(text):
     for logs: respellings, and stage directions with a sound file shown as
     [path] where the synthesizer is handed silence and the file is spliced in
     instead."""
-    return " ".join(v if kind == "say" else f"[{v}]"
-                    for kind, v in speech_parts(spoken_form(text)))
+    return format_spoken_parts(speech_parts(spoken_form(text)))
+
+
+def format_spoken_parts(parts):
+    return " ".join(v if kind == "say" else f"[{v}]" for kind, v in parts)
 
 
 def center_burst(t_line):
@@ -1961,6 +1978,24 @@ def remember_line(recent_lines, speaker, norm, stack=False):
     if not stack:
         recent_lines.clear()
     recent_lines.append({"speaker": speaker, "norm": norm})
+
+
+def extension_speaker(speaker, ext_base, recent_lines):
+    """Who speaks the remainder of a line that grew.
+
+    The typewriter never changes speaker mid-line, so a remainder whose
+    own nameplate read came back empty belongs to whoever spoke the
+    prefix. window_verdict already lets an unread plate continue a named
+    speaker's line; without this the remainder was then cast from the
+    empty plate, and one line went out in two voices — the speaker's,
+    then the narrator's (2026-12-27 15:42). A plate that DID read is never
+    overruled."""
+    if speaker or not ext_base:
+        return speaker
+    for e in recent_lines:
+        if e["norm"] == ext_base and e["speaker"]:
+            return e["speaker"]
+    return speaker
 
 
 def window_verdict(new_norm, speaker, recent_lines):
@@ -2392,6 +2427,7 @@ class Speech:
         self.tts = backend.create_tts()
         from voice_lab.qwen import Qwen, start_with_qwen
         self.qwen = Qwen() if start_with_qwen() else None
+        self.combine_sentences = False
         if self.qwen:
             print("Qwen3-TTS enabled for dialogue and Test TTS", flush=True)
         else:
@@ -2610,13 +2646,15 @@ class Speech:
         pieces = []
         parts = [("say", text)] if literal else speech_parts(spoken_form(text))
         from voice_lab.qwen import delivery, label, shaded
+        combined = (actor and self.combine_sentences
+                    and qwen_sentence_mode(parts, True) == "combined")
         if actor and note is None:
             note = delivery(text, self.sia.polarity_scores(text)["compound"])
         for kind, val in parts:
             if kind == "play":
                 pieces.append(self.effect(val))
                 continue
-            lines = [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
+            lines = [val] if combined else [s for s in sentences(val) if _PRONOUNCEABLE.search(s)]
             # An effect, a split stage direction, or a short opening keeps
             # the old single-buffer path. Pace was computed for the whole
             # utterance above and never changes at sentence boundaries.
@@ -2626,7 +2664,9 @@ class Speech:
                     if stream and stream.cancelled.is_set():
                         return None, speed, 0
                     clip = qwen.synth(sentence, actor, note) if actor else None
-                    retry_line = bool(actor and clip is None and pieces and not streaming)
+                    # A combined Qwen failure must also restore Kokoro's
+                    # sentence splitting, even if this was the first clip.
+                    retry_line = actor and clip is None and (combined or (pieces and not streaming))
                     if clip is None and not retry_line:
                         actor = None
                         clip = self.tts.synth(sentence, voice, kokoro_speed)
@@ -3204,7 +3244,7 @@ def repeat_story(speech):
     speech.play(audio, features=features)
     story.repeated = True
     add_event("re-read", "spoken", speaker, text, voice, speed, synth_text=spoken,
-              actor=qwen_actor(speech, voice, story.dialogue))
+              **dialogue_log(speech, voice, story.dialogue))
 
 
 def qwen_cast(voice, qwen=None):
@@ -3229,6 +3269,26 @@ def qwen_actor(speech, voice, dialogue=True):
     return None
 
 
+def dialogue_log(speech, voice, dialogue=True):
+    return dict(actor=qwen_actor(speech, voice, dialogue),
+                combine=getattr(speech, "combine_sentences", False))
+
+
+def wait_for_qwen_line(speech, speaker, text):
+    """Defer early OCR prefixes without allocating a voice for a partial nameplate."""
+    if not getattr(speech, "combine_sentences", False) or len(text) > QWEN_COMBINE_LIMIT:
+        return False
+    qwen = getattr(speech, "qwen", None)
+    if not qwen or qwen.failed:
+        return False
+    if not speaker or speaker.lower() == "narrator":
+        voice = VOICES["defaults"]["narrator"]
+    else:
+        voice = VOICES["characters"].get(speaker, {}).get("voice")
+    # A previously unseen character gets a voice only after confirmation.
+    return not voice or qwen_actor(speech, voice) is not None
+
+
 def clear_direction(speech):
     if getattr(speech, "qwen", None):
         speech.qwen.continuity.clear()
@@ -3244,6 +3304,12 @@ def set_observing(speech, on):
 
 
 def reader_command(speech, cmd):
+    if cmd[0] == "qwen_combine":
+        if os.environ.get("HOYOVOICE_BACKEND") == "replay" or not speech.qwen or speech.qwen.failed:
+            raise RuntimeError("Select Qwen3-TTS to change sentence delivery.")
+        speech.combine_sentences = cmd[1]
+        print("[Qwen sentences] " + ("combined" if cmd[1] else "split"), flush=True)
+        return {"ok": True}
     if cmd[0] == "dialogue_engine":
         speech.switch_dialogue(cmd[1])
         return {"ok": True}
@@ -3285,7 +3351,7 @@ def handle_commands(speech, recent_lines):
     stopped = False
     while not commands.empty():
         cmd = commands.get_nowait()
-        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine"):
+        if cmd[0] in ("accessibility", "reader_action", "dialogue_engine", "qwen_combine"):
             result = cmd[-1]
             if not result.set_running_or_notify_cancel():
                 continue
@@ -3326,7 +3392,7 @@ def handle_commands(speech, recent_lines):
                     speech.say(e["text"], voice,
                                VOICES["characters"][char].get("speed", 1.0))
                     add_event("re-read", "spoken", char, e["text"], voice,
-                              actor=qwen_actor(speech, voice))
+                              **dialogue_log(speech, voice))
                     break
         elif cmd[0] == "setdefault":
             # narrator / female / male slots, from the dashboard's pinned
@@ -3350,7 +3416,7 @@ def handle_commands(speech, recent_lines):
                 if last:
                     speech.say(last["text"], voice)
                     add_event("re-read", "spoken", None, last["text"], voice,
-                              actor=qwen_actor(speech, voice))
+                              **dialogue_log(speech, voice))
                 else:
                     speech.say(SMOKE_LINE, voice)
         elif cmd[0] == "replay":
@@ -3359,14 +3425,33 @@ def handle_commands(speech, recent_lines):
                 voice, base = pick_voice(e["speaker"])
                 speech.say(e["text"], voice, base)
                 add_event("re-read", "spoken", e["speaker"], e["text"], voice,
-                          actor=qwen_actor(speech, voice))
+                          **dialogue_log(speech, voice))
         elif cmd[0] == "say":
             _, text, voice = cmd
             if voice not in VOICE_CATALOG and voice not in VOICES.get("custom_voices", {}):
                 continue
             speech.say(text, voice)
             add_event("test", "spoken", None, text, voice,
-                      actor=qwen_actor(speech, voice))
+                      **dialogue_log(speech, voice))
+        elif cmd[0] == "qwen_voice":
+            # The Casting picker. The webui validated both values; keep the
+            # guard, as for the default slots.
+            _, voice, actor = cmd
+            from voice_lab.direction import QWEN
+            if (voice in set(VOICE_CATALOG) | set(VOICES.get("custom_voices", {}))
+                    and actor in ("", "kokoro", *QWEN)):
+                settings = VOICES.setdefault("settings", {})
+                picks = settings.get("qwen_voices")
+                if not isinstance(picks, dict):
+                    picks = settings["qwen_voices"] = {}
+                # Keep the key when it empties: save_voices restores any
+                # settings key that is missing here from the file.
+                if actor:
+                    picks[voice] = actor
+                else:
+                    picks.pop(voice, None)
+                save_voices()
+                print(f"[cast] Qwen voice for {voice} → {actor or 'auto'}", flush=True)
         elif cmd[0] == "mute":
             _, char, muted = cmd
             av = VOICES.setdefault("always_voiced", [])
@@ -4722,7 +4807,10 @@ def main():
             typing = (last_raw_norm is not None and raw_norm != last_raw_norm
                       and raw_norm.startswith(last_raw_norm))
             last_raw_norm = raw_norm
-            if typing and not state["dialogue"].rstrip().endswith(LINE_END):
+            dialogue = screen_kind in ("spoken", "comms")
+            wait_for_line = dialogue and wait_for_qwen_line(
+                speech, state["speaker"], state["dialogue"])
+            if typing and not wait_for_line and not state["dialogue"].rstrip().endswith(LINE_END):
                 head = stream_prefix(state["dialogue"])
                 if head:
                     # the clipped head repeats identically while the rest is
@@ -4730,7 +4818,6 @@ def main():
                     # instead of waiting out the patient mid-sentence hold
                     state["dialogue"] = head
             key = (state["speaker"], normalize_text(state["dialogue"]))
-            dialogue = screen_kind in ("spoken", "comms")
             if (dialogue and held_dialogue and not fired_text_left
                     and key[1] != held_dialogue.norm
                     and held_dialogue.matches(key[1], dialogue_gray, state.get("boxes"))):
@@ -4812,6 +4899,10 @@ def main():
             complete = state["dialogue"].rstrip().endswith(LINE_END)
             if complete and not candidate_growing:
                 required = STABLE_READS
+            elif complete and wait_for_line and len(sentences(state["dialogue"])) == 1:
+                # A typewriter often pauses on the first period. Give the
+                # next sentence two more frames to appear, then move on.
+                required = STABLE_READS + 2
             elif complete:
                 # SENTENCE STREAMING: the text is still growing but pauses at
                 # a sentence boundary (HSR's typewriter pauses exactly there).
@@ -4898,6 +4989,9 @@ def main():
                 last_dup_logged = new_norm
                 continue
 
+            # before the window entry below takes the grown text
+            state["speaker"] = extension_speaker(state["speaker"], ext_base,
+                                                 recent_lines)
             speak_text = state["dialogue"]
             if ext_base:
                 # map the normalized prefix length back to a raw split point
@@ -5143,6 +5237,7 @@ def main():
                     screen_kind, "spoken", state["speaker"], speak_text,
                     voice, speed, can_replay=True, shot=True, synth_text=rendered,
                     actor=render.actor or qwen_actor(speech, voice, dialogue),
+                    combine=getattr(speech, "combine_sentences", False),
                     mixed=render.mixed)
                 if not done:
                     render.event = events[-1]

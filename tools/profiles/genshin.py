@@ -812,6 +812,18 @@ class Genshin(Profile):
     # was lost and three Eye of Graeae lines read in the narrator's
     # voice. The x-band's ceiling is COMMS_PLATE_X's floor: a plate is
     # centered, comms, or left-anchored — never two of them.
+    #
+    # That ceiling holds only while the box has no chrome. The box is
+    # CENTERED and its contents left-aligned (widest row cx 0.498 in shot
+    # #32, 0.5007 in shot_20261227_154331), so the plate's cx is a function
+    # of the line's width, not a constant: over a 0.4869-wide row it read
+    # cx=0.3001, one ten-thousandth past this band, the comms path never
+    # runs on a box with story chrome, and the second half of an Eye of
+    # Graeae line went out in the narrator's voice after the first half
+    # went out in hers (2026-12-27 15:42). With the box's own chrome on
+    # screen the band therefore runs on to PLATE_X's floor, where
+    # find_plate takes over for the shortest lines; the alignment test
+    # below is what tells a plate from a stray label either way.
     LEFT_PLATE_X = (0.15, 0.30)
     # plate left edge relative to the rows': measured 0.0005-0.0011 across
     # the three shots; the same tolerance the comms alignment test uses,
@@ -830,10 +842,12 @@ class Genshin(Profile):
             return None
         pool = [b for b in blocks if b["confidence"] >= self.PLATE_MIN_CONF
                 and b["text"].strip() not in self.IGNORE]
+        ceiling = (self.PLATE_X[0] if self.trusts_dialogue(blocks)
+                   else self.LEFT_PLATE_X[1])
         plates = [b for b in pool
                   if self.PLATE_Y[0] <= b["y"] + b["h"] / 2 <= self.PLATE_Y[1]
                   and self.LEFT_PLATE_X[0] <= b["x"] + b["w"] / 2
-                  < self.LEFT_PLATE_X[1] and b["w"] <= self.PLATE_MAX_W]
+                  < ceiling and b["w"] <= self.PLATE_MAX_W]
         if len(plates) != 1:
             return None
         plate = plates[0]

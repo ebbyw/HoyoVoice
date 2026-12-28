@@ -1,4 +1,5 @@
 """Run via .venv Python. The live reader is real, devices and voices are simulated."""
+import json
 import os
 from pathlib import Path
 import sys
@@ -119,9 +120,11 @@ def main():
         assert (named["af_bella"], named["af_heart"]) == ("af_bella", "Serena")
         speech.qwen.voices = frozenset()
         client = client_for(shared)
-        assert b"Dialogue engine" in client.get("/").data
+        page = client.get("/").data
+        assert b"Dialogue engine" in page and b"Combine sentences" in page
         response = client.get("/api/state").get_json()
         assert response["dialogue_engine"] == "qwen" and response["can_switch_engine"]
+        assert response["combine_sentences"] is False
         assert response["qwen_voices"]["af_heart"] == "Serena"
         assert response["qwen_voices"]["af_bella"] == f"Serena · {shade}"
         assert response["qwen_status"].startswith("Qwen3-TTS")
@@ -136,6 +139,43 @@ def main():
             ("af_heart", "Serena"), ("af_heart", None)]
         report = client.get("/log.txt").get_data(as_text=True)
         assert "Serena (qw)" in report and "af_heart (ko)" in report
+        # The Casting picker pins or remaps one Kokoro voice through the reader queue.
+        shared["voices"]["settings"] = live.VOICES["settings"]
+        assert b"Qwen voice" in client.get("/").data
+        assert response["qwen_presets"][0] == "Serena"
+        assert response["qwen_auto"]["af_heart"] == "Serena"
+
+        def pick(voice, actor):
+            status = client.post("/api/qwen-voice",
+                                 json={"voice": voice, "actor": actor}).status_code
+            live.handle_commands(speech, [])
+            return status, client.get("/api/state").get_json()
+
+        status, state = pick("af_heart", "kokoro")
+        assert status == 200 and state["qwen_overrides"] == {"af_heart": "kokoro"}
+        assert state["qwen_voices"]["af_heart"] is None
+        assert live.qwen_actor(speech, "af_heart") is None
+        assert pick("af_heart", "Vivian")[1]["qwen_voices"]["af_heart"] == "Vivian"
+        status, state = pick("af_heart", "")
+        assert state["qwen_overrides"] == {} and state["qwen_voices"]["af_heart"] == "Serena"
+        # An emptied map is still written, or the saved pin would come back.
+        saved = json.loads(live.VOICES_PATH.read_text(encoding="utf-8"))
+        assert saved["settings"]["qwen_voices"] == {}
+        assert pick("af_heart", "Nobody")[0] == 400
+        # "Auto" names what the voice gets: its own Qwen copy once the worker
+        # has its print, a preset and shade until then. A preset and shade
+        # typed into voices.json shows as picked; a misspelled one does not.
+        assert state["qwen_auto"]["af_bella"] == f"Serena · {shade}"
+        speech.qwen.voices = frozenset({"af_bella"})
+        with patch.dict(live.VOICES["settings"],
+                        qwen_voices={"af_bella": "Ryan deep", "af_sky": "Ryan nope"}):
+            state = client.get("/api/state").get_json()
+        assert state["qwen_auto"]["af_bella"] == "af_bella"
+        assert state["qwen_voices"]["af_bella"] == "Ryan · deep"
+        assert state["qwen_overrides"] == {"af_bella": "Ryan deep"}
+        speech.qwen.voices = frozenset()
+        assert pick("not_a_voice", "kokoro")[0] == 400
+        assert live.VOICES["settings"]["qwen_voices"] == {}
         old = speech.qwen
         old.cached.side_effect = RuntimeError("CUDA out of memory: private details")
         speech.synth("Fallback.", "af_heart", dialogue=True)
@@ -154,6 +194,9 @@ def main():
         def switch(name):
             return client.post("/api/dialogue-engine", json={"engine": name}).status_code
 
+        def combine(enabled):
+            return client.post("/api/qwen-combine", json={"enabled": enabled}).status_code
+
         started, release = Event(), Event()
 
         def warm(*args):
@@ -164,6 +207,8 @@ def main():
         with patch.object(live.commands, "put", dispatch), \
                 patch("voice_lab.qwen.Qwen._request", side_effect=warm):
             assert switch("bad") == 400
+            assert combine("false") == 400 and combine(1) == 400
+            assert combine(True) == 409  # worker has failed
             assert switch("qwen") == 200 and old.closed and started.wait(3)
             assert client.get("/api/state").get_json()["dialogue_engine"] == "loading"
             release.set()
@@ -171,10 +216,16 @@ def main():
             with worker.lock:
                 assert worker.ready
             assert client.get("/api/state").get_json()["dialogue_engine"] == "qwen"
+            with patch.dict(os.environ, HOYOVOICE_BACKEND="replay"):
+                assert combine(True) == 409
+            assert combine(True) == 200
+            assert client.get("/api/state").get_json()["combine_sentences"] is True
+            assert speech.qwen is worker
             speech.player.playing = True
             assert switch("kokoro") == 409 and speech.qwen is worker
             speech.player.playing = False
             assert switch("kokoro") == 200 and worker.closed and speech.qwen is None
+            assert combine(True) == 409
             with patch("voice_lab.qwen.setup_hint", return_value="Run setup."):
                 assert switch("qwen") == 409
                 state = client.get("/api/state").get_json()
@@ -183,6 +234,76 @@ def main():
             with patch.dict(os.environ, HOYOVOICE_BACKEND="replay"):
                 assert switch("qwen") == 409
                 assert not client.get("/api/state").get_json()["can_switch_engine"]
+
+        # Test TTS, live playback and saved log labels use the same policy.
+        speech = make_reader(engine)
+        worker = speech.qwen
+        worker.cached = Mock(return_value=np.full(26000, .2, dtype="float32"))
+        client = client_for(dict(shared, speech=speech))
+        line = "Look out! The bridge is falling."
+        with patch.object(live.commands, "put", dispatch), patch.object(speech, "play"):
+            for enabled in (False, True, False):
+                assert combine(enabled) == 200
+                worker.cached.reset_mock()
+                assert client.post("/api/say", json={"voice": "af_heart", "text": line}).status_code == 200
+                expected = [line] if enabled else ["Look out!", "The bridge is falling."]
+                assert [c.args[0] for c in worker.cached.call_args_list] == expected
+                assert all(c.args[1:] == ("Serena", CUES["urgent"]) for c in worker.cached.call_args_list)
+            assert not worker.continuity.recent
+            modes = [e["sentence_mode"] for e in client.get("/api/state").get_json()["events"][-3:]]
+            assert modes == ["split", "combined", "split"]
+            report = client.get("/log.txt").get_data(as_text=True)
+            assert "[combined]" in report and "[split]" in report
+            assert combine(True) == 200
+
+        engine.calls.clear()
+        worker.cached.reset_mock()
+        with patch.dict(live.VOICES["settings"], qwen_voices={"af_heart": "kokoro"}):
+            speech.synth(line, "af_heart", dialogue=True)
+        speech.synth(line, "af_heart")
+        assert len(engine.calls) == 4 and not worker.cached.called
+        stream = live.DialogueRender()
+        stream.cancelled.set()
+        speech.synth(line, "af_heart", stream=stream, dialogue=True)
+        assert not worker.cached.called
+        long_line = "Wait! " + "The river is rising. " * 11
+        stream = live.DialogueRender()
+        stream.run(speech, long_line, "af_heart", 1., True)
+        assert len(stream.take()[0]) == 12
+        worker.cached.reset_mock()
+        speech._effects["bell.wav"] = np.ones(250, dtype="float32")
+        with patch.dict(live.VOICES["settings"], sound_effects={"bell": "bell.wav"}):
+            speech.synth("Wait! *bell* Let's go.", "af_heart", dialogue=True)
+            assert [c.args[0] for c in worker.cached.call_args_list] == ["Wait!", "Let's go."]
+        worker.cached.side_effect = OSError("lost GPU")
+        engine.calls.clear()
+        speech.synth(line, "af_heart", dialogue=True)
+        assert [c[0] for c in engine.calls] == ["Look out!", "The bridge is falling."]
+
+        # The first sentence briefly stabilizes before OCR sees the rest.
+        # Never play or remember the opening twice, even with a VO veto.
+        opening = "The harbor is quiet."
+        whole = opening + " Where did everyone go?"
+        for voiced in (False, True):
+            speech = make_reader(engine)
+            speech.combine_sentences = True
+            speech.qwen.cached = Mock(return_value=np.full(26000, .2, dtype="float32"))
+            text = ["The harbor", opening, opening, opening + " Whe", opening + " Where did",
+                    opening + " Where did everyone"] + [whole] * 4
+            with conversation([(dialogue(t), True, None) for t in text]), \
+                    patch.object(live, "Speech", return_value=speech), \
+                    patch.object(speech, "warm_qwen"), \
+                    patch.object(live, "speculate_synth", return_value=True), \
+                    patch.object(live, "is_voiced", return_value=voiced):
+                run_frames()
+                assert [c.args[0] for c in speech.qwen.cached.call_args_list] == [whole]
+                assert len(speech.player.clips) == len(speech.qwen.continuity.recent) == int(not voiced)
+                if not voiced:
+                    assert live.events[-1]["sentence_mode"] == "combined"
+                    assert len(speech.player.clips[0]) == 26000
+                    live.repeat_story(speech)
+                    assert speech.qwen.cached.call_args.args[0] == whole
+                    assert len(speech.qwen.continuity.recent) == 1
 
         # Replace a short, buffered opening on failure. If already streamed,
         # report that both engines contributed to the line.

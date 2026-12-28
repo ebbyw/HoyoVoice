@@ -77,7 +77,7 @@ SHADES = {"": (0, 0), "low": (-2, -1.5), "light": (2, 1.5), "dark": (0, -2), "br
           "deep": (-3.5, -2.5), "high": (3.5, 2.5), "husky": (-2, 1)}
 
 
-def _override(voice, overrides):
+def override_for(voice, overrides):
     """(preset, shade) from settings.qwen_voices, (None, "") to keep Kokoro,
     or None when there is no usable entry."""
     choice = overrides.get(voice) if isinstance(overrides, dict) else None
@@ -103,7 +103,7 @@ def actor_for(voice, overrides=None, prints=()):
     """The Qwen speaker for this saved voice's dialogue, None to keep Kokoro.
     `prints` are the voices the worker loaded a voice print for: each of
     those speaks as itself. Any other borrows a preset."""
-    choice = _override(voice, overrides)
+    choice = override_for(voice, overrides)
     if choice:
         return choice[0]
     return voice if voice in prints else _automatic(voice)
@@ -127,7 +127,7 @@ def shade_for(voice, overrides=None, catalog=(), prints=()):
     """The shade this voice's Qwen dialogue is rendered with, "" for none.
     The catalog is every stock voice, in an order that does not change.
     Only a borrowed preset needs one: a voice with a print is already its own."""
-    choice = _override(voice, overrides)
+    choice = override_for(voice, overrides)
     if choice:
         return choice[1]
     return "" if voice in prints else _shades(tuple(catalog)).get(voice, "")
