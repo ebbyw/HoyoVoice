@@ -860,12 +860,18 @@ class Genshin(Profile):
                             and self._BOX_CHROME.match(b["text"].strip())
                             for b in self.confident(blocks)))
 
-    def combat_line(self, blocks, name, text):
-        """Demand the actual plate, even when regular OCR can infer a speaker."""
-        if (not name or not text.endswith((".", "!", "?")) or text.endswith("..")
+    def combat_line(self, blocks, name, text, *, drawn=False):
+        """Demand the actual plate, even when regular OCR can infer a speaker.
+
+        A plate nobody could read (`???`) has no text to demand. `drawn`
+        is the caller's word that its gold ink is on this frame — the
+        pixel test behind world_plate_slot — and stands in for the match."""
+        if (not text.endswith((".", "!", "?")) or text.endswith("..")
                 or not 2 <= len(text) <= 100 or not any(c.isalpha() for c in text)
                 or not self.combat_hud(blocks)):
             return False
+        if not name:
+            return drawn
         return any(b["text"].strip() == name and b["confidence"] >= .90
                    and self.PLATE_Y[0] <= b["y"] + b["h"] / 2 <= self.PLATE_Y[1]
                    and self.LEFT_PLATE_X[0] <= b["x"] + b["w"] / 2 <= self.PLATE_X[1]
