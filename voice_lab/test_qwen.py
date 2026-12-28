@@ -13,7 +13,7 @@ from . import qwen_worker
 from .benchmark import measure, shades
 from .direction import CAST, CUES, QWEN
 from .qwen import (SHADES, Continuity, Qwen, actor_for, delivery, label, setup_hint,
-                   shade_for, start_with_qwen)
+                   shade_for, start_realtime, start_with_qwen)
 
 
 class StartupTests(unittest.TestCase):
@@ -39,9 +39,31 @@ class StartupTests(unittest.TestCase):
             (Path(tmp) / "speech_tokenizer/model.safetensors").unlink()
             self.assertFalse(start_with_qwen())
 
-    def test_mac_opt_in_and_replay(self):
-        with patch("sys.platform", "darwin"), patch.dict(
+    def test_realtime_needs_verified_windows_install(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("sys.platform", "win32"), \
+                patch("voice_lab.qwen.HOME", Path(tmp)), patch("voice_lab.qwen.setup_hint", return_value=""):
+            worker = Path(tmp) / "rtx/realtime/Scripts/python.exe"
+            worker.parent.mkdir(parents=True)
+            worker.touch()
+            self.assertFalse(start_realtime())
+            (worker.parent.parent / "verified").touch()
+            self.assertTrue(start_realtime())
+            worker.unlink()
+            self.assertFalse(start_realtime())
+
+    def test_mac_install_override_and_replay(self):
+        with tempfile.TemporaryDirectory() as tmp, patch("voice_lab.qwen.HOME", Path(tmp)), \
+                patch("sys.platform", "darwin"), patch.dict(
                 os.environ, HOYOVOICE_BACKEND="", HOYOVOICE_DIALOGUE=""):
+            self.assertFalse(start_with_qwen())
+            worker = Path(tmp) / "venv/bin/python"
+            worker.parent.mkdir(parents=True)
+            worker.touch()
+            self.assertFalse(start_realtime())
+            (Path(tmp) / "qwen.files").touch()
+            self.assertTrue(start_with_qwen())
+            self.assertTrue(start_realtime())
+            os.environ["HOYOVOICE_DIALOGUE"] = "kokoro"
             self.assertFalse(start_with_qwen())
             os.environ["HOYOVOICE_DIALOGUE"] = "qwen"
             self.assertTrue(start_with_qwen())

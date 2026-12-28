@@ -168,6 +168,27 @@ class RealtimeTests(unittest.TestCase):
             self.assertEqual(live.events[-1]["actor"], "Serena")
             self.assertEqual(len(speech.player.clips), 2)
 
+    def test_narration_card_keeps_the_realtime_voice(self):
+        from test_hsr_choice_speaker import PROMPT
+        speech = reader()
+        told = "The harbor fell silent as the last ferry left the pier. Nobody waved."
+        card = [block(told, .30, .50, w=.40, h=.03), PROMPT[-1]]
+
+        def generate(text, actor, note, *, stream):
+            stream.publish_pcm(BLOCK, actor)
+            return BLOCK
+
+        speech.qwen.synth = Mock(side_effect=generate)
+        with conversation([(card, True, None)] * 5), patch.object(live, "Speech", return_value=speech), \
+                patch.object(speech, "warm_qwen"), patch.object(live, "is_voiced", return_value=False):
+            run_frames()
+            actor = live.qwen_cast("bm_george", speech.qwen)[0]
+            self.assertEqual([call.args[:2] for call in speech.qwen.synth.call_args_list], [(told, actor)])
+            self.assertEqual([e["action"] for e in live.events], ["narration"])
+            self.assertEqual(live.events[-1]["actor"], actor)
+            self.assertEqual(live.events[-1]["sentence_mode"], "realtime")
+            self.assertEqual(len(speech.player.clips), 1)
+
     def test_genshin_wrapped_rows_and_new_nameplate(self):
         from test_genshin_chrome import CHROME, block as box
         from test_cast_playback import reader as capture
