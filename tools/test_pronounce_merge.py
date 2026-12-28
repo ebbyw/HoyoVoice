@@ -72,7 +72,26 @@ def test_merge_writes_through_a_temp_file():
         "the live file must still be the old one until the swap"
 
 
+def test_continuous_pronunciations():
+    # The starter file is used before the first merge. A stale full-name
+    # entry also masks the fix for Shinobu on her own.
+    starter = json.loads((pn.ROOT / "voices.example.json").read_text(encoding="utf-8"))
+    initial = starter["settings"]["pronunciations"]
+    shipped = {**pn.FIXES, **pn.TERMS}
+    words = ("Gilgamesh Arataki Shinobu Chiori Citlali Faruzan Freminet Mualani "
+             "Tighnari Aglaea Temari Barbatos Dunyarzad Inazuman Kichiboushi "
+             "Lawachurl Dodoco Bartholos Arcana Orobaxi").split()
+    for name in words:
+        assert shipped[name].isalpha(), name
+        assert initial[name] == shipped[name], name
+    full = shipped["Kuki Shinobu"]
+    assert initial["Kuki Shinobu"] == full
+    first, last = full.split()
+    assert first.isalpha() and last == shipped["Shinobu"]
+
+
 if __name__ == "__main__":
+    test_continuous_pronunciations()
     test_merge_keeps_user_keys_and_names_replacements()
     test_merge_writes_through_a_temp_file()
     print("ok")
