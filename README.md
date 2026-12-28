@@ -14,6 +14,8 @@ Run `.\Qwen.cmd setup` once in PowerShell to install the optional GPU worker and
 
 Open the [dashboard](http://127.0.0.1:8470/#enginePanel) and find **Dialogue engine** above **Analytics**. Wait for **Qwen3-TTS ready** or select **Kokoro** for this session. The log shows which voice spoke each line. For a two-character audition without the game, run `.\Qwen.cmd scene`. See the [Windows guide](voice_lab/Windows.md) for casting, timing and startup overrides.
 
+To try **Qwen Realtime** on an existing RTX installation, stop the reader, run `.\Qwen.cmd realtime` once, then start the reader and enable **Qwen Realtime** in **Dialogue engine**. It streams one speaker’s dialogue across sentences and wrapped rows. See [Realtime setup and comparison](voice_lab/Windows.md#try-qwen-realtime).
+
 ### Optional voice comparison on Apple Silicon
 
 [Voice Lab](voice_lab/README.md) auditions Kokoro, Qwen3-TTS and VoxCPM2 on the same dialogue with neutral, automatic or manual direction. It runs separately from the game reader. Open **SetupVoiceLab.command** to prepare the local models.

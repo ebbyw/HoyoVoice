@@ -7,11 +7,12 @@ if /i "%~1"=="setup" goto setup
 if not exist "%PY%" goto missing
 if /i "%~1"=="stop" goto stop
 if not exist ".voice-lab\rtx\model\speech_tokenizer\model.safetensors" goto missing
+if /i "%~1"=="realtime" goto realtime
 if /i "%~1"=="start" goto start
 if /i "%~1"=="benchmark" goto benchmark
 if /i "%~1"=="scene" goto scene
 if /i "%~1"=="shades" goto shades
-echo Usage: Qwen.cmd setup ^| benchmark ^| scene ^| shades ^| start ^| stop
+echo Usage: Qwen.cmd setup ^| realtime ^| benchmark ^| scene ^| shades ^| start ^| stop
 pause
 exit /b 1
 
@@ -33,6 +34,10 @@ if errorlevel 1 (
 )
 echo Start HoyoVoice normally. Check Dialogue engine above Analytics on the dashboard.
 exit /b 0
+
+:realtime
+"%PY%" -m voice_lab.setup_rtx --realtime
+exit /b %errorlevel%
 
 :benchmark
 "%PY%" -u -m voice_lab.benchmark

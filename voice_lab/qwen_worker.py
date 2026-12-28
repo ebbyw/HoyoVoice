@@ -136,7 +136,67 @@ def load():
     return render, voices
 
 
-def serve():
+def load_realtime():
+    if sys.platform == "win32":
+        dtype = cuda_device()
+        from faster_qwen3_tts import FasterQwen3TTS
+        model = FasterQwen3TTS.from_pretrained(
+            str(WEIGHTS), backend="torch", device="cuda", dtype=dtype,
+            attn_implementation="sdpa", local_files_only=True)
+        # The streaming library keeps the Qwen model it wraps as `model`
+        # and looks a speaker up in that model's table on every call.
+        voices = extra_voices(_torch_voices, model.model)
+
+        def render_cuda(text, speaker, note, limit):
+            for audio, rate, _ in model.generate_custom_voice_streaming(
+                    text=text, speaker=speaker, language="English", instruct=note,
+                    max_new_tokens=limit, chunk_size=8):
+                yield audio, rate
+        return render_cuda, voices
+
+    from .engines import MacEngines
+    model = MacEngines().load("qwen")
+    voices = extra_voices(_mlx_voices, model)
+
+    def render(text, speaker, note, limit):
+        # Send the complete prompt to CustomVoice, bypassing the generic
+        # line splitter. The codec keeps its state between output blocks.
+        for result in model.generate_custom_voice(
+                text=text, speaker=speaker, language="english", instruct=note,
+                max_tokens=limit, stream=True, streaming_interval=.48, verbose=False):
+            yield result.audio, result.sample_rate
+    return render, voices
+
+
+def realtime_blocks(render, text, speaker, note):
+    """Keep one gain for the take. The last codec block may be empty."""
+    import numpy as np
+    gain = None
+    total = 0
+    limit = min(960, max(120, len(text) * 3))
+    for samples, rate in render(text, speaker, note, limit):
+        block = np.asarray(samples, dtype="<f4").reshape(-1)
+        if not block.size:
+            continue
+        total += len(block)
+        if rate != 24000 or total > 24000 * 80 or not np.isfinite(block).all():
+            raise ValueError("Invalid Qwen Realtime output")
+        peak = float(np.max(np.abs(block)))
+        if gain is None:
+            if peak < .001:
+                continue
+            gain = min(3., .105 / float(np.sqrt(np.mean(block ** 2))), .96 / peak)
+        # Leave the quieter samples linear and soften exceptional peaks.
+        audio = block * gain
+        loud = np.abs(audio) > .85
+        audio[loud] = np.sign(audio[loud]) * (
+            .85 + .15 * np.tanh((np.abs(audio[loud]) - .85) / .15))
+        yield audio
+    if gain is None:
+        raise ValueError("Qwen Realtime returned no speech")
+
+
+def serve(realtime=False):
     # Libraries can print progress on stdout. Reserve a framed line for replies.
     output = sys.stdout
     sys.stdout = sys.stderr
@@ -144,10 +204,20 @@ def serve():
     from .engines import normalize_audio
 
     try:
-        render, voices = load()
+        render, voices = load_realtime() if realtime else load()
         print(VOICES + json.dumps(voices), file=output, flush=True)
         for request in sys.stdin:
             text, speaker, note = json.loads(request)
+            if realtime:
+                for block in realtime_blocks(render, text, speaker, note):
+                    payload = base64.b64encode(block).decode("ascii")
+                    print(PREFIX + "PCM " + payload, file=output, flush=True)
+                    # A one-byte acknowledgement lets Stop and late game VO
+                    # cancel at the next block without killing a warm worker.
+                    if sys.stdin.readline() != "+\n":
+                        break
+                print(PREFIX + "END", file=output, flush=True)
+                continue
             samples, rate = render(text, speaker, note, min(720, max(120, len(text) * 3)))
             if rate != 24000:
                 raise ValueError(f"Expected 24 kHz, got {rate} Hz")
@@ -166,4 +236,4 @@ if __name__ == "__main__":
         prepare()
     else:
         os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
-        serve()
+        serve(realtime=sys.argv[1:] == ["--realtime"])

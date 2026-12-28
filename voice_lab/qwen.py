@@ -17,7 +17,9 @@ from .direction import CAST, CUES, QWEN, context_cue
 from .qwen_worker import MODEL_FILES, PREFIX, VOICES, WEIGHTS
 
 
-def worker_python():
+def worker_python(realtime=False):
+    if realtime and sys.platform == "win32":
+        return HOME / "rtx/realtime/Scripts/python.exe"
     return HOME / ("venv/bin/python" if sys.platform == "darwin" else "rtx/venv/Scripts/python.exe")
 
 
@@ -29,6 +31,13 @@ def setup_hint():
     elif not worker_python().is_file() or any(not (WEIGHTS / name).is_file() for name in MODEL_FILES):
         return r"Run .\Qwen.cmd setup in this HoyoVoice folder, then try again."
     return ""
+
+
+def realtime_hint():
+    if sys.platform == "win32" and (not worker_python(True).is_file()
+                                     or not (HOME / "rtx/realtime/verified").is_file()):
+        return r"Run .\Qwen.cmd realtime once in this HoyoVoice folder."
+    return setup_hint()
 
 
 def start_with_qwen():
@@ -214,7 +223,8 @@ class Continuity:
 class Qwen:
     """One request at a time, bounded RAM cache, no port or persistent dialogue log."""
 
-    def __init__(self):
+    def __init__(self, realtime=False):
+        self.realtime = realtime
         self.proc = None
         self.continuity = Continuity()
         self.lock = Lock()
@@ -226,17 +236,18 @@ class Qwen:
         self.cached = lru_cache(maxsize=32)(self._request)
 
     def _start(self):
-        py = worker_python()
+        py = worker_python(self.realtime)
         if not py.is_file():
             raise RuntimeError("Missing Qwen environment. Run setup first.")
         env = dict(os.environ, PYTHONUTF8="1", HF_HOME=str(HOME / "huggingface"),
                    HF_HUB_OFFLINE="1", TOKENIZERS_PARALLELISM="false")
         self.proc = subprocess.Popen(
-            [str(py), "-u", "-m", "voice_lab.qwen_worker"], cwd=ROOT, env=env,
+            [str(py), "-u", "-m", "voice_lab.qwen_worker"] +
+            (["--realtime"] if self.realtime else []), cwd=ROOT, env=env,
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
-    def _request(self, text, speaker, note):
+    def _request(self, text, speaker, note, stream=None):
         cold = self.proc is None
         if cold:
             self._start()
@@ -244,7 +255,10 @@ class Qwen:
             raise RuntimeError("Qwen worker closed.")
         proc = self.proc
         # A failed driver or a runaway generation must not hang the reader.
-        deadline = Timer(120 if cold else 30, proc.kill)
+        blocks = []
+        started = perf_counter()
+        deadline = Timer((240 if cold else 120) if self.realtime else (120 if cold else 30),
+                         proc.kill)
         deadline.daemon = True
         deadline.start()
         try:
@@ -257,23 +271,52 @@ class Qwen:
                     data = line[len(PREFIX):].strip()
                     if data.startswith(b"ERROR "):
                         raise RuntimeError(data.decode("utf-8", "replace"))
+                    if self.realtime:
+                        if data == b"END":
+                            if stream and stream.cancelled.is_set():
+                                return None
+                            if not blocks:
+                                raise ValueError("Empty Realtime response")
+                            return np.concatenate(blocks)
+                        if not data.startswith(b"PCM "):
+                            raise ValueError("Unexpected Realtime reply")
+                        data = data[4:]
                     audio = np.frombuffer(base64.b64decode(data, validate=True), dtype="<f4")
                     if not audio.size or not np.isfinite(audio).all():
                         raise ValueError("Invalid Qwen audio")
-                    return audio
+                    if not self.realtime:
+                        return audio
+                    cancelled = stream and stream.cancelled.is_set()
+                    proc.stdin.write(b"-\n" if cancelled else b"+\n")
+                    proc.stdin.flush()
+                    if not cancelled:
+                        if not blocks:
+                            self.first_ms = round(1000 * (perf_counter() - started))
+                        blocks.append(audio)
+                        if stream:
+                            stream.publish_pcm(audio, speaker)
             raise RuntimeError("Qwen worker stopped or timed out. See the log.")
         finally:
             deadline.cancel()
 
-    def synth(self, text, speaker, note):
+    def synth(self, text, speaker, note, *, stream=None):
         with self.lock:
             if self.failed or self.closed:
                 return None
             start = perf_counter()
             try:
-                audio = self.cached(text, speaker, note)
+                if self.realtime:
+                    if stream and stream.cancelled.is_set():
+                        return None
+                    audio = self._request(text, speaker, note, stream)
+                    if audio is None:
+                        return None
+                else:
+                    audio = self.cached(text, speaker, note)
                 ms = round(1000 * (perf_counter() - start))
                 self.status = f"Qwen3-TTS · {speaker} · {ms} ms for {len(audio) / 24000:.1f}s"
+                if self.realtime:
+                    self.status += f" · Realtime · first block {self.first_ms} ms"
                 self.ready = True
                 print(f"[{self.status}]", flush=True)
                 return audio
@@ -288,11 +331,26 @@ class Qwen:
 
     def close(self):
         self.closed = True
-        proc = self.proc
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-        with self.lock:
-            self._stop()
+        # EOF lets an idle Python worker release its native resources.
+        # A busy worker may be in the middle of a GPU call.
+        if self.lock.acquire(blocking=False):
+            try:
+                proc = self.proc
+                if proc is not None and proc.poll() is None:
+                    try:
+                        proc.stdin.close()
+                        proc.wait(timeout=1)
+                    except (OSError, subprocess.TimeoutExpired):
+                        pass
+                self._stop()
+            finally:
+                self.lock.release()
+        else:
+            proc = self.proc
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+            with self.lock:
+                self._stop()
 
     def _stop(self):
         proc, self.proc = self.proc, None
