@@ -539,13 +539,21 @@ class HSR(Profile):
         rows = [_bounds(row) for row in self._cluster_rows(body)]
         if not rows or rows[0]["w"] < 0.12:
             return None
+        # Armor centers its caption. Both pages of rec_20261231_122921
+        # wrap at the same left margin (.186–.187), leaving the short
+        # second line centered near .28. Require one layout throughout.
+        centered = all(abs(r["x"] + r["w"] / 2 - 0.5) <= 0.02 for r in rows)
+        wrapped = (len(rows) >= 2
+                   and all(abs(r["x"] - 0.187) <= 0.01
+                           and r["x"] + r["w"] <= 0.825 for r in rows))
+        if not (centered or wrapped):
+            return None
         # The first line sits directly below the pager. Allow one
         # caption pitch between lines, never bridge a missing row.
         previous = None
         for row in rows:
             cy = row["y"] + row["h"] / 2
-            if (abs(row["x"] + row["w"] / 2 - 0.5) > 0.02
-                    or (previous is None and cy < 0.315)
+            if ((previous is None and cy < 0.315)
                     or (previous is not None and previous - cy > 0.045)):
                 return None
             previous = cy

@@ -64,7 +64,9 @@ OCR boxes use normalized coordinates from the bottom left. For a screenshot
 point use x / width and 1 − y / height. For OCR rows compare y + h / 2.
 Measure several frames. Identify stationary cues independently of the story
 text, then bound the content. Check split lines, clipped edges, counters,
-faint labels and control icons. Explain thresholds with the closest observed
+faint labels and control icons. Compare a short caption with a wrapped
+one. In Star Rail, Armor centers one line while Bangboo Star Upgrade
+aligns both lines on the left and keeps the same title across pages. Explain thresholds with the closest observed
 good and bad examples. Avoid matching a specific quest sentence.
 
 Write a runnable `tools/test_*.py` with invented prose at measured positions.
