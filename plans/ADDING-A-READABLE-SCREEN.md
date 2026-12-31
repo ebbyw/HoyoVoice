@@ -47,7 +47,8 @@ in `live.py` to check whether another reader already consumes the frame.
 
 | Desired behavior | Entry point and example |
 |---|---|
-| Narrator reads a scrolling document | `classify_quickread` returns ordered text rows. See [Star Rail posts](../tools/test_hsr_posts.py). |
+| Narrator reads a scrolling document | `classify_quickread` returns ordered text rows. See [Genshin articles](../tools/test_genshin_readable.py). |
+| A byline and individual comment authors | `classify_post` pairs each row with a username. Verify the author’s reply uses their post voice. OCR-only snapshots omit comments because the [Star Rail post reader](../tools/test_hsr_posts.py) needs pixel brightness to separate names from prose. |
 | Text repeats on separate pages | `reader_page` scopes duplicate checks. See [trial guides](../tools/test_genshin_trial.py). |
 | Opening a different document cancels queued speech | `reader_document` returns a stable title included in the rows. Keep it unchanged during scrolling. |
 | Each sender has a voice | `classify_chat` returns ordered (sender, text) pairs. See [messages](../tools/test_hsr_messages.py). |

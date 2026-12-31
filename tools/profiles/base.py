@@ -587,6 +587,10 @@ class Profile:
         """Profile/info screens. Returns body texts in reading order."""
         return None
 
+    def classify_post(self, blocks, gray):
+        """Social post as (username, row) pairs. None sender means a clipped label."""
+        return None
+
     def classify_chat(self, blocks):
         """Message/group-chat panel. Returns [(sender, text), …] or None."""
         return None

@@ -21,6 +21,7 @@ import unicodedata
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import groupby
 from pathlib import Path
 
 # Windows redirects stdout/stderr through cp1252 by default, and our log
@@ -1913,6 +1914,10 @@ def _reader_known(n, keys):
     the same row read slightly differently."""
     if n in keys:
         return True
+    if isinstance(n, tuple):
+        # Identical comments by two different accounts are both real.
+        who, text = n
+        return _reader_known(text, {t for user, t in keys if user == who})
     # A scrolled panel clips its TOP message, so the tail of one already
     # read comes back as its own bubble ("City right now" from "…is in
     # Seafeld City right now"). Fuzzy ratio can't see that — a short
@@ -1923,7 +1928,36 @@ def _reader_known(n, keys):
     return any(same_line(n, o, 0.9) for o in keys)
 
 
-def reader_release(items, prev, seen, hold=True, sender=None):
+def post_continuation(items, previous, known):
+    """Keep the sender of a comment whose label just scrolled off the top."""
+    if not previous or not same_line(normalize_text(previous[0][1]),
+                                     normalize_text(items[0][1])):
+        known.clear()
+        previous = []
+    # At 27s a reply's last line disappeared for three reads, then
+    # returned without its label. Prefer remembered text to the tail.
+    # The same handle appeared as DreamToNaught and Dream ToNaught.
+    # Preserve punctuation and digits: No Copypasta and NoCopypasta+1
+    # are two different commenters in this recording.
+    handles = {name.replace(" ", ""): name for name, _ in previous if name}
+    tail = previous[-1][0] if len(previous) > 1 else None
+    for i, (name, text) in enumerate(items):
+        old = known.get(normalize_text(text))
+        if name is None:
+            tail = old or tail
+            items[i] = (tail, text)
+        else:
+            name = handles.setdefault(name.replace(" ", ""), name)
+            # A thin initial I can vanish as the thread moves. Only
+            # reconcile the label when the same comment overlaps.
+            if i and old and len(name) >= 8 and old.lstrip("I") == name.lstrip("I"):
+                name = old
+            items[i] = (name, text)
+    known.update((normalize_text(t), name) for name, t in items[1:] if name)
+    return items
+
+
+def reader_release(items, prev, seen, hold=True, sender=None, *, post=False):
     """One frame of a reading panel → (rows to queue, this frame's rows,
     whether a row is being waited for).
 
@@ -1963,25 +1997,36 @@ def reader_release(items, prev, seen, hold=True, sender=None):
     message scrolling into view; either way the rows after it have been
     spoken and waiting cannot put it back in front of them.
     """
-    cur = {normalize_text(t) for _, t in items}
+    def identity(spk, text):
+        return (spk, text) if post else text
+
+    def matches(a, b):
+        if type(a) is not type(b):
+            return False
+        if post:
+            return a[0] == b[0] and same_line(a[1], b[1], 0.92)
+        return same_line(a, b, 0.92)
+
+    cur = {identity(spk, normalize_text(t)) for spk, t in items}
     # exact membership first: on a motionless panel every row is
     # byte-identical to last frame, and the fuzzy scan is O(rows²)
     settled = {c for c in cur
-               if c in prev or any(same_line(c, p, 0.92) for p in prev)}
+               if c in prev or any(matches(c, p) for p in prev)}
     rows = []               # (ready to queue, sender, text, key), unread only
     batch = set()           # their keys: a row repeated on this frame is one
     behind = 0              # rows[:behind] have a row already read under them
     for spk, t in items:
         tn = normalize_text(t)
-        ready = tn in settled
+        ready = identity(spk, tn) in settled
         if ready and sender is not None:
             spk = sender(spk)
         # dedupe on text alone for substantial messages — sender label
         # jitter must not requeue the same message; keep sender in the key
         # only for short echoes ("ok")
         n = tn if len(tn) >= 12 else normalize_text((spk or "") + t)
-        if len(n) <= 2:
+        if len(n) <= 2 or (post and not tn):
             continue
+        n = identity(spk, n)
         if _reader_known(n, seen):
             behind = len(rows)
         elif not _reader_known(n, batch):
@@ -2365,7 +2410,7 @@ VOICE_POOLS = {
 }
 
 
-def auto_cast(speaker, gender):
+def auto_cast(speaker, gender, *, avoid=()):
     used = {c["voice"] for c in VOICES["characters"].values()}
     used.update(VOICES["defaults"].values())
     # An opt-in voice participates immediately, even before the built-in
@@ -2373,6 +2418,10 @@ def auto_cast(speaker, gender):
     approved = [v for v, pack in VOICES.get("custom_voices", {}).items()
                 if pack.get("pool") == gender]
     pool = approved + VOICE_POOLS[gender]
+    # A populated cast can exhaust the pool before the post opens.
+    # Reuse a voice outside this thread first.
+    if avoid:
+        pool = [voice for voice in pool if voice not in avoid] or pool
     voice = next((v for v in pool if v not in used), None)
     if voice is None:   # pool exhausted: reuse the least-assigned voice
         counts = {v: sum(1 for c in VOICES["characters"].values()
@@ -4620,6 +4669,9 @@ def main():
     threading.Thread(target=yield_watcher, daemon=True).start()
     qr_absent = 99                      # Quick Read incremental-reading state
     reader_document = None
+    previous_heading = None
+    previous_post = None
+    post_senders = {}
     qr_pages = {}                       # reader page → rows already read on it
     qr_gone_t0 = 0.0                    # when the reader panel first vanished
     reader_prev = set()                 # last frame's panel rows (settle check)
@@ -4677,7 +4729,8 @@ def main():
         # A dropped scan can hide a different prompt or a page turn.
         # Keep the spoken history, but require consecutive observations again.
         nonlocal candidate, candidate_count, candidate_growing, last_raw_norm
-        nonlocal choice_prev, reader_prev, reader_hold_t0
+        nonlocal choice_prev, reader_prev, reader_hold_t0, previous_heading, previous_post
+        previous_heading = previous_post = None
         candidate, candidate_count, candidate_growing, last_raw_norm = None, 0, False, None
         choice_prev, reader_prev, reader_hold_t0 = "", set(), None
         if prediction:
@@ -5001,10 +5054,21 @@ def main():
 
             # --- Reading-mode screens (Quick Read books, info/profile
             # screens, message/group-chat panels): incremental reading ---
-            qr = screens.classify_quickread(blocks)
-            if qr is None:
+            gray = frame_gray if fresh_read or item else gate.last_gray
+            post = screens.classify_post(blocks, gray)
+            if post is not None and gray is None:
+                try:
+                    gray = decode_half(item.jpeg if item else FRAME)
+                except (OSError, ValueError):
+                    pass
+                if gray is not None:
+                    post = screens.classify_post(blocks, gray)
+            qr = None if post is not None else screens.classify_quickread(blocks)
+            if qr is None and post is None:
                 qr = screens.classify_infoscreen(blocks)
-            chat = None if qr is not None else screens.classify_chat(blocks)
+            chat = post
+            if qr is None and post is None:
+                chat = screens.classify_chat(blocks)
             if qr is not None or chat is not None:
                 if fast:
                     combat.reset()
@@ -5019,17 +5083,22 @@ def main():
                 # less than the close grace period. Wait for a settled
                 # heading before retiring the previous post and its audio.
                 heading = screens.reader_document(blocks) if qr else None
-                if heading:
-                    key = normalize_text(heading)
-                    if any(same_line(key, old, 0.92) for old in reader_prev):
-                        if reader_document and not same_line(key, reader_document):
-                            read_queue.clear()
-                            discard_current_read()
-                            if speech.qr_playing:
-                                speech.stop()
-                            qr_pages.clear()
-                            reader_hold_t0 = None
-                        reader_document = key
+                if post:
+                    heading = post[0][1]
+                key = normalize_text(heading) if heading else None
+                if key and same_line(key, previous_heading, 0.92):
+                    if reader_document and not same_line(key, reader_document):
+                        read_queue.clear()
+                        discard_current_read()
+                        if speech.qr_playing:
+                            speech.stop()
+                        qr_pages.clear()
+                        reader_hold_t0 = None
+                    reader_document = key
+                previous_heading = key
+                if post is not None:
+                    items = post_continuation(post, previous_post, post_senders)
+                previous_post = post
                 # Dedupe is per PAGE. A paged screen repeats itself from
                 # page to page — Genshin's trial guide titles three pages
                 # "Elemental Skill: I", "II", "III", which same_line
@@ -5037,18 +5106,32 @@ def main():
                 # swallowed each later page's title as a repeat. Screens
                 # that aren't paged are all page None, one set as before.
                 qr_seen = qr_pages.setdefault(
+                    "post" if post is not None else
                     screens.reader_page(blocks) if qr is not None else None,
                     set())
                 new, reader_prev, held = reader_release(
                     items, reader_prev, qr_seen,
                     hold=(reader_hold_t0 is None
                           or now - reader_hold_t0 < READER_HOLD_MAX),
-                    sender=chat_sender if chat is not None else None)
+                    sender=chat_sender if chat is not None and post is None else None,
+                    post=post is not None)
                 if not held:
                     reader_hold_t0 = None
                 elif reader_hold_t0 is None:
                     reader_hold_t0 = now
-                if qr is not None:
+                if post is not None:
+                    # Keep exact handles. Fuzzy chat matching merges similar
+                    # accounts, and the NPC filter rejects long or numeric
+                    # usernames. Only settled, attributed rows can cast.
+                    for spk, group in groupby(new, key=lambda row: row[0]):
+                        rows = [snap_text(screens.name, fix_ocr_text(t)) for _, t in group]
+                        if spk and spk not in VOICES["characters"]:
+                            cast = VOICES["characters"]
+                            used = {cast[name]["voice"] for name, _ in qr_seen
+                                    if name in cast}
+                            auto_cast(spk, guess_gender(spk), avoid=used)
+                        read_queue.append((spk, " ".join(rows)))
+                elif qr is not None:
                     if new:
                         rows = [snap_text(screens.name, fix_ocr_text(t))
                                 for _, t in new]
@@ -5095,7 +5178,7 @@ def main():
                         speech.stop()
                 if qr_absent == 40:             # gone a while: forget progress
                     qr_pages.clear()
-                    reader_document = None
+                    reader_document = previous_heading = previous_post = None
                     chat_senders.clear()
                     # Held until here ON PURPOSE, with the rest of the
                     # panel's state. Cleared on every frame that failed to

@@ -511,17 +511,22 @@ class HSR(Profile):
     # rec_20261231_115049: five headline tags, including [HELP] which
     # Vision also saw as (HELPI. The title, byline and controls stay put
     # even when the entire right sheet has scrolled off into replies.
-    def _post_title(self, conf):
+    def _post_header(self, conf):
         if not any(0.68 <= b["x"] <= 0.81 and 0.14 <= b["y"] <= 0.17
                    and re.search(r"\b(scroll|back)\b", b["text"], re.I)
                    for b in conf):
             return None
-        if not any(0.22 <= b["x"] <= 0.25 and 0.62 <= b["y"] <= 0.65
-                   for b in conf):
+        author = next((b["text"].strip() for b in conf
+                       if 0.22 <= b["x"] <= 0.25 and 0.62 <= b["y"] <= 0.65
+                       and any(c.isalnum() for c in b["text"])), None)
+        title = next((b["text"].strip() for b in conf
+                      if 0.19 <= b["x"] <= 0.22 and 0.66 <= b["y"] <= 0.70
+                      and b["w"] > 0.10 and b["x"] + b["w"] < 0.55), None)
+        if not author or not title:
             return None
-        return next((b["text"].strip() for b in conf
-                     if 0.19 <= b["x"] <= 0.22 and 0.66 <= b["y"] <= 0.70
-                     and b["w"] > 0.10 and b["x"] + b["w"] < 0.55), None)
+        if not title.endswith((".", "!", "?")):
+            title += "."
+        return author, title
 
     def _mechanic_tutorial(self, conf):
         # rec_20261231_120446: Vision and RapidOCR put the heading at
@@ -564,26 +569,76 @@ class HSR(Profile):
     def reader_document(self, blocks):
         conf = self.confident(blocks)
         tutorial = self._mechanic_tutorial(conf)
-        return tutorial[0] if tutorial else self._post_title(conf)
+        if tutorial:
+            return tutorial[0]
+        header = self._post_header(conf)
+        return header[1] if header else None
 
-    def _post_rows(self, blocks, title):
+    @staticmethod
+    def _post_label(gray, box):
+        # The handle shares its left edge and font size with the comment.
+        # In rec_20261231_115049 the darkest 5% cutoff was 156–171 for
+        # handles and 77–101 for prose on the half-size grayscale frame.
+        # Ignore blank paper at a moving edge rather than casting a smear.
+        if gray is None:
+            return None
+        h, w = gray.shape
+        x, y = box["x"], box["y"]
+        patch = gray[round((1-y-box["h"])*h):round((1-y)*h),
+                     round(x*w):round((x+box["w"])*w)]
+        if not patch.size or (patch < 190).mean() < .05:
+            return None
+        return (patch < 130).mean() < .05
+
+    @staticmethod
+    def _post_key(name):
+        return name.replace(" ", "").replace("I", "l")
+
+    def classify_post(self, blocks, gray):
+        header = self._post_header(self.confident(blocks))
+        if not header:
+            return None
+        author, _ = header
+        items = [header]
+        sender = None
+        label = []
+
         # Left edges: prose .568, comments .594, nested replies .611.
         # RapidOCR gave a half-hidden bottom row .81 confidence at
         # cy=.257. The last complete line below a long thread is .272.
         sheet = [b for b in blocks if 0.56 <= b["x"] < 0.80
-                 and 0.262 <= b["y"] + b["h"] / 2 <= 0.690
-                 and b["confidence"] >= self.MIN_CONF]
-        rows = []
+                 and 0.262 <= b["y"] + b["h"] / 2 <= 0.690]
         for row in self._cluster_rows(sheet):
-            text = " ".join(b["text"].strip() for b in row)
-            if (row[0]["x"] > 0.625 or text.startswith("#")
+            box = _bounds(row)
+            x, text = box["x"], box["text"].strip()
+            if (x > 0.625 or text.startswith("#")
                     or re.fullmatch(r"\d+\s*comments?[()s]*", text, re.I)
-                    or not any(c.isalpha() for c in text)):
+                    or not any(c.isalnum() for c in text)):
                 continue
-            rows.append(text)
-        if not title.endswith((".", "!", "?")):
-            title += "."
-        return [title, *rows] if rows else []
+            if x < 0.582:
+                if box["confidence"] >= self.MIN_CONF:
+                    items.append((author, text))
+                continue
+            light = self._post_label(gray, box)
+            if light is None:
+                continue
+            if light:
+                # Vision scored a legible handle at .30. Require a pale
+                # row followed by dark text before it can earn a voice.
+                # An avatar's right edge was joined to the handle as
+                # ") Blazeweaver" on two moving frames.
+                label.append(re.sub(r"^\W\s+", "", text).replace("|", "I"))
+                continue
+            if label:
+                sender = " ".join(label).strip() or None
+                label.clear()
+                # RapidOCR also read "Am I a God" as "Am la God" in
+                # the smaller reply font. Compare only to the byline.
+                if sender and self._post_key(sender) == self._post_key(author):
+                    sender = author
+            if box["confidence"] >= self.MIN_CONF:
+                items.append((sender, text))
+        return items
 
     def classify_quickread(self, blocks):
         conf = self.confident(blocks)
@@ -595,9 +650,6 @@ class HSR(Profile):
             tutorial = self._mechanic_tutorial(conf)
             if tutorial:
                 return tutorial
-            post = self._post_title(conf)
-            if post:
-                return self._post_rows(blocks, post)
             return self._classify_furbo_article(blocks)
         body = [b for b in conf if in_region(b, self.QUICKREAD_BODY)]
         body.sort(key=lambda b: -b["y"])
