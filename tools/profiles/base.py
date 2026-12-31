@@ -598,6 +598,10 @@ class Profile:
         as the panel gone, so what is already queued still gets read."""
         return False
 
+    def reader_document(self, blocks):
+        """Stable heading when opening another document replaces queued speech."""
+        return None
+
     def reader_page(self, blocks):
         """Which page of a PAGED reading screen is up ('2/5'), or None.
         The reader dedupes within a page, so pages that repeat each

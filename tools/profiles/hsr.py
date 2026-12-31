@@ -421,7 +421,8 @@ class HSR(Profile):
                 or (re.search(r"\d\.\d", strip) is not None and len(strip) >= 30))
 
     def fingerprint(self, blocks):
-        if self.trusts_dialogue(blocks) or self.is_system_screen(blocks):
+        if (self.trusts_dialogue(blocks) or self.is_system_screen(blocks)
+                or self._post_title(self.confident(blocks))):
             return 1.0
         return 0.0
 
@@ -507,6 +508,43 @@ class HSR(Profile):
         text = " ".join(b["text"] for b in body).lstrip(">•·| ").strip()
         return text if len(text) >= 12 else None
 
+    # rec_20261231_115049: five headline tags, including [HELP] which
+    # Vision also saw as (HELPI. The title, byline and controls stay put
+    # even when the entire right sheet has scrolled off into replies.
+    def _post_title(self, conf):
+        if not any(0.68 <= b["x"] <= 0.81 and 0.14 <= b["y"] <= 0.17
+                   and re.search(r"\b(scroll|back)\b", b["text"], re.I)
+                   for b in conf):
+            return None
+        if not any(0.22 <= b["x"] <= 0.25 and 0.62 <= b["y"] <= 0.65
+                   for b in conf):
+            return None
+        return next((b["text"].strip() for b in conf
+                     if 0.19 <= b["x"] <= 0.22 and 0.66 <= b["y"] <= 0.70
+                     and b["w"] > 0.10 and b["x"] + b["w"] < 0.55), None)
+
+    def reader_document(self, blocks):
+        return self._post_title(self.confident(blocks))
+
+    def _post_rows(self, blocks, title):
+        # Left edges: prose .568, comments .594, nested replies .611.
+        # RapidOCR gave a half-hidden bottom row .81 confidence at
+        # cy=.257. The last complete line below a long thread is .272.
+        sheet = [b for b in blocks if 0.56 <= b["x"] < 0.80
+                 and 0.262 <= b["y"] + b["h"] / 2 <= 0.690
+                 and b["confidence"] >= self.MIN_CONF]
+        rows = []
+        for row in self._cluster_rows(sheet):
+            text = " ".join(b["text"].strip() for b in row)
+            if (row[0]["x"] > 0.625 or text.startswith("#")
+                    or re.fullmatch(r"\d+\s*comments?[()s]*", text, re.I)
+                    or not any(c.isalpha() for c in text)):
+                continue
+            rows.append(text)
+        if not title.endswith((".", "!", "?")):
+            title += "."
+        return [title, *rows] if rows else []
+
     def classify_quickread(self, blocks):
         conf = self.confident(blocks)
         header = any(b["text"].strip().lower() == "quick read"
@@ -514,6 +552,9 @@ class HSR(Profile):
         hints = any(b["text"].strip() in ("Scroll", "Back") and b["y"] < 0.08
                     for b in conf)
         if not (header and hints):
+            post = self._post_title(conf)
+            if post:
+                return self._post_rows(blocks, post)
             return self._classify_furbo_article(blocks)
         body = [b for b in conf if in_region(b, self.QUICKREAD_BODY)]
         body.sort(key=lambda b: -b["y"])

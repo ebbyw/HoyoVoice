@@ -9,6 +9,18 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Star Rail reads Furbo Intelligence Network posts and replies.** The
+  91-second Windows recording opened five posts and mixed in zero TTS
+  clips. The headline tags varied and Vision sometimes saw the closing
+  bracket of HELP as an I. The reader uses the fixed headline, byline
+  and controls to find the panel, then reads the headline and new rows
+  on the right in the narrator's voice. The grid stays silent. Opening
+  another post can take less than the two-second close delay, so a new
+  headline confirmed twice stops the previous post. Replay started all
+  five posts. The silent playback test with English RapidOCR frames
+  reached the first thread's nested replies and last line without
+  repeating the headline.
+
 - **The Cryo Dragon gets a voice in Genshin world quests.** The blue box
   has no nameplate and can disappear on its own. In the six-second
   recording, Continue let the narrator read the line at the bottom.
