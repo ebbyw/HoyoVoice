@@ -4619,6 +4619,7 @@ def main():
 
     threading.Thread(target=yield_watcher, daemon=True).start()
     qr_absent = 99                      # Quick Read incremental-reading state
+    reader_document = None
     qr_pages = {}                       # reader page → rows already read on it
     qr_gone_t0 = 0.0                    # when the reader panel first vanished
     reader_prev = set()                 # last frame's panel rows (settle check)
@@ -5014,6 +5015,21 @@ def main():
                 qr_absent = 0
                 reader_closed = False
                 items = [(None, t) for t in qr] if qr is not None else chat
+                # Back to the post grid and into another post can take
+                # less than the close grace period. Wait for a settled
+                # heading before retiring the previous post and its audio.
+                heading = screens.reader_document(blocks) if qr else None
+                if heading:
+                    key = normalize_text(heading)
+                    if any(same_line(key, old, 0.92) for old in reader_prev):
+                        if reader_document and not same_line(key, reader_document):
+                            read_queue.clear()
+                            discard_current_read()
+                            if speech.qr_playing:
+                                speech.stop()
+                            qr_pages.clear()
+                            reader_hold_t0 = None
+                        reader_document = key
                 # Dedupe is per PAGE. A paged screen repeats itself from
                 # page to page — Genshin's trial guide titles three pages
                 # "Elemental Skill: I", "II", "III", which same_line
@@ -5079,6 +5095,7 @@ def main():
                         speech.stop()
                 if qr_absent == 40:             # gone a while: forget progress
                     qr_pages.clear()
+                    reader_document = None
                     chat_senders.clear()
                     # Held until here ON PURPOSE, with the rest of the
                     # panel's state. Cleared on every frame that failed to
