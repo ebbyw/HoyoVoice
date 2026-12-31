@@ -9,6 +9,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Added
 
+- **Star Rail reads mechanic tutorials.** The Windows recording of
+  “Enemy Mechanic: Armor” contained no TTS. Vision and English RapidOCR
+  both found the heading and caption in all 11 sampled frames. RapidOCR
+  also returned R1 at 82% confidence, high enough to be spoken. The
+  reader pairs the centered two-part heading with the instructions below
+  the page controls. Replay started one read, and both sets of OCR rows
+  sent the complete heading and caption to the simulated player once.
+
 - **Star Rail reads Furbo Intelligence Network posts and replies.** The
   91-second Windows recording opened five posts and mixed in zero TTS
   clips. The headline tags varied and Vision sometimes saw the closing

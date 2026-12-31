@@ -8,7 +8,7 @@ what each number is defending against. Re-measure from a saved
 import difflib
 import re
 
-from .base import Profile, in_region
+from .base import Profile, _bounds, in_region
 
 
 class HSR(Profile):
@@ -422,7 +422,7 @@ class HSR(Profile):
 
     def fingerprint(self, blocks):
         if (self.trusts_dialogue(blocks) or self.is_system_screen(blocks)
-                or self._post_title(self.confident(blocks))):
+                or self.reader_document(blocks)):
             return 1.0
         return 0.0
 
@@ -523,8 +523,40 @@ class HSR(Profile):
                      if 0.19 <= b["x"] <= 0.22 and 0.66 <= b["y"] <= 0.70
                      and b["w"] > 0.10 and b["x"] + b["w"] < 0.55), None)
 
+    def _mechanic_tutorial(self, conf):
+        # rec_20261231_120446: Vision and RapidOCR put the heading at
+        # cy=.780–.787 and the first caption at .330–.334. R1 can clear
+        # MIN_CONF at .370, so keep the pager outside the caption band.
+        title = next((b["text"].strip() for b in conf
+                      if 0.77 <= b["y"] + b["h"] / 2 <= 0.80
+                      and abs(b["x"] + b["w"] / 2 - 0.5) <= 0.015
+                      and 0.030 <= b["h"] <= 0.050
+                      and re.search(r"\w\s*[:：]\s*\w", b["text"])), None)
+        if not title:
+            return None
+        body = [b for b in conf if 0.24 <= b["y"] + b["h"] / 2 <= 0.348
+                and 0.020 <= b["h"] <= 0.040]
+        rows = [_bounds(row) for row in self._cluster_rows(body)]
+        if not rows or rows[0]["w"] < 0.12:
+            return None
+        # The first line sits directly below the pager. Allow one
+        # caption pitch between lines, never bridge a missing row.
+        previous = None
+        for row in rows:
+            cy = row["y"] + row["h"] / 2
+            if (abs(row["x"] + row["w"] / 2 - 0.5) > 0.02
+                    or (previous is None and cy < 0.315)
+                    or (previous is not None and previous - cy > 0.045)):
+                return None
+            previous = cy
+        if not title.endswith((".", "!", "?")):
+            title += "."
+        return [title] + [r["text"] for r in rows]
+
     def reader_document(self, blocks):
-        return self._post_title(self.confident(blocks))
+        conf = self.confident(blocks)
+        tutorial = self._mechanic_tutorial(conf)
+        return tutorial[0] if tutorial else self._post_title(conf)
 
     def _post_rows(self, blocks, title):
         # Left edges: prose .568, comments .594, nested replies .611.
@@ -552,6 +584,9 @@ class HSR(Profile):
         hints = any(b["text"].strip() in ("Scroll", "Back") and b["y"] < 0.08
                     for b in conf)
         if not (header and hints):
+            tutorial = self._mechanic_tutorial(conf)
+            if tutorial:
+                return tutorial
             post = self._post_title(conf)
             if post:
                 return self._post_rows(blocks, post)
