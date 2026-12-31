@@ -390,6 +390,32 @@ class HSR(Profile):
     # ------------------------------------------------------------------
     # Chrome
     # ------------------------------------------------------------------
+    @staticmethod
+    def _collab_plate(plate):
+        # rec_20261231_150326: Vision and RapidOCR put the event name
+        # at cy .195–.197. Ordinary short narration can reach .189.
+        return (plate is not None
+                and 0.192 <= plate["y"] + plate["h"] / 2 <= 0.202
+                and abs(plate["x"] + plate["w"] / 2 - 0.5) <= 0.01
+                and plate["h"] <= 0.032)
+
+    def reparse_plateless(self, blocks, plate):
+        # At 11.25s the name is visible while the first words are
+        # typing in from x=.14, outside the dialogue seed band.
+        if (self._collab_plate(plate) and self.trusts_dialogue(blocks)
+                and not plate["text"].rstrip().endswith((".", "!", "?", "…"))):
+            return False
+        return super().reparse_plateless(blocks, plate)
+
+    def choice_blocks(self, blocks):
+        if not self._collab_plate(self.find_plate(blocks)):
+            return super().choice_blocks(blocks)
+        # Both prompts start at .791–.794. The .75–.76 text is
+        # lettering on a moving scarf, even when OCR is 99% certain.
+        return [b for b in self.speakable(blocks)
+                if in_region(b, self.CHOICES) and 0.785 <= b["x"] <= 0.805
+                and b["h"] >= 0.018 and any(c.isalpha() for c in b["text"])]
+
     def trusts_dialogue(self, blocks):
         """Dialogue and narration screens show '✕ Continue' bottom-right;
         menus, boards, and info popups show other hints (Confirm, Adjust

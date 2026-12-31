@@ -86,7 +86,34 @@ FRAMES = [
 ]
 
 
+def test_collab_dialogue():
+    # rec_20261231_150326 at 11, 21 and 132 seconds. The first
+    # fragment starts well left of the center of the dialogue box.
+    plate = block("Silver Wolf", 0.465, 0.184, 0.071, 0.027)
+    hint = PROMPT[-1]
+    scarf = block("EDUS", 0.756, 0.320, 0.019, 0.027)
+    for extra in ([], [scarf, block("Stubby", 0.142, 0.127, 0.061)]):
+        state = HSR.classify([plate, hint] + extra)
+        assert state["speaker"] == "Silver Wolf"
+        assert not state["dialogue"] and not state["choices"]
+
+    line = block("What do you think?", 0.417, 0.129, 0.168, 0.032)
+    options = [block("Let's go.", 0.791, 0.311, 0.124, 0.023),
+               block("Wait here.", 0.793, 0.246, 0.133, 0.027)]
+    frame = [plate, hint, line, scarf, *options]
+    state = HSR.classify(frame)
+    assert state["dialogue"] == line["text"]
+    assert state["choices"] == [b["text"] for b in options]
+    assert HSR.choice_blocks(frame) == options
+    assert scarf not in state["boxes"]
+    assert not HSR.classify([line, *options])["choices"]
+
+    narration = dict(plate, text="A bicycle station.")
+    assert HSR.classify([narration, hint])["dialogue"] == narration["text"]
+
+
 def main():
+    test_collab_dialogue()
     failures = []
     for name, frame, want_speaker, want_choices in FRAMES:
         state = HSR.classify(frame)

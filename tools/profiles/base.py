@@ -173,6 +173,9 @@ class Profile:
         with no story chrome has an answer; see genshin.py."""
         return None
 
+    def reparse_plateless(self, blocks, plate):
+        return self.REPARSE_PLATELESS
+
     def choice_blocks(self, blocks):
         """Blocks that look like rows of the choice list.
 
@@ -370,25 +373,15 @@ class Profile:
         seed_cys = [b["y"] + b["h"] / 2 for b in band
                     if self.is_dialogue_seed(b)]
         row_tol = 0.5 * self.LINE_H
+        # The change gate and reader must agree on which bubbles exist.
+        choices = self.choice_blocks(blocks)
         for b in conf:
             if b is plate:
                 continue
             if b in band and any(abs((b["y"] + b["h"] / 2) - scy) <= row_tol
                                  for scy in seed_cys):
                 state["dialogue"].append(b)
-            elif (in_region(b, self.CHOICES)
-                  and self.CHOICE_LEFT_EDGE[0] <= b["x"] <= self.CHOICE_LEFT_EDGE[1]
-                  and b["h"] >= self.CHOICE_MIN_HEIGHT
-                  # letters, for the reason choice_blocks() gives: a block
-                  # with none is the option's bubble ICON. option_text()
-                  # strips a LEADING glyph, which covers the icon when
-                  # Vision fuses it into the first block — but a wrapped
-                  # option is drawn with the icon beside its middle, so the
-                  # glyph comes back as its own box whose row sorts BETWEEN
-                  # the two, and "I don't know. This seems like it'd be ®
-                  # quite the pickle…" was read out with a registered sign
-                  # in it (shot #211, 2026-08-12)
-                  and any(c.isalpha() for c in b["text"])):
+            elif b in choices:
                 state["choices"].append(b)
 
         # Rescue a lower-confidence continuation row sitting directly one
@@ -424,7 +417,7 @@ class Profile:
         # log. Re-parse with the plate suppressed so the line lands in the
         # fallback band instead.
         if (plate is not None and not dialogue_text and not _no_plate
-                and self.REPARSE_PLATELESS):
+                and self.reparse_plateless(blocks, plate)):
             return self.classify(blocks, _no_plate=True)
 
         # Group choice lines into options: lines belong to the same option if

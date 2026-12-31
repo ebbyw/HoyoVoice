@@ -56,6 +56,14 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
 
 ### Fixed
 
+- **Star Rail reads the replies in the Zenless Zone Zero crossover.**
+  In the December 31 recording, the narrator said “Silver Wolf” before
+  her first line and the player read “EOUS” or “EDUS” six times. RapidOCR
+  was picking up the lettering on Eous’s scarf. Both reply lists started
+  at 79% of the screen width, just past the usual 78% cutoff. The low
+  nameplate now picks out that layout and stays silent while the line
+  types in. Vision and English RapidOCR found all four replies in order.
+
 - **Novokitezhgrad keeps its middle syllables.** In “Back to Novokitezhgrad
   today,” Qwen turned the city into something close to “novation … grad”
   and Kokoro read “kite.” Several spellings ending in “tezhgrahd” lost
