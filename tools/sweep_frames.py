@@ -59,6 +59,9 @@ def classify_frame(blocks):
             "narration": p.classify_narration(blocks),
             "lore": p.classify_lore_screen(blocks),
             "quickread": p.classify_quickread(blocks),
+            # OCR-only snapshots lack the pixel contrast that identifies
+            # comment labels. Replay checks attribution with real frames.
+            "post": p.classify_post(blocks, None),
             "chat": p.classify_chat(blocks),
             "overlay": p.classify_overlay(blocks),
             "infoscreen": p.classify_infoscreen(blocks),

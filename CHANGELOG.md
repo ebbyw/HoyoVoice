@@ -26,10 +26,16 @@ Versions 0.1.0 and 0.2.0 predate tagging; every section from 0.3.0 on has a matc
   91-second Windows recording opened five posts and mixed in zero TTS
   clips. The headline tags varied and Vision sometimes saw the closing
   bracket of HELP as an I. The reader uses the fixed headline, byline
-  and controls to find the panel, then reads the headline and new rows
-  on the right in the narrator's voice. The grid stays silent. Opening
-  another post can take less than the two-second close delay, so a new
-  headline confirmed twice stops the previous post. Replay started all
+  and controls to find the panel. The left byline casts the headline
+  and body. On the right, usernames and comments share a left edge
+  and font size. The lighter ink distinguishes each username from the
+  words below it, even when the name wraps. Each account gets its own
+  casting. In the first thread, “Am I a God” read the post and their
+  own nested reply in the same voice. Vision and English RapidOCR
+  playback tests each gave the eight accounts in that nine-comment
+  thread eight distinct voices with a fresh cast. The grid stays silent.
+  Opening another post can take less than the two-second close delay,
+  so a new headline confirmed twice stops the previous post. Replay started all
   five posts. The silent playback test with English RapidOCR frames
   reached the first thread's nested replies and last line without
   repeating the headline.

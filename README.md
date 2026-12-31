@@ -248,7 +248,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
 | Star Rail story chats and group messages | Each message in its sender's voice, with system notices read by the narrator. |
 | Star Rail phone Messages and incoming popups | Messages as they arrive, including your reply once it appears as a sent bubble. Contact lists, delivery notices and unsent reply buttons stay quiet. A reward overlay lets queued messages finish. |
-| Star Rail Furbo Intelligence Network | Open a post for the narrator to read its headline and body. Scroll for comments and nested replies. Hashtags, counts and controls stay quiet. Opening another post stops the previous one. |
+| Star Rail Furbo Intelligence Network | The original poster reads the headline, body and their own replies. Each commenter gets a casting under their username. Scroll for new comments and nested replies. Usernames, hashtags, counts and controls stay quiet. Opening another post stops the previous one. |
 | Star Rail Furbobocom | Clue Investigation threads, group-chat popups and results, narrator-read clue clippings, player choices and office dialogue with corner nameplates. Press Affairs and Furbo List cards stay quiet. |
 | Floating host bubbles | The character selected by `settings.overlay_speaker`. |
 | Ordinary menus, boards and HUD labels | Ignored by default. [Accessibility](#optional-accessibility-controls) offers on-demand reading and optional Genshin objectives and interaction prompts. |
