@@ -31,6 +31,26 @@ def test_layout():
     assert HSR.classify_quickread(split) == [TITLE + ".", "Defend the gate.", "Try again."]
 
 
+def test_wrapped_pages():
+    # rec_20261231_122921, English RapidOCR. Only the caption changes.
+    heading = "Gameplay Tutorial: Gate Upgrade"
+    fixed = [block(heading, .336, .768, .330, .036),
+             block("aJ5", .466, .760, .040, .014, .84),
+             block("Close", .491, .161, .039, .031)]
+    first = fixed + [block("Move the spare key", .187, .319, .608, .031),
+                     block("to the gate.", .186, .291, .189, .031)]
+    second = fixed + [block("The gate now opens", .186, .318, .596, .032),
+                      block("twice as fast.", .186, .293, .215, .026)]
+    assert HSR.classify_quickread(first[:-1] + [dict(first[-1], x=.35)]) is None
+    assert HSR.classify_quickread(first[:-1] + [dict(first[-1], y=.24)]) is None
+    frames = [(page, True, None) for page in (first, second, first) for _ in range(10)]
+    with reader("auto", frames) as speech:
+        run_frames()
+        assert [call.args[0] for call in speech.play.call_args_list] == [
+            heading + ".", "Move the spare key to the gate.",
+            "The gate now opens twice as fast."]
+
+
 def test_playback():
     second = [dict(VISION[0], text="Battle Tip: Movement"), VISION[1]]
     frames = [(page, True, None) for page in [VISION, RAPID] * 6 + [second] * 12]
@@ -42,4 +62,5 @@ def test_playback():
 
 if __name__ == "__main__":
     test_layout()
+    test_wrapped_pages()
     test_playback()
