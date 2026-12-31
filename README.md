@@ -244,6 +244,7 @@ The catalog includes American and British English voices, plus voices from Spani
 | Genshin dialogue over open play | A companion while you walk or a boss mid-fight, in the speaker's cast voice. Someone new is cast on their first line. A speaker the game shows as `???` is read by the narrator. |
 | Genshin Cryo Dragon | The blue, sparkling quest box can appear anywhere on the screen, with or without Continue. HoyoVoice assigns **Cryo Dragon** a voice on the first line. Change it in **Casting**. |
 | Genshin comms over the HUD | The sender's cast voice from the left-hand nameplate. |
+| Star Rail × Zenless Zone Zero | Dialogue in the speaker’s voice and replies in the player’s voice. The nameplate and lettering on Eous’s scarf stay quiet. |
 | Star Rail mechanic and gameplay tutorials | The narrator reads the heading once and the instructions below each illustration, including wrapped text on Bangboo Star Upgrade. Page controls stay silent. |
 | Star Rail Quick Read and info panels | New text in reading order. Back stops the book reader. |
 | Star Rail story chats and group messages | Each message in its sender's voice, with system notices read by the narrator. |
